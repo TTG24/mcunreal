@@ -50,7 +50,7 @@
   </div>
 
   <aside class="index" aria-label="On this page">
-    <a href="#short">In short</a><a href="#state">Where things stand</a><a href="#ways">Two ways to sign in</a><a href="#own">Owning the game</a><a href="#kept">What is kept</a><a href="#sent">What is sent</a><a href="#files">Game files</a><a href="#folder">Your Minecraft folder</a><a href="#never">What we never do</a><a href="#site">This website</a><a href="#ask">Questions</a>
+    <a href="#short">In short</a><a href="#state">Where things stand</a><a href="#ways">Two ways to sign in</a><a href="#own">Owning the game</a><a href="#kept">What is kept</a><a href="#sent">What is sent</a><a href="#crash">Crash reports</a><a href="#files">Game files</a><a href="#folder">Your Minecraft folder</a><a href="#never">What we never do</a><a href="#site">This website</a><a href="#ask">Questions</a>
   </aside>
 
   <article>
@@ -62,7 +62,7 @@
         <li>Game files come only from Mojang’s servers, or from the Minecraft folder you already have. We include none and pass none on.</li>
         <li>Your sign-in stays on your computer, encrypted for your Windows user. It is sent only to Microsoft, Xbox and Minecraft services.</li>
         <li>Servers you join get your player name and your player id. They never get the sign-in itself.</li>
-        <li>No ads, no payments, no tracking. There is no server of ours that MCUnreal reports to.</li>
+        <li>No ads, no payments, no tracking. Nothing comes to us by itself. After a crash you can send us a report, and you see all of it first.</li>
       </ul>
     </section>
 
@@ -126,7 +126,7 @@
           <tr><td data-h="What">Player id and time of the last check that you own the game</td><td data-h="How">Encrypted the same way</td><td data-h="Until">Sign out</td></tr>
           <tr><td data-h="What">Picture of your skin, for the small head in the launcher</td><td data-h="How">Plain picture file</td><td data-h="Until">Sign out</td></tr>
           <tr><td data-h="What">Your settings, the game’s files, and copies of the Minecraft Launcher’s list of versions (second way only)</td><td data-h="How">Plain files</td><td data-h="Until">You delete them</td></tr>
-          <tr><td data-h="What">The game’s log. It can contain your player name and the servers you join, never the pass</td><td data-h="How">Plain text file, not sent anywhere by MCUnreal</td><td data-h="Until">Overwritten, or you delete it</td></tr>
+          <tr><td data-h="What">The game’s log. It can contain your player name and the servers you join, never the pass</td><td data-h="How">Plain text file. It is never sent as a whole; a crash report you send can hold up to 40 technical lines from it</td><td data-h="Until">Overwritten, or you delete it</td></tr>
         </tbody>
       </table>
       <p>Encrypted by Windows means: safe from other users and from somebody who copies the file. A harmful program that already runs under your own Windows user could still open it. That is true for most programs that keep a sign-in.</p>
@@ -158,7 +158,24 @@
       </table>
       <p>Everybody you connect to also sees your internet address. That is how the internet works. Microsoft’s and Mojang’s own privacy rules apply to what they receive, and each server has its own.</p>
       <p>MCUnreal does not send the usage data that Mojang’s own client sends.</p>
-      <p>The game runs on Unreal Engine by Epic Games. By itself the engine sends crash reports to Epic, and a short note about every run. <strong>MCUnreal switches both off.</strong> We checked this on 27 December 2026 with a normal run and with a crash made on purpose: nothing went to Epic. After a crash, the error stays in the game’s log on your computer.</p>
+      <p>The game runs on Unreal Engine by Epic Games. By itself the engine sends crash reports to Epic, and a short note about every run. <strong>MCUnreal switches both off.</strong> We checked this on 27 December 2026 with a normal run and with a crash made on purpose: nothing went to Epic. After a crash, the error stays in the game’s log on your computer, unless you send us a report.</p>
+    </section>
+
+    <section id="crash">
+      <h2>Crash reports</h2>
+      <p>When the game has crashed, the launcher offers “Send a report”. Nothing is sent before you press “Send”, and the launcher shows you every word of it first. It goes to this website, <em>mcunreal.sommnas.org</em>, and to nobody else.</p>
+      <p>A report contains</p>
+      <ul>
+        <li>a random number, made for this one report, and the time of the crash,</li>
+        <li>when the game and the launcher were built, and how long the game had run,</li>
+        <li>the error, and the last steps of the program before it,</li>
+        <li>your graphics card, its driver, DirectX or Vulkan, memory, processor and Windows version,</li>
+        <li>your render distance, graphics preset and Fabulous Look,</li>
+        <li>up to 40 technical log lines, for example how many chunks were loaded,</li>
+        <li>what you write into the comment field, if anything.</li>
+      </ul>
+      <p>The launcher leaves out player names, account ids, the sign-in, chat, server addresses, world names, places in the world, your Windows name and folders. Lines it does not know are left out as well. In your own comment it can only recognise some of these, so please write nothing private there.</p>
+      <p>We store the time and the report, not your internet address. Cloudflare, which stands in front of this website, sees that address, as with every visit. With the number of your report you can ask us to delete it.</p>
     </section>
 
     <section id="files">
@@ -190,6 +207,7 @@
         <li>Ask for your password, or show a page that looks like Microsoft’s.</li>
         <li>Get Minecraft’s files for anybody who does not own the game.</li>
         <li>Send your sign-in to us or to anybody not named above.</li>
+        <li>Send a crash report without your click.</li>
         <li>Show ads, take money, sell data or count what you do.</li>
       </ul>
     </section>
