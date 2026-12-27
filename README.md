@@ -22,7 +22,7 @@ Made by one person with the help of AI. In the making, no download yet.
 | ![A meadow in even light](site/img/look-normal-768.webp) | ![The same meadow with sun, shadows and haze](site/img/look-fabulous-768.webp) |
 | Copies Java's picture | Sun, shadows, bounced light, water and sky |
 
-Fabulous is being built into the game right now. Its pictures come from a test scene.
+Fabulous is in the game since 27 December 2026. These pictures come from the test scene it was made in.
 
 ## Pictures
 
@@ -34,11 +34,11 @@ Fabulous is being built into the game right now. Its pictures come from a test s
 
 ## State of the project
 
-| Part | State on 26 December 2026 |
+| Part | State on 27 December 2026 |
 |:---|:---|
 | **Parts of Java 26.4.1 that exist** | 1,501 of 1,507. This counts whether a part exists, not whether every detail is the same |
 | **Render distance** | Up to 128 chunks in your own worlds, 32 elsewhere |
-| **Fabulous look** | Finished in a test scene, moving into the game |
+| **Fabulous look** | In the game, still being polished |
 | **Launcher and sign-in** | Signs in through the Minecraft Launcher, on the maker's computer so far. Mojang's approval for sign-in by code is still open |
 | **Download** | Not yet |
 
