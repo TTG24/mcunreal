@@ -73,3 +73,6 @@
     view.addEventListener('keydown', function (e) { if (e.key === 'ArrowLeft') show(at - 1); if (e.key === 'ArrowRight') show(at + 1); });
   }
 }());
+
+// The amber theme colour is the side bar of a link preview in chats; in the browser the page is dark.
+(function () { var t = document.querySelector('meta[name="theme-color"]'); if (t) t.setAttribute("content", "#0b1126"); })();
