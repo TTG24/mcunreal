@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCUnreal: an unofficial Java Edition client in Unreal Engine</title>
+<meta name="description" content="A free, unofficial remake of the Minecraft Java 26.4.1 client in Unreal Engine 5.9. What it is, what works, and how sign-in and your data are handled.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b1126">
+<meta name="color-scheme" content="dark">
+<!-- The address of this site stands only here, in the README and in 404.html. -->
+<link rel="canonical" href="https://mcunreal.sommnas.org/">
+<meta property="og:url" content="https://mcunreal.sommnas.org/">
+<meta property="og:image" content="https://mcunreal.sommnas.org/img/preview.jpg">
+<meta property="og:type" content="website">
+<meta property="og:title" content="MCUnreal">
+<meta property="og:description" content="A free, unofficial remake of the Minecraft Java 26.4.1 client in Unreal Engine 5.9.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/site.css">
+<script src="js/scene.js" defer></script>
+<script src="js/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="bar" id="top">
+  <a class="mark" href="#top" aria-label="MCUnreal, to the top"><b>MC</b>Unreal</a>
+  <button class="burger" type="button" aria-expanded="false" aria-controls="menu"><span></span><span></span><span class="hide">Menu</span></button>
+  <nav id="menu" aria-label="Main">
+    <a href="#look">Two looks</a>
+    <a href="#distance">Distance</a>
+    <a href="#pictures">Pictures</a>
+    <a href="#works">What works</a>
+    <a href="#launcher">Launcher</a>
+    <a href="#questions">Questions</a>
+    <a href="privacy.html">Privacy</a>
+    <a class="git" href="https://github.com/TTG24/mcunreal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 6-12 3-12 6"/></svg>Repository</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero" aria-label="MCUnreal">
+  <canvas id="coast" aria-hidden="true"></canvas>
+  <div class="hero-in">
+    <h1><b>MC</b>Unreal</h1>
+    <p class="lead">A free, unofficial remake of the Minecraft Java 26.4.1 client, built from the ground up in Unreal Engine 5.9.</p>
+    <p class="state"><i></i>In the making. There is no download yet.</p>
+    <p class="go"><a class="btn strong" href="#look">See the two looks</a><a class="btn" href="#account">How sign-in works</a></p>
+  </div>
+  <div class="clock" role="group" aria-label="Time of day in the picture" hidden>
+    <button type="button" data-time="morning" aria-pressed="false">Morning</button><button type="button" data-time="noon" aria-pressed="false">Noon</button><button type="button" data-time="evening" aria-pressed="true">Evening</button><button type="button" data-time="night" aria-pressed="false">Night</button><button type="button" class="hold" aria-pressed="false" aria-label="Stop the movement"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="p1" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="p2" d="M4 2.5v11l9-5.5z"/></svg></button>
+  </div>
+  <p class="made">This coast is drawn by the page itself. It is not a picture of the game.</p>
+  <svg class="edge" viewBox="0 0 120 6" preserveAspectRatio="none" aria-hidden="true"><path d="M0 6V3h4V2h5v2h7V3h3V1h6v2h4v1h9v1h8V4h6V2h3V1h5v2h7v1h4v1h10V3h5V2h6v2h8V3h4v1h7v1h6V4h3v2z"/></svg>
+</section>
+
+<section class="what wrap">
+  <h2><b>The same game rules.</b> A different engine.</h2>
+  <div class="cols">
+    <div class="big">
+      <p>Minecraft: Java Edition draws its world with its own Java code. MCUnreal replaces that part: the player’s side of the game, written new in C++ for Unreal Engine.</p>
+      <p>The rules stay with Minecraft’s own server. MCUnreal connects to it over the same network protocol, shows what it says and sends back what you do.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>Servers</dt><dd>Speaks the protocol of ordinary Java 26.4.1 servers.</dd></div>
+      <div><dt>Your own worlds</dt><dd>Run on Minecraft’s own server program. Each player gets it from Mojang.</dd></div>
+      <div><dt>Made by</dt><dd>One person, with the help of AI.</dd></div>
+      <div><dt>Costs</dt><dd>Nothing. No ads, no shop. You do need to own Minecraft: Java Edition.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="look" id="look">
+  <div class="wrap head">
+    <h2><b>Two looks.</b> One world.</h2>
+    <p>The normal look copies Java’s picture. Fabulous adds sun and shadows, light that bounces, coloured lamps, relief on the blocks, moving water and a real sky. Drag the handle.</p>
+  </div>
+  <div class="compare">
+    <img src="img/look-fabulous-1280.webp" srcset="img/look-fabulous-768.webp 768w, img/look-fabulous-1280.webp 1280w, img/look-fabulous-1920.webp 1920w" sizes="(min-width: 1560px) 1480px, 100vw" width="1920" height="1080" alt="Fabulous look: a meadow with a wooden house, a glowing lava pool and a portal, with soft shadows, haze and lit clouds." loading="lazy" decoding="async">
+    <img class="over" src="img/look-normal-1280.webp" srcset="img/look-normal-768.webp 768w, img/look-normal-1280.webp 1280w, img/look-normal-1920.webp 1920w" sizes="(min-width: 1560px) 1480px, 100vw" width="1920" height="1080" alt="Normal look: the same meadow from the same place, with flat, even light." loading="lazy" decoding="async">
+    <span class="tag left">Normal</span><span class="tag right">Fabulous</span>
+    <span class="handle" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6"/></svg></span>
+    <input type="range" min="0" max="100" value="50" step="1" aria-label="How much of the picture shows the normal look, in percent">
+  </div>
+  <div class="wrap notes">
+    <p><strong>Fabulous is being built into the game right now.</strong> These two pictures, and all Fabulous pictures on this page, come from a separate test scene.</p>
+    <p>In that scene the whole look took about 2.0 ms of graphics time per frame, against 0.55 ms without it. Measured at 1920 × 1080 and 32 chunks on one computer with an RTX 5090. Other computers will differ.</p>
+    <p>Switched off, it leaves the normal picture alone: not one of 2,073,600 pixels was different in the test scene.</p>
+  </div>
+</section>
+
+<section class="distance" id="distance">
+  <figure class="wide">
+    <img src="img/far-coast-1280.webp" srcset="img/far-coast-768.webp 768w, img/far-coast-1280.webp 1280w" sizes="100vw" width="1280" height="720" alt="View from the game over a forest, a bay and islands, far out to the horizon." loading="lazy" decoding="async">
+    <figcaption class="wrap"><h2><b>128 chunks.</b> Two kilometres of view.</h2><p>A picture from the game with the normal look.</p></figcaption>
+  </figure>
+  <div class="wrap reach">
+    <div class="map">
+      <canvas id="map" width="257" height="257" role="img" aria-label="Map in which every dot is one chunk. A bright circle shows how far you can see."></canvas>
+      <p>Every dot is one chunk, 16 × 16 blocks. The dashed ring is 32 chunks, the most that Java offers. The land is made up by this page.</p>
+    </div>
+    <div class="dial">
+      <label for="far">Render distance</label>
+      <output for="far" id="farout"><b>128</b> chunks</output>
+      <input type="range" id="far" min="2" max="128" value="128">
+      <p id="farsay" aria-live="polite">2,048 blocks in every direction, 16 times the area of 32 chunks.</p>
+      <ul class="plain">
+        <li><b>4.5 to 5.4 ms</b> per frame with 128 chunks, measured at 1280 × 720 with DirectX 12 on one computer with an RTX 5090.</li>
+        <li><b>About 50,000</b> chunk columns. In new worlds they were all there after 2 to 4 minutes.</li>
+        <li><b>6.4 GB</b> of graphics memory in that test. A limit you can set keeps the far rings away when memory gets short.</li>
+        <li>More than 32 chunks work only in your own worlds. Other servers decide themselves how much they send.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="pictures" id="pictures">
+  <div class="wrap head">
+    <h2><b>Pictures.</b> From the game and from the lab.</h2>
+    <p>All of them are our own screenshots. Blocks and creatures wear Minecraft’s textures, which belong to Mojang.</p>
+  </div>
+  <div class="wrap">
+    <h3 id="g1">The game today, normal look</h3>
+    <div class="mosaic a" role="group" aria-labelledby="g1">
+      <a href="img/game-river-1280.webp"><img src="img/game-river-640.webp" width="640" height="360" alt="A river between green banks and trees, seen in first person." loading="lazy" decoding="async"><span>A new world</span></a>
+      <a href="img/game-mobs-1280.webp"><img src="img/game-mobs-640.webp" width="640" height="360" alt="Enderman, iron golem, witch, fox, snow golem, villager, warden and panda on a stone test floor." loading="lazy" decoding="async"><span>Creatures on the test floor</span></a>
+      <a href="img/game-sunrise-1280.webp"><img src="img/game-sunrise-640.webp" width="640" height="360" alt="Orange sunrise with a square sun over a forest." loading="lazy" decoding="async"><span>Sunrise</span></a>
+      <a href="img/game-savanna-1600.webp"><img src="img/game-savanna-640.webp" width="640" height="360" alt="Dry grass, bare earth and acacia trees in a savanna." loading="lazy" decoding="async"><span>Savanna</span></a>
+      <a href="img/game-beacon-1280.webp"><img src="img/game-beacon-640.webp" width="640" height="360" alt="A beacon beam that changes colour as it passes through stained glass, beside a wall of water." loading="lazy" decoding="async"><span>Beacon, glass and water</span></a>
+      <a href="img/game-creative-1280.webp"><img src="img/game-creative-640.webp" width="640" height="360" alt="Creative inventory open on the page with coloured blocks." loading="lazy" decoding="async"><span>Creative inventory</span></a>
+      <a href="img/far-snow-1280.webp"><img src="img/far-snow-640.webp" width="640" height="360" alt="Snowy village by a frozen sea with ice spikes and hills far away." loading="lazy" decoding="async"><span>Snow at 128 chunks</span></a>
+    </div>
+    <h3 id="g2">The Fabulous test scene</h3>
+    <div class="mosaic b" role="group" aria-labelledby="g2">
+      <a href="img/fab-cave-mouth-1600.webp"><img src="img/fab-cave-mouth-640.webp" width="640" height="360" alt="Gravel path into a cave at night, lit warmly by torches." loading="lazy" decoding="async"><span>Mouth of a cave at night</span></a>
+      <a href="img/fab-lake-1600.webp"><img src="img/fab-lake-640.webp" width="640" height="360" alt="Deep blue lake with waves, a pale shore and forest behind." loading="lazy" decoding="async"><span>Lake</span></a>
+      <a href="img/fab-sunset-1600.webp"><img src="img/fab-sunset-640.webp" width="640" height="360" alt="Pink sunset sky mirrored in dark water between wooded hills." loading="lazy" decoding="async"><span>Sunset</span></a>
+      <a href="img/fab-cave-1600.webp"><img src="img/fab-cave-640.webp" width="640" height="360" alt="Cave hall lit orange by a pool of lava, with purple crystals at the sides." loading="lazy" decoding="async"><span>Light from lava</span></a>
+      <a href="img/fab-night-1600.webp"><img src="img/fab-night-640.webp" width="640" height="360" alt="Night meadow under blocky clouds, with a portal and white lamps that light the grass." loading="lazy" decoding="async"><span>Lamps at night</span></a>
+      <a href="img/fab-end-1600.webp"><img src="img/fab-end-640.webp" width="640" height="360" alt="Pale ground and dark towers under a purple sky full of mist." loading="lazy" decoding="async"><span>The End</span></a>
+      <a href="img/fab-relief-1600.webp"><img src="img/fab-relief-640.webp" width="640" height="360" alt="Wall of wool, sand, bricks, planks and logs with depth in the surface." loading="lazy" decoding="async"><span>Relief made from the textures</span></a>
+      <a href="img/fab-valley-1600.webp"><img src="img/fab-valley-640.webp" width="640" height="360" alt="Valley with a lake, a small mountain and forest under rows of clouds." loading="lazy" decoding="async"><span>The whole test scene</span></a>
+    </div>
+  </div>
+</section>
+
+<section class="works" id="works">
+  <div class="wrap">
+    <div class="score">
+      <h2><b>What works.</b> Counted, not guessed.</h2>
+      <p class="sum"><b>1,501</b> of 1,507 parts <span>99.6 %</span></p>
+      <p>We went through Java’s own code, listed 25 kinds of things, and checked which of them exist in MCUnreal. Last counted on 26 December 2026.</p>
+      <p class="warn"><strong>Read this number with care.</strong> It says that a part exists, not that every detail looks and acts exactly the same. Every line counts the same, so a small setting weighs as much as a creature.</p>
+    </div>
+    <ul class="ledger" aria-label="Parts built, by kind">
+      <li><span>Messages from the server</span><b>174</b></li>
+      <li><span>Creatures and other entities</span><b>152</b></li>
+      <li><span>Particles</span><b>128</b></li>
+      <li><span>Item data types</span><b>123</b></li>
+      <li><span>Screens and menus</span><b>119</b></li>
+      <li class="part"><span>Settings that do something</span><b>112 <small>of 118</small></b></li>
+      <li><span>World events</span><b>93</b></li>
+      <li><span>Messages to the server</span><b>85</b></li>
+      <li><span>Key bindings</span><b>64</b></li>
+      <li><span>Entity events</span><b>64</b></li>
+      <li><span>Item model rules</span><b>61</b></li>
+      <li><span>Environment attributes</span><b>52</b></li>
+      <li><span>F3 entries</span><b>51</b></li>
+      <li><span>Entity data types</span><b>44</b></li>
+      <li><span>Realms screens</span><b>27</b></li>
+      <li><span>Special blocks, such as chests and signs</span><b>26</b></li>
+      <li><span>Container types</span><b>26</b></li>
+      <li><span>Text click and hover actions</span><b>22</b></li>
+      <li><span>Looping sounds</span><b>17</b></li>
+      <li><span>Recipe displays</span><b>16</b></li>
+      <li><span>Game events</span><b>14</b></li>
+      <li><span>Dialog types</span><b>13</b></li>
+      <li><span>Pop-up messages</span><b>7</b></li>
+      <li><span>World types</span><b>6</b></li>
+      <li><span>Picture list rules of resource packs</span><b>5</b></li>
+    </ul>
+    <div class="three">
+      <div>
+        <h3>The six that are missing</h3>
+        <p>Six settings have no effect. They choose between Java’s own ways of drawing, or belong to a Mac or to Linux, so they mean nothing here.</p>
+      </div>
+      <div>
+        <h3>Known differences</h3>
+        <ul>
+          <li>Guests in your own world are not checked with Mojang yet.</li>
+          <li>Some tool rules of data packs are read too generously.</li>
+          <li>A few item details are not read when they are written on the item itself.</li>
+          <li>A mouse wheel that tilts sideways does nothing.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Not proven yet</h3>
+        <p>Public servers, skins, friends, reports and Realms with a real account. All of these exist, but have only met stand-ins on the maker’s own computer.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="launcher" id="launcher">
+  <div class="wrap">
+    <div class="head">
+      <h2><b>The launcher.</b> One button at a time.</h2>
+      <p>It signs you in, checks that you own the game, gets the files from Mojang and starts MCUnreal.</p>
+    </div>
+    <div class="steps">
+      <div class="tabs" role="tablist" aria-label="Steps of the launcher">
+        <button type="button" role="tab" id="t1" aria-controls="p1" aria-selected="true"><b>Sign in</b><span>Through Microsoft, never here</span></button>
+        <button type="button" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1"><b>First way: a code</b><span>Needs Mojang’s approval</span></button>
+        <button type="button" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1"><b>Second way: the Minecraft Launcher</b><span>Until then</span></button>
+        <button type="button" role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1"><b>The check</b><span>No game, no download</span></button>
+        <button type="button" role="tab" id="t5" aria-controls="p5" aria-selected="false" tabindex="-1"><b>The files</b><span>Only from Mojang</span></button>
+        <button type="button" role="tab" id="t6" aria-controls="p6" aria-selected="false" tabindex="-1"><b>Play</b><span>That is all</span></button>
+      </div>
+      <div class="panes">
+        <figure role="tabpanel" id="p1" aria-labelledby="t1" tabindex="0"><img src="img/launcher-start-1120.webp" srcset="img/launcher-start-640.webp 640w, img/launcher-start-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher with the name MCUnreal over a blocky lake at dusk and one large button: Play." loading="lazy" decoding="async"><figcaption>One button. The landscape behind it is drawn by the launcher’s own program.</figcaption></figure>
+        <figure role="tabpanel" id="p2" aria-labelledby="t2" tabindex="0"><img src="img/launcher-code-1120.webp" srcset="img/launcher-code-640.webp 640w, img/launcher-code-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher shows a code to type on Microsoft’s page and says that it never sees your password." loading="lazy" decoding="async"><figcaption>You type a short code on Microsoft’s page and sign in there. This way needs an app id that Mojang has approved. It is not approved yet.</figcaption></figure>
+        <figure role="tabpanel" id="p3" aria-labelledby="t3" tabindex="0"><img src="img/launcher-wait-1120.webp" srcset="img/launcher-wait-640.webp 640w, img/launcher-wait-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher waits: Press Play once in the Minecraft Launcher. It closes by itself." loading="lazy" decoding="async"><figcaption>Until the code works, you press Play once in the official Minecraft Launcher, on a version called MCUnreal. It hands over the sign-in, as it does to every version it starts.</figcaption></figure>
+        <figure role="tabpanel" id="p4" aria-labelledby="t4" tabindex="0"><img src="img/launcher-notowned-1120.webp" srcset="img/launcher-notowned-640.webp 640w, img/launcher-notowned-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher message: No Minecraft: Java Edition on this account." loading="lazy" decoding="async"><figcaption>Minecraft’s own service says whether the account owns Minecraft: Java Edition. If it does not, nothing is downloaded and there is no Play button.</figcaption></figure>
+        <figure role="tabpanel" id="p5" aria-labelledby="t5" tabindex="0"><img src="img/launcher-files-1120.webp" srcset="img/launcher-files-640.webp 640w, img/launcher-files-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher by day with a progress bar: Getting sounds, 40%." loading="lazy" decoding="async"><figcaption>About 660 MB. What the Minecraft Launcher already has is copied, the rest comes from Mojang’s servers. Every file is checked.</figcaption></figure>
+        <figure role="tabpanel" id="p6" aria-labelledby="t6" tabindex="0"><img src="img/launcher-ready-1120.webp" srcset="img/launcher-ready-640.webp 640w, img/launcher-ready-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher at dusk with a large Play button and the made-up player name Lantern_Fox." loading="lazy" decoding="async"><figcaption>The launcher gets small and comes back when the game ends. Lantern_Fox is a made-up player.</figcaption></figure>
+      </div>
+    </div>
+    <p class="warn"><strong>First real sign-in: 26 December 2026.</strong> The second way has signed its maker in through the real Minecraft Launcher and started the game, on one computer. The way with a code has only met a stand-in, and so have the launcher’s own downloads. It also still needs Unreal Engine 5.9 on the computer.</p>
+  </div>
+</section>
+
+<section class="account" id="account">
+  <div class="wrap">
+    <h2><b>Your account</b> stays yours.</h2>
+    <ol>
+      <li><h3>No password here</h3><p>You sign in on Microsoft’s own page or in the official Minecraft Launcher. MCUnreal never sees your password.</p></li>
+      <li><h3>You must own the game</h3><p>Minecraft’s service is asked whether the account owns Minecraft: Java Edition. Without it the launcher downloads nothing and starts nothing.</p></li>
+      <li><h3>Files only from Mojang</h3><p>Game files come from Mojang’s servers or from your own Minecraft folder. We include none and pass none on.</p></li>
+      <li><h3>Locked on your computer</h3><p>Your sign-in is kept encrypted by Windows, for your Windows user only. Signing out deletes it.</p></li>
+      <li><h3>Sent to nobody else</h3><p>It goes only to Microsoft, Xbox and Minecraft services. Servers you join get your player name and id, as from any client, never the sign-in itself.</p></li>
+      <li><h3>Nothing for us</h3><p>No ads, no payments, no tracking. There is no server of ours that MCUnreal reports to.</p></li>
+    </ol>
+    <p><a class="btn dark" href="privacy.html">Read all of it in plain English</a></p>
+  </div>
+</section>
+
+<section class="how wrap" id="how">
+  <h2><b>How it is built.</b> For the curious.</h2>
+  <div class="flow" role="img" aria-label="Minecraft’s server program sends the world to MCUnreal over protocol 779. MCUnreal turns it into shapes, and Unreal Engine draws them on the graphics card.">
+    <div><b>Minecraft’s server</b><span>decides the rules, from Mojang</span></div><i>protocol 779</i>
+    <div class="us"><b>MCUnreal</b><span>world, creatures, menus, sound in C++</span></div><i>blocks and models</i>
+    <div><b>Unreal Engine 5.9</b><span>draws, DirectX 12 or Vulkan</span></div>
+  </div>
+  <div class="three">
+    <div><h3>The server is right</h3><p>MCUnreal guesses ahead, so that walking and building feel immediate. When the server disagrees, the server wins.</p></div>
+    <div><h3>Checked against Java</h3><p>Every part follows what the Java client does, checked in its code and not from memory. For placing blocks, about 550,000 cases were compared. None differed.</p></div>
+    <div><h3>Blocks live on the graphics card</h3><p>Solid blocks are packed there and picked out there. At 32 chunks this took the game’s memory from 23.3 GB to 4.4 GB in our test world.</p></div>
+  </div>
+</section>
+
+<section class="then wrap" id="then">
+  <h2><b>Before and now.</b> It did not start pretty.</h2>
+  <div class="pairs">
+    <figure><img src="img/early-terrain-640.webp" width="640" height="360" alt="Early: broken grey terrain with holes and floating water." loading="lazy" decoding="async"><img src="img/game-river-640.webp" width="640" height="360" alt="Later: a complete river landscape with trees and clouds." loading="lazy" decoding="async"><figcaption>The world</figcaption></figure>
+    <figure><img src="img/early-pig-640.webp" width="640" height="360" alt="Early: a player and a pig stuck in each other above a lone green square on black." loading="lazy" decoding="async"><img src="img/game-farm-640.webp" width="640" height="360" alt="Later: pigs, cows and chickens in several colours on a stone floor." loading="lazy" decoding="async"><figcaption>Animals</figcaption></figure>
+    <figure><img src="img/early-inventory-640.webp" width="640" height="360" alt="Early: inventory with an empty hole where the player should be." loading="lazy" decoding="async"><img src="img/game-inventory-640.webp" width="640" height="360" alt="Later: inventory with the player and proper item pictures." loading="lazy" decoding="async"><figcaption>Inventory</figcaption></figure>
+  </div>
+</section>
+
+<section class="next wrap" id="next">
+  <h2><b>What comes next.</b> No dates, only the order.</h2>
+  <ol>
+    <li><h3>Fabulous in the game</h3><p>The look is finished in the test scene and is moving into the game now.</p></li>
+    <li><h3>Sign-in by code</h3><p>As soon as Mojang has approved it. Along with it come public servers, skins, friends and Realms with a real account.</p></li>
+    <li><h3>More work for the graphics card</h3><p>Water and glass near you are still drawn the slower way.</p></li>
+    <li><h3>A setup for everyone</h3><p>One step that prepares the game’s files still needs things that exist only on the maker’s computer and cannot be handed out. Before that is solved there will be no download.</p></li>
+  </ol>
+</section>
+
+<section class="questions wrap" id="questions">
+  <h2><b>Questions</b> and short answers.</h2>
+  <div>
+    <details><summary>Is this official?</summary><p>No. MCUnreal is a private project. It is not approved by or associated with Mojang or Microsoft.</p></details>
+    <details><summary>Does it cost anything?</summary><p>No. MCUnreal is free, without ads or payments.</p></details>
+    <details><summary>Do I need to own Minecraft?</summary><p>Yes, Minecraft: Java Edition, on the Microsoft account you sign in with. The launcher checks it before it downloads anything.</p></details>
+    <details><summary>Can I download it?</summary><p>Not yet. There is nothing to download here or anywhere else. If somebody offers you a copy, it is not from us.</p></details>
+    <details><summary>Is the source code public?</summary><p>No. The repository on GitHub holds only this website, pictures and news of the project.</p></details>
+    <details><summary>Does it work on servers?</summary><p>It speaks the same protocol as Minecraft Java 26.4.1, and in tests it joins 26.4.1 servers and plays on them. Those servers ran on the maker’s own computer. Public servers ask for a signed-in account, and that has not been tried yet.</p></details>
+    <details><summary>Does it work on every computer?</summary><p>Nobody knows yet. It is made for Windows and has been measured on one very fast computer only.</p></details>
+  </div>
+</section>
+
+<section class="repo wrap" id="repository">
+  <div>
+    <h2><b>On GitHub.</b> What is there and what is not.</h2>
+    <p><a class="btn strong" href="https://github.com/TTG24/mcunreal">Open the repository</a></p>
+  </div>
+  <dl>
+    <div><dt>There</dt><dd>This website, pictures of the game, and the state of the project.</dd></div>
+    <div><dt>Not there</dt><dd>The source code of the game and the launcher, anything to download and play, and any file of Mojang’s.</dd></div>
+  </dl>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="notice">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+    <div class="foot">
+      <a class="mark" href="#top" aria-label="MCUnreal, to the top"><b>MC</b>Unreal</a>
+      <nav aria-label="Footer"><a href="#top">Top</a><a href="#works">What works</a><a href="#questions">Questions</a><a href="privacy.html">Privacy and sign-in</a><a href="https://github.com/TTG24/mcunreal">Repository on GitHub</a></nav>
+    </div>
+    <p class="small">Minecraft is a trademark of the Microsoft group of companies, Unreal Engine one of Epic Games. Both names are used here only to say what MCUnreal works with. This site sets no cookies and loads nothing from other addresses.</p>
+  </div>
+</footer>
+
+<dialog id="viewer" aria-label="Picture">
+  <figure><img alt=""><figcaption></figcaption></figure>
+  <button type="button" class="prev" aria-label="Previous picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button type="button" class="nextp" aria-label="Next picture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+  <button type="button" class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy and sign-in: MCUnreal</title>
+<meta name="description" content="How MCUnreal signs players in, checks that they own Minecraft: Java Edition, what it keeps on the computer and what it sends to whom.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b1126">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/site.css">
+<script src="js/site.js" defer></script>
+</head>
+<body class="paper">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="bar solid" id="top">
+  <a class="mark" href="index.html" aria-label="MCUnreal, front page"><b>MC</b>Unreal</a>
+  <button class="burger" type="button" aria-expanded="false" aria-controls="menu"><span></span><span></span><span class="hide">Menu</span></button>
+  <nav id="menu" aria-label="Main">
+    <a href="index.html">Front page</a>
+    <a href="index.html#works">What works</a>
+    <a href="index.html#launcher">Launcher</a>
+    <a href="index.html#questions">Questions</a>
+    <a href="privacy.html" aria-current="page">Privacy</a>
+    <a class="git" href="https://github.com/TTG24/mcunreal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 6-12 3-12 6"/></svg>Repository</a>
+  </nav>
+</header>
+
+<main id="main" class="text">
+  <div class="intro">
+    <h1><b>Privacy</b> and sign-in</h1>
+    <p class="lead">What MCUnreal does with your Microsoft account and your data. In plain English, and complete as far as we know.</p>
+    <p class="date">State of 26 December 2026. Describes the launcher and the game as they are built today.</p>
+  </div>
+
+  <aside class="index" aria-label="On this page">
+    <a href="#short">In short</a><a href="#state">Where things stand</a><a href="#ways">Two ways to sign in</a><a href="#own">Owning the game</a><a href="#kept">What is kept</a><a href="#sent">What is sent</a><a href="#files">Game files</a><a href="#folder">Your Minecraft folder</a><a href="#never">What we never do</a><a href="#site">This website</a><a href="#ask">Questions</a>
+  </aside>
+
+  <article>
+    <section id="short">
+      <h2>In short</h2>
+      <ul class="ticks">
+        <li>You sign in on Microsoft’s own page or in the official Minecraft Launcher. MCUnreal never sees your password.</li>
+        <li>Minecraft’s own service is asked whether your account owns Minecraft: Java Edition. If it does not, the launcher downloads nothing and starts nothing.</li>
+        <li>Game files come only from Mojang’s servers, or from the Minecraft folder you already have. We include none and pass none on.</li>
+        <li>Your sign-in stays on your computer, encrypted for your Windows user. It is sent only to Microsoft, Xbox and Minecraft services.</li>
+        <li>Servers you join get your player name and your player id. They never get the sign-in itself.</li>
+        <li>No ads, no payments, no tracking. There is no server of ours that MCUnreal reports to.</li>
+      </ul>
+    </section>
+
+    <section id="state">
+      <h2>Where things stand</h2>
+      <p>MCUnreal has not been released. There is no download.</p>
+      <p>The sign-in is built. The second way below has been used with the real services by its maker, on one computer, since 26 December 2026. <strong>The first way has only been tested against a stand-in, with made-up accounts.</strong> This page says what the program is written to do.</p>
+      <p>The first way needs an app id that Mojang has approved for the Java Edition Game Service API. That approval has not been given yet.</p>
+    </section>
+
+    <section id="ways">
+      <h2>Two ways to sign in</h2>
+      <h3>1. With a code on Microsoft’s page</h3>
+      <p>This is the way we want to use, and the one the approval is for.</p>
+      <ol class="path">
+        <li>The launcher asks Microsoft for a short code and shows it to you.</li>
+        <li>Microsoft’s page opens in your browser. You type the code and sign in there. Your password goes to Microsoft and to nobody else.</li>
+        <li>Microsoft gives the launcher a pass for Xbox sign-in. It asks for that right and for the right to renew it, and for nothing else: not your mail, not your files, not your contacts.</li>
+        <li>Xbox Live and then Minecraft’s service exchange it for a Minecraft pass.</li>
+        <li>With that pass the launcher checks that you own the game, and reads your player name, player id and skin.</li>
+      </ol>
+      <p>The Minecraft pass is good for about a day. The launcher can renew it without asking you again, until you sign out or Microsoft ends it.</p>
+
+      <h3>2. Through the official Minecraft Launcher</h3>
+      <p>This is for the time until the code works. Tools that load mods go the same way.</p>
+      <ol class="path">
+        <li>When you are not signed in and press “Play”, our launcher adds a version called MCUnreal to your Minecraft folder and opens the official Minecraft Launcher.</li>
+        <li>If you are not signed in there, that launcher shows its own Microsoft sign-in.</li>
+        <li>You press Play there, once, yourself. The Minecraft Launcher may tell you that this is a modified version. That is right: it is ours.</li>
+        <li>The Minecraft Launcher starts a small program of ours and hands it your player name, player id and access token, as it does for every version it starts.</li>
+        <li>That program passes the three on to our launcher, directly from program to program on your computer. It writes them to no file and no log. Then it ends.</li>
+        <li>Our launcher asks Minecraft’s service whether the token is good, whether it belongs to that player and whether the account owns the game. Only then does it keep it.</li>
+      </ol>
+      <p>In this way our launcher</p>
+      <ul>
+        <li>never opens the files in which the Minecraft Launcher keeps its accounts,</li>
+        <li>never uses the Minecraft Launcher’s own app id,</li>
+        <li>never clicks or types anything in it for you,</li>
+        <li>closes it, once you have pressed Play there, with the normal message to close a window.</li>
+      </ul>
+      <p>The token is good for about a day. It cannot be renewed by us. When it has run out, you press Play there once more.</p>
+    </section>
+
+    <section id="own">
+      <h2>Owning the game</h2>
+      <p>After every sign-in, and when the launcher starts with an internet connection and a sign-in that is still good, it asks Minecraft’s service for the licences of the account. It looks for Minecraft: Java Edition.</p>
+      <ul>
+        <li><strong>Not there:</strong> the launcher says so, keeps no sign-in, downloads nothing and shows no Play button.</li>
+        <li><strong>No internet, or the sign-in has run out:</strong> you can go on playing your own worlds for up to 30 days after the last successful check. Downloads and online servers need a new sign-in.</li>
+      </ul>
+    </section>
+
+    <section id="kept">
+      <h2>What is kept on your computer</h2>
+      <table>
+        <thead><tr><th>What</th><th>How</th><th>Until</th></tr></thead>
+        <tbody>
+          <tr><td data-h="What">Player name, player id and Minecraft pass</td><td data-h="How">Encrypted by Windows (DPAPI), so that only your Windows user on this computer can open it</td><td data-h="Until">Sign out</td></tr>
+          <tr><td data-h="What">Key to renew the sign-in, first way only</td><td data-h="How">Encrypted the same way</td><td data-h="Until">Sign out</td></tr>
+          <tr><td data-h="What">Player id and time of the last check that you own the game</td><td data-h="How">Encrypted the same way</td><td data-h="Until">Sign out</td></tr>
+          <tr><td data-h="What">Picture of your skin, for the small head in the launcher</td><td data-h="How">Plain picture file</td><td data-h="Until">Sign out</td></tr>
+          <tr><td data-h="What">Your settings, the game’s files, and copies of the Minecraft Launcher’s list of versions (second way only)</td><td data-h="How">Plain files</td><td data-h="Until">You delete them</td></tr>
+          <tr><td data-h="What">The game’s log. It can contain your player name and the servers you join, never the pass</td><td data-h="How">Plain text file, not sent anywhere by MCUnreal</td><td data-h="Until">Overwritten, or you delete it</td></tr>
+        </tbody>
+      </table>
+      <p>Encrypted by Windows means: safe from other users and from somebody who copies the file. A harmful program that already runs under your own Windows user could still open it. That is true for most programs that keep a sign-in.</p>
+      <p>“Sign out” deletes the first four from this computer. To take away the right on Microsoft’s side as well, remove the app in your Microsoft account’s settings.</p>
+    </section>
+
+    <section id="sent">
+      <h2>What is sent, and to whom</h2>
+      <h3>By the launcher</h3>
+      <table>
+        <thead><tr><th>To</th><th>What</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td data-h="To">Microsoft<small>login.microsoftonline.com</small></td><td data-h="What">Our app id, the code, later the key to renew</td><td data-h="Why">Sign-in, first way only</td></tr>
+          <tr><td data-h="To">Xbox Live<small>user.auth.xboxlive.com xsts.auth.xboxlive.com</small></td><td data-h="What">The pass from Microsoft</td><td data-h="Why">Sign-in, first way only</td></tr>
+          <tr><td data-h="To">Minecraft services<small>api.minecraftservices.com</small></td><td data-h="What">The pass from Xbox, then the Minecraft pass</td><td data-h="Why">Sign-in, owning the game, name and skin</td></tr>
+          <tr><td data-h="To">Mojang’s file servers<small>piston-meta.mojang.com piston-data.mojang.com libraries.minecraft.net resources.download.minecraft.net textures.minecraft.net</small></td><td data-h="What">Only the question for a file. No name, no pass</td><td data-h="Why">Game files and your skin</td></tr>
+        </tbody>
+      </table>
+      <h3>By the game</h3>
+      <table>
+        <thead><tr><th>To</th><th>What</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td data-h="To">Mojang’s session server<small>sessionserver.mojang.com</small></td><td data-h="What">The Minecraft pass, your player id and a number for the server</td><td data-h="Why">To prove to an online server that you are you</td></tr>
+          <tr><td data-h="To">Minecraft services<small>api.minecraftservices.com api.mojang.com discovery.minecraftservices.com</small> and the addresses this service names</td><td data-h="What">The Minecraft pass, and what you do there: friends, blocked players, a report you send</td><td data-h="Why">Keys for signed chat, friends, reports, names and skins of players</td></tr>
+          <tr><td data-h="To">Minecraft Realms<small>realms.minecraft.net realms.minecraft-services.net</small></td><td data-h="What">The Minecraft pass, your player name, and a world if you upload one</td><td data-h="Why">Only for Realms</td></tr>
+          <tr><td data-h="To">Servers you join</td><td data-h="What">Player name, player id, public key for signed chat, your game settings such as language, and what you do and write there. <strong>Never the Minecraft pass</strong></td><td data-h="Why">To play there, as with any client</td></tr>
+          <tr><td data-h="To">An address that such a server names for its resource pack</td><td data-h="What">Player name, player id and game version</td><td data-h="Why">To download the pack</td></tr>
+        </tbody>
+      </table>
+      <p>Everybody you connect to also sees your internet address. That is how the internet works. Microsoft’s and Mojang’s own privacy rules apply to what they receive, and each server has its own.</p>
+      <p>MCUnreal does not send the usage data that Mojang’s own client sends.</p>
+      <p>The game runs on Unreal Engine by Epic Games. We have not yet examined whether the engine itself sends anything to Epic, for example a report after a crash. We will do that before a release and write the answer here.</p>
+    </section>
+
+    <section id="files">
+      <h2>Game files</h2>
+      <p>MCUnreal needs textures, sounds, languages and the server program of Minecraft: Java Edition. They belong to Mojang.</p>
+      <ul>
+        <li>The launcher contains none of them, and neither this website nor its repository offers them.</li>
+        <li>After the check that you own the game, the launcher gets them from Mojang’s servers, on your computer, for you. If a list names any other address, the launcher refuses it.</li>
+        <li>What the Minecraft Launcher has already loaded is copied from your own Minecraft folder.</li>
+        <li>Every file is checked against the size and checksum that Mojang gives.</li>
+      </ul>
+      <p>The screenshots on this website show Minecraft’s textures, because that is what the game looks like.</p>
+      <p>One thing is unfinished: a step that prepares these files still needs working files that exist only on the maker’s computer and must not be handed out. MCUnreal will not be released before that is solved.</p>
+    </section>
+
+    <section id="folder">
+      <h2>What the second way adds to your Minecraft folder</h2>
+      <ul>
+        <li>one version, called MCUnreal,</li>
+        <li>one small Java program that belongs to it,</li>
+        <li>one entry called MCUnreal in the list of the Minecraft Launcher. All other entries stay as they are, and a copy of the list is made first.</li>
+      </ul>
+      <p>“Remove from the Minecraft Launcher” in the settings of our launcher takes these out again.</p>
+    </section>
+
+    <section id="never">
+      <h2>What we never do</h2>
+      <ul>
+        <li>Ask for your password, or show a page that looks like Microsoft’s.</li>
+        <li>Get Minecraft’s files for anybody who does not own the game.</li>
+        <li>Send your sign-in to us or to anybody not named above.</li>
+        <li>Show ads, take money, sell data or count what you do.</li>
+      </ul>
+    </section>
+
+    <section id="site">
+      <h2>This website</h2>
+      <p>It sets no cookies, counts no visits and loads nothing from other addresses. As with every website, the computers that deliver it see your internet address while they do so.</p>
+      <p>Links lead to GitHub. What happens there is up to GitHub.</p>
+    </section>
+
+    <section id="ask">
+      <h2>Questions</h2>
+      <p>Please ask in the <a href="https://github.com/TTG24/mcunreal">repository on GitHub</a>. Do not post passwords, codes or anything else private there.</p>
+      <p>If something about sign-in or data changes, this page changes first.</p>
+    </section>
+  </article>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="notice">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+    <div class="foot">
+      <a class="mark" href="index.html" aria-label="MCUnreal, front page"><b>MC</b>Unreal</a>
+      <nav aria-label="Footer"><a href="index.html">Front page</a><a href="index.html#works">What works</a><a href="index.html#questions">Questions</a><a href="#top">Top</a><a href="https://github.com/TTG24/mcunreal">Repository on GitHub</a></nav>
+    </div>
+    <p class="small">Minecraft is a trademark of the Microsoft group of companies, Unreal Engine one of Epic Games. Both names are used here only to say what MCUnreal works with. This site sets no cookies and loads nothing from other addresses.</p>
+  </div>
+</footer>
+</body>
+</html>
