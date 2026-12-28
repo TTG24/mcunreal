@@ -58,14 +58,14 @@ dt{color:var(--sun);font-weight:600}.facts dd{color:var(--text)}
 
 /* comparison */
 .look{padding-bottom:var(--gap)}
-.compare{--cut:50%;position:relative;width:min(100%,1480px);margin-inline:auto;aspect-ratio:16/9;max-height:88vh;overflow:hidden;background:var(--raised)}
+.compare{--a:33%;--b:67%;position:relative;width:min(100%,1480px);margin-inline:auto;aspect-ratio:16/9;max-height:88vh;overflow:hidden;background:var(--raised);cursor:ew-resize;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 @media(min-width:1560px){.compare{border-radius:18px}}
-.compare img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.compare .over{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
-.compare::after{content:"";position:absolute;inset:0 auto 0 var(--cut);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 18px #0008}
-.handle{position:absolute;z-index:2;top:50%;left:var(--cut);width:58px;height:58px;margin:-29px;border-radius:15px;background:linear-gradient(#ffcf7a,#ffa845);box-shadow:0 6px 24px #0008;display:grid;place-items:center}.handle svg{width:28px;fill:none;stroke:#241405;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
-.compare input{position:absolute;z-index:3;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
-.compare:has(input:focus-visible){outline:3px solid var(--sun);outline-offset:4px}
-.tag{position:absolute;z-index:1;bottom:18px;padding:7px 15px;border-radius:9px;background:#0b1126d9;font-weight:650;font-size:15px}.tag.left{left:18px}.tag.right{right:18px}
+.compare img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}.compare .over.one{clip-path:inset(0 calc(100% - var(--a)) 0 0)}.compare .over.two{clip-path:inset(0 calc(100% - var(--b)) 0 0)}
+.compare::before,.compare::after{content:"";position:absolute;z-index:1;inset:0 auto 0 var(--a);width:3px;margin-left:-1.5px;background:#fff;box-shadow:0 0 18px #0008;pointer-events:none}.compare::after{left:var(--b)}
+.handle{position:absolute;z-index:2;top:50%;left:var(--a);width:58px;height:58px;margin:-29px;border-radius:15px;background:linear-gradient(#ffcf7a,#ffa845);box-shadow:0 6px 24px #0008;display:grid;place-items:center;pointer-events:none}.handle.two{left:var(--b)}.handle svg{width:28px;fill:none;stroke:#241405;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.compare input{position:absolute;z-index:3;left:0;bottom:0;width:100%;height:1px;margin:0;opacity:0;pointer-events:none}
+.compare:has(input.one:focus-visible) .handle.one,.compare:has(input.two:focus-visible) .handle.two{outline:3px solid #fff;outline-offset:4px}
+.tag{position:absolute;z-index:1;bottom:18px;padding:7px 15px;border-radius:9px;background:#0b1126d9;font-weight:650;font-size:15px;transform:translateX(-50%);transition:opacity .2s;pointer-events:none}.tag.n{left:calc(var(--a)/2)}.tag.f{left:calc((var(--a) + var(--b))/2)}.tag.u{left:calc((var(--b) + 100%)/2)}.tag.off{opacity:0}
 .notes{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(20px,3.4vw,52px);margin-top:28px;color:var(--soft)}.notes p{margin:0}.notes strong{color:var(--sun)}
 .perf{margin-top:clamp(44px,6vw,90px)}.perf figure{margin:0}.perf img{display:block;width:100%;height:auto;border-radius:16px}.perf figcaption,.perf .small{margin:12px 0 0;font-size:15px;color:var(--soft)}.perf h3{margin:0 0 10px;color:var(--sun)}.perf p{color:var(--soft)}
 
@@ -185,4 +185,4 @@ table{width:100%;border-collapse:collapse;margin:0 0 1.3em;font-size:.95em;line-
   @supports(animation-timeline:view()){.what h2,.head,.score h2,.sum,.wide figcaption,.map,.dial,.account li,.flow div,.pairs figure,.next li,.mosaic a{animation:rise both linear;animation-timeline:view();animation-range:entry 0 entry 55%}@keyframes rise{from{opacity:.25;transform:translateY(26px)}}}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition-duration:.01ms!important}}
-@media(forced-colors:active){.handle,.compare::after{background:Highlight}}
+@media(forced-colors:active){.handle,.compare::before,.compare::after{background:Highlight}}

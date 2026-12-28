@@ -84,17 +84,19 @@
 <section class="look" id="look">
   <div class="wrap head">
     <h2><b>Three looks.</b> One world.</h2>
-    <p>The normal look copies Java’s picture. Fabulous adds sun and shadows, light that bounces, coloured lamps, relief on the blocks, moving water and a real sky. Ultra does the light with ray tracing. Drag the handle.</p>
+    <p>The normal look copies Java’s picture. Fabulous adds sun and shadows, light that bounces, coloured lamps, relief on the blocks, moving water and a real sky. Ultra does the light with ray tracing. Drag the two handles.</p>
   </div>
   <div class="compare">
     <img src="img/village-ultra-1280.webp" srcset="img/village-ultra-768.webp 768w, img/village-ultra-1280.webp 1280w, img/village-ultra-1920.webp 1920w" sizes="(min-width: 1560px) 1480px, 100vw" width="1920" height="1080" alt="Ultra look: a village of wooden houses on a steep coast, with sunlight, soft shadows and clear shallow water with waves." loading="lazy" decoding="async">
-    <img class="over" src="img/village-normal-1280.webp" srcset="img/village-normal-768.webp 768w, img/village-normal-1280.webp 1280w, img/village-normal-1920.webp 1920w" sizes="(min-width: 1560px) 1480px, 100vw" width="1920" height="1080" alt="Normal look: the same village from the same place, with flat, even light and dark blue water." loading="lazy" decoding="async">
-    <span class="tag left">Normal</span><span class="tag right">Ultra</span>
-    <span class="handle" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6"/></svg></span>
-    <input type="range" min="0" max="100" value="50" step="1" aria-label="How much of the picture shows the normal look, in percent">
+    <img class="over two" src="img/village-fabulous-1280.webp" srcset="img/village-fabulous-768.webp 768w, img/village-fabulous-1280.webp 1280w, img/village-fabulous-1920.webp 1920w" sizes="(min-width: 1560px) 1480px, 100vw" width="1920" height="1080" alt="Fabulous look: the same village from the same place, with sunlight, shadows and clear, calmer water." loading="lazy" decoding="async">
+    <img class="over one" src="img/village-normal-1280.webp" srcset="img/village-normal-768.webp 768w, img/village-normal-1280.webp 1280w, img/village-normal-1920.webp 1920w" sizes="(min-width: 1560px) 1480px, 100vw" width="1920" height="1080" alt="Normal look: the same village from the same place, with flat, even light and dark blue water." loading="lazy" decoding="async">
+    <span class="tag n">Normal</span><span class="tag f">Fabulous</span><span class="tag u">Ultra</span>
+    <span class="handle one" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6"/></svg></span><span class="handle two" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6"/></svg></span>
+    <input type="range" class="one" min="0" max="100" value="33" step="1" aria-label="Where the normal look ends and Fabulous begins, in percent">
+    <input type="range" class="two" min="0" max="100" value="67" step="1" aria-label="Where Fabulous ends and Ultra begins, in percent">
   </div>
   <div class="wrap notes">
-    <p><strong>All three are in the game.</strong> Both halves were taken in it on 28 December 2026, at the same spot and the same time of day. The Fabulous picture of this village is <a href="#g2">further down</a>.</p>
+    <p><strong>All three are in the game.</strong> The three pictures were taken in it on 28 December 2026, at the same spot and the same time of day. Push the handles to an edge to see one look alone.</p>
     <p><strong>Ultra needs a graphics card with ray tracing.</strong> Real shadows and reflections, coloured light through stained glass, a torch in your hand that lights the way, wind in the leaves, plants that bend when you walk through, waves on the sea, morning mist, snow that builds up, rainbows and northern lights. Tried on one graphics card so far.</p>
     <p><strong>What they cost.</strong> Graphics time per frame at 1920 × 1080 and 32 chunks: normal about 1 ms, Fabulous 2.2 to 2.4 ms, Ultra 5.8 to 7.6 ms, or 3.5 to 4.4 ms with NVIDIA’s DLSS on Quality. Three views, one computer with an RTX 5090. Other computers will differ.</p>
   </div>

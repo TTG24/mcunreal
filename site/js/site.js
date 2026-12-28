@@ -28,9 +28,17 @@
     calm.addEventListener('change', function () { stop(calm.matches); });
   }, 30);
 
-  // ---- normal look against Fabulous
+  // ---- the three looks: two handles, the nearer one follows the finger; the other one gives way
   $$('.compare').forEach(function (box) {
-    var r = $('input', box), set = function () { box.style.setProperty('--cut', r.value + '%'); }; r.addEventListener('input', set); set();
+    var a = $('input.one', box), b = $('input.two', box), tags = $$('.tag', box), held = null;
+    var show = function () { var x = +a.value, y = +b.value, w = box.clientWidth / 100; box.style.setProperty('--a', x + '%'); box.style.setProperty('--b', y + '%'); [x, y - x, 100 - y].forEach(function (part, i) { tags[i].classList.toggle('off', part * w < tags[i].offsetWidth + 14); }); };
+    var put = function (r, v) { r.value = v; if (+a.value > +b.value) (r === a ? b : a).value = r.value; show(); };
+    var at = function (e) { var q = box.getBoundingClientRect(); return Math.max(0, Math.min(100, (e.clientX - q.left) / q.width * 100)); };
+    [a, b].forEach(function (r) { r.addEventListener('input', function () { put(r, r.value); }); });
+    box.addEventListener('pointerdown', function (e) { if (e.button) return; var v = at(e), x = Math.abs(v - a.value), y = Math.abs(v - b.value); held = x < y || (x === y && v < +a.value) ? a : b; try { box.setPointerCapture(e.pointerId); } catch (_) { } put(held, v); });
+    box.addEventListener('pointermove', function (e) { if (held) put(held, at(e)); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) { box.addEventListener(n, function () { held = null; }); });
+    window.addEventListener('resize', show); show();
   });
 
   // ---- the map: 257 x 257 chunks, every pixel one chunk
