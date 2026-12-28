@@ -39,6 +39,7 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 | **Parts of Java 26.4.1 that exist** | All 1,507. This counts whether a part exists, not whether every detail is the same |
 | **Render distance** | Up to 128 chunks in your own worlds, 32 elsewhere |
 | **Fabulous look** | In the game, still being polished |
+| **Performance Mode** | In the game: a small renderer of our own, about 1,350 instead of 740 frames per second on one computer with an RTX 5090 |
 | **Ultra** (ray tracing) | New in the game, tried on one graphics card so far |
 | **Unreal Engine** | No longer needed to run the game. It is a program of its own since 28 December 2026 |
 | **Launcher and sign-in** | Signs in through the Minecraft Launcher, on the maker's computer so far. Mojang's approval for sign-in by code is still open |

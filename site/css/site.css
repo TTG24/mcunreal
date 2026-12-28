@@ -67,6 +67,7 @@ dt{color:var(--sun);font-weight:600}.facts dd{color:var(--text)}
 .compare:has(input:focus-visible){outline:3px solid var(--sun);outline-offset:4px}
 .tag{position:absolute;z-index:1;bottom:18px;padding:7px 15px;border-radius:9px;background:#0b1126d9;font-weight:650;font-size:15px}.tag.left{left:18px}.tag.right{right:18px}
 .notes{display:grid;grid-template-columns:repeat(3,1fr);gap:clamp(20px,3.4vw,52px);margin-top:28px;color:var(--soft)}.notes p{margin:0}.notes strong{color:var(--sun)}
+.perf{margin-top:clamp(44px,6vw,90px)}.perf figure{margin:0}.perf img{display:block;width:100%;height:auto;border-radius:16px}.perf figcaption,.perf .small{margin:12px 0 0;font-size:15px;color:var(--soft)}.perf h3{margin:0 0 10px;color:var(--sun)}.perf p{color:var(--soft)}
 
 /* distance */
 .distance{background:var(--deep);padding-bottom:var(--gap)}
