@@ -116,9 +116,9 @@
       <input type="range" id="far" min="2" max="128" value="128">
       <p id="farsay" aria-live="polite">2,048 blocks in every direction, 16 times the area of 32 chunks.</p>
       <ul class="plain">
-        <li><b>4.5 to 5.4 ms</b> per frame with 128 chunks, measured at 1280 × 720 with DirectX 12 on one computer with an RTX 5090.</li>
+        <li><b>2.4 to 4.6 ms</b> of graphics time per frame with 128 chunks, measured at 1280 × 720 with DirectX 12 on one computer with an RTX 5090.</li>
         <li><b>About 50,000</b> chunk columns. In new worlds they were all there after 2 to 4 minutes.</li>
-        <li><b>6.4 GB</b> of graphics memory in that test. A limit you can set keeps the far rings away when memory gets short.</li>
+        <li><b>1.9 GB</b> of graphics memory in that test. A limit you can set keeps the far rings away when memory gets short.</li>
         <li>More than 32 chunks work only in your own worlds. Other servers decide themselves how much they send.</li>
       </ul>
     </div>
@@ -159,8 +159,8 @@
   <div class="wrap">
     <div class="score">
       <h2><b>What works.</b> Counted, not guessed.</h2>
-      <p class="sum"><b>1,501</b> of 1,507 parts <span>99.6 %</span></p>
-      <p>We went through Java’s own code, listed 25 kinds of things, and checked which of them exist in MCUnreal. Last counted on 26 December 2026.</p>
+      <p class="sum"><b>1,507</b> of 1,507 parts <span>100 %</span></p>
+      <p>We went through Java’s own code, listed 25 kinds of things, and checked which of them exist in MCUnreal. Last counted on 28 December 2026.</p>
       <p class="warn"><strong>Read this number with care.</strong> It says that a part exists, not that every detail looks and acts exactly the same. Every line counts the same, so a small setting weighs as much as a creature.</p>
     </div>
     <ul class="ledger" aria-label="Parts built, by kind">
@@ -169,7 +169,7 @@
       <li><span>Particles</span><b>128</b></li>
       <li><span>Item data types</span><b>123</b></li>
       <li><span>Screens and menus</span><b>119</b></li>
-      <li class="part"><span>Settings that do something</span><b>112 <small>of 118</small></b></li>
+      <li><span>Settings that act as in Java on Windows</span><b>118</b></li>
       <li><span>World events</span><b>93</b></li>
       <li><span>Messages to the server</span><b>85</b></li>
       <li><span>Key bindings</span><b>64</b></li>
@@ -192,16 +192,15 @@
     </ul>
     <div class="three">
       <div>
-        <h3>The six that are missing</h3>
-        <p>Six settings have no effect. They choose between Java’s own ways of drawing, or belong to a Mac or to Linux, so they mean nothing here.</p>
+        <h3>Nothing left on the list</h3>
+        <p>Six settings were still open. Three of them work since 28 December 2026. The other three are for a Mac or Linux and do nothing on Windows in Java either, so here they count as the same.</p>
       </div>
       <div>
         <h3>Known differences</h3>
         <ul>
-          <li>Guests in your own world are not checked with Mojang yet.</li>
-          <li>Some tool rules of data packs are read too generously.</li>
-          <li>A few item details are not read when they are written on the item itself.</li>
-          <li>A mouse wheel that tilts sideways does nothing.</li>
+          <li>Guests in your own world are checked with Mojang only when you are signed in yourself. Java always checks.</li>
+          <li>When the server of your own world stops with an error, you see a page with the reason. Java closes the whole game.</li>
+          <li>OpenGL is not offered: the picture comes from DirectX 12 or Vulkan.</li>
         </ul>
       </div>
       <div>

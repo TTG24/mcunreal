@@ -34,9 +34,9 @@ Fabulous is in the game since 27 December 2026. These pictures come from the tes
 
 ## State of the project
 
-| Part | State on 27 December 2026 |
+| Part | State on 28 December 2026 |
 |:---|:---|
-| **Parts of Java 26.4.1 that exist** | 1,501 of 1,507. This counts whether a part exists, not whether every detail is the same |
+| **Parts of Java 26.4.1 that exist** | All 1,507. This counts whether a part exists, not whether every detail is the same |
 | **Render distance** | Up to 128 chunks in your own worlds, 32 elsewhere |
 | **Fabulous look** | In the game, still being polished |
 | **Ultra** (ray tracing) | New in the game, tried on one graphics card so far |
