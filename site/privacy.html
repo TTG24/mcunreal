@@ -59,7 +59,7 @@
       <ul class="ticks">
         <li>You sign in on Microsoft’s own page or in the official Minecraft Launcher. MCUnreal never sees your password.</li>
         <li>Minecraft’s own service is asked whether your account owns Minecraft: Java Edition. If it does not, the launcher downloads nothing and starts nothing.</li>
-        <li>Game files come only from Mojang’s servers, or from the Minecraft folder you already have. We include none and pass none on.</li>
+        <li>Minecraft’s files come only from Mojang’s servers, or from the Minecraft folder you already have. We include none and pass none on. MCUnreal’s own files come from GitHub.</li>
         <li>Your sign-in stays on your computer, encrypted for your Windows user. It is sent only to Microsoft, Xbox and Minecraft services.</li>
         <li>Servers you join get your player name and your player id. They never get the sign-in itself.</li>
         <li>No ads, no payments, no tracking. Nothing comes to us by itself. After a crash you can send us a report, and you see all of it first.</li>
@@ -68,7 +68,7 @@
 
     <section id="state">
       <h2>Where things stand</h2>
-      <p>MCUnreal has not been released. There is no download.</p>
+      <p>The first public version is out, for Windows. It is still in the making.</p>
       <p>The sign-in is built. The second way below has been used with the real services by its maker, on one computer, since 26 December 2026. <strong>The first way has only been tested against a stand-in, with made-up accounts.</strong> This page says what the program is written to do.</p>
       <p>The first way needs an app id that Mojang has approved for the Java Edition Game Service API. That approval has not been given yet.</p>
     </section>
@@ -142,6 +142,8 @@
           <tr><td data-h="To">Microsoft<small>login.microsoftonline.com</small></td><td data-h="What">Our app id, the code, later the key to renew</td><td data-h="Why">Sign-in, first way only</td></tr>
           <tr><td data-h="To">Xbox Live<small>user.auth.xboxlive.com xsts.auth.xboxlive.com</small></td><td data-h="What">The pass from Microsoft</td><td data-h="Why">Sign-in, first way only</td></tr>
           <tr><td data-h="To">Minecraft services<small>api.minecraftservices.com</small></td><td data-h="What">The pass from Xbox, then the Minecraft pass</td><td data-h="Why">Sign-in, owning the game, name and skin</td></tr>
+          <tr><td data-h="To">GitHub<small>github.com objects.githubusercontent.com release-assets.githubusercontent.com</small></td><td data-h="What">Only the question for the newest version and its files. No name, no pass</td><td data-h="Why">MCUnreal itself and its updates</td></tr>
+          <tr><td data-h="To">Mojang’s download server<small>launcher.mojang.com</small></td><td data-h="What">Only the question for a file. No name, no pass</td><td data-h="Why">The Minecraft Launcher, only if it is missing and you press “Install it”</td></tr>
           <tr><td data-h="To">Mojang’s file servers<small>piston-meta.mojang.com piston-data.mojang.com libraries.minecraft.net resources.download.minecraft.net textures.minecraft.net</small></td><td data-h="What">Only the question for a file. No name, no pass</td><td data-h="Why">Game files and your skin</td></tr>
         </tbody>
       </table>

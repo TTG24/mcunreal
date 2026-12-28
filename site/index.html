@@ -16,7 +16,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://mcunreal.sommnas.org/">
 <meta property="og:title" content="MCUnreal">
-<meta property="og:description" content="The Minecraft Java 26.4.1 client, written new in Unreal Engine 5.9.&#10;&#10;See up to 128 chunks far, three looks from Java’s own picture to ray tracing, and what already works. In the making, no download yet.">
+<meta property="og:description" content="The Minecraft Java 26.4.1 client, written new in Unreal Engine 5.9.&#10;&#10;See up to 128 chunks far, three looks from Java’s own picture to ray tracing, and what already works. Free for Windows, for owners of Minecraft: Java Edition.">
 <meta property="og:image" content="https://mcunreal.sommnas.org/img/embed.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
@@ -54,8 +54,9 @@
   <div class="hero-in">
     <h1><b>MC</b>Unreal</h1>
     <p class="lead">A free, unofficial remake of the Minecraft Java 26.4.1 client, built from the ground up in Unreal Engine 5.9.</p>
-    <p class="state"><i></i>In the making. There is no download yet.</p>
-    <p class="go"><a class="btn strong" href="#look">See the three looks</a><a class="btn" href="#account">How sign-in works</a></p>
+    <p class="state"><i></i>First public version, for Windows 10 and 11. Still in the making.</p>
+    <p class="go"><a class="btn strong" href="https://github.com/TTG24/mcunreal/releases/latest/download/MCUnreal-Setup.exe">Download for Windows</a><a class="btn" href="#look">See the three looks</a></p>
+    <p class="under">Always the newest version, about 60 MB, from GitHub. You need an account that owns Minecraft: Java Edition.</p>
   </div>
   <div class="clock" role="group" aria-label="Time of day in the picture" hidden>
     <button type="button" data-time="morning" aria-pressed="false">Morning</button><button type="button" data-time="noon" aria-pressed="false">Noon</button><button type="button" data-time="evening" aria-pressed="true">Evening</button><button type="button" data-time="night" aria-pressed="false">Night</button><button type="button" class="hold" aria-pressed="false" aria-label="Stop the movement"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="p1" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="p2" d="M4 2.5v11l9-5.5z"/></svg></button>
@@ -231,27 +232,28 @@
   <div class="wrap">
     <div class="head">
       <h2><b>The launcher.</b> One button at a time.</h2>
-      <p>It signs you in, checks that you own the game, gets the files from Mojang and starts MCUnreal.</p>
+      <p>It installs MCUnreal where you want it, signs you in, checks that you own the game, gets the files and starts it.</p>
     </div>
     <div class="steps">
       <div class="tabs" role="tablist" aria-label="Steps of the launcher">
-        <button type="button" role="tab" id="t1" aria-controls="p1" aria-selected="true"><b>Sign in</b><span>Through Microsoft, never here</span></button>
-        <button type="button" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1"><b>First way: a code</b><span>Needs Mojang’s approval</span></button>
-        <button type="button" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1"><b>Second way: the Minecraft Launcher</b><span>Until then</span></button>
+        <button type="button" role="tab" id="t1" aria-controls="p1" aria-selected="true"><b>The folder</b><span>Where you want it</span></button>
+        <button type="button" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1"><b>The Minecraft Launcher</b><span>If it is not there yet</span></button>
+        <button type="button" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1"><b>Sign in</b><span>Through Microsoft, never here</span></button>
         <button type="button" role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1"><b>The check</b><span>No game, no download</span></button>
-        <button type="button" role="tab" id="t5" aria-controls="p5" aria-selected="false" tabindex="-1"><b>The files</b><span>Only from Mojang</span></button>
+        <button type="button" role="tab" id="t5" aria-controls="p5" aria-selected="false" tabindex="-1"><b>The files</b><span>MCUnreal from GitHub, Minecraft from Mojang</span></button>
         <button type="button" role="tab" id="t6" aria-controls="p6" aria-selected="false" tabindex="-1"><b>Play</b><span>That is all</span></button>
       </div>
       <div class="panes">
-        <figure role="tabpanel" id="p1" aria-labelledby="t1" tabindex="0"><img src="img/launcher-start-1120.webp" srcset="img/launcher-start-640.webp 640w, img/launcher-start-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher with the name MCUnreal over a blocky lake at dusk and one large button: Play." loading="lazy" decoding="async"><figcaption>One button. The landscape behind it is drawn by the launcher’s own program.</figcaption></figure>
-        <figure role="tabpanel" id="p2" aria-labelledby="t2" tabindex="0"><img src="img/launcher-code-1120.webp" srcset="img/launcher-code-640.webp 640w, img/launcher-code-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher shows a code to type on Microsoft’s page and says that it never sees your password." loading="lazy" decoding="async"><figcaption>You type a short code on Microsoft’s page and sign in there. This way needs an app id that Mojang has approved. It is not approved yet.</figcaption></figure>
-        <figure role="tabpanel" id="p3" aria-labelledby="t3" tabindex="0"><img src="img/launcher-wait-1120.webp" srcset="img/launcher-wait-640.webp 640w, img/launcher-wait-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher waits: Press Play once in the Minecraft Launcher. It closes by itself." loading="lazy" decoding="async"><figcaption>Until the code works, you press Play once in the official Minecraft Launcher, on a version called MCUnreal. It hands over the sign-in, as it does to every version it starts.</figcaption></figure>
+        <figure role="tabpanel" id="p1" aria-labelledby="t1" tabindex="0"><img src="img/launcher-folder-1120.webp" srcset="img/launcher-folder-640.webp 640w, img/launcher-folder-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher at night: Install MCUnreal, with a field for the folder and the buttons Change and Install." loading="lazy" decoding="async"><figcaption>You choose the folder. It needs about 1.2 GB there in the end, 3 GB while it installs, and no administrator rights.</figcaption></figure>
+        <figure role="tabpanel" id="p2" aria-labelledby="t2" tabindex="0"><img src="img/launcher-first-1120.webp" srcset="img/launcher-first-640.webp 640w, img/launcher-first-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher by day: First, the Minecraft Launcher, with a button to install it." loading="lazy" decoding="async"><figcaption>MCUnreal signs you in through Mojang’s own launcher. If it is not on your PC, its installer is loaded from Mojang, checked for Microsoft’s signature and opened.</figcaption></figure>
+        <figure role="tabpanel" id="p3" aria-labelledby="t3" tabindex="0"><img src="img/launcher-wait-1120.webp" srcset="img/launcher-wait-640.webp 640w, img/launcher-wait-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher waits: Press Play once in the Minecraft Launcher. It closes by itself." loading="lazy" decoding="async"><figcaption>Bubbles over the Minecraft Launcher show the way: sign in, choose MCUnreal, press Play once. It then gets Minecraft 26.4.1 and hands over the sign-in, as it does to every version it starts.</figcaption></figure>
         <figure role="tabpanel" id="p4" aria-labelledby="t4" tabindex="0"><img src="img/launcher-notowned-1120.webp" srcset="img/launcher-notowned-640.webp 640w, img/launcher-notowned-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher message: No Minecraft: Java Edition on this account." loading="lazy" decoding="async"><figcaption>Minecraft’s own service says whether the account owns Minecraft: Java Edition. If it does not, nothing is downloaded and there is no Play button.</figcaption></figure>
-        <figure role="tabpanel" id="p5" aria-labelledby="t5" tabindex="0"><img src="img/launcher-files-1120.webp" srcset="img/launcher-files-640.webp 640w, img/launcher-files-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher by day with a progress bar: Getting sounds, 40%." loading="lazy" decoding="async"><figcaption>About 660 MB. What the Minecraft Launcher already has is copied, the rest comes from Mojang’s servers. Every file is checked.</figcaption></figure>
-        <figure role="tabpanel" id="p6" aria-labelledby="t6" tabindex="0"><img src="img/launcher-ready-1120.webp" srcset="img/launcher-ready-640.webp 640w, img/launcher-ready-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher at dusk with a large Play button and the made-up player name Lantern_Fox." loading="lazy" decoding="async"><figcaption>The launcher gets small and comes back when the game ends. Lantern_Fox is a made-up player.</figcaption></figure>
+        <figure role="tabpanel" id="p5" aria-labelledby="t5" tabindex="0"><img src="img/launcher-files-1120.webp" srcset="img/launcher-files-640.webp 640w, img/launcher-files-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher at night with a progress bar: Getting MCUnreal, 62%." loading="lazy" decoding="async"><figcaption>MCUnreal itself is about 330 MB and holds nothing of Mojang. Minecraft’s files are copied from your Minecraft folder or loaded from Mojang, and made ready on your computer in about a minute.</figcaption></figure>
+        <figure role="tabpanel" id="p6" aria-labelledby="t6" tabindex="0"><img src="img/launcher-ready-1120.webp" srcset="img/launcher-ready-640.webp 640w, img/launcher-ready-1120.webp 1120w" sizes="(min-width: 960px) 760px, 92vw" width="1120" height="680" alt="Launcher at dusk with a large Play button and the made-up player name Lantern_Fox." loading="lazy" decoding="async"><figcaption>The launcher gets small and comes back when the game ends. It has a day and a night theme. Lantern_Fox is a made-up player.</figcaption></figure>
       </div>
     </div>
-    <p class="warn"><strong>First real sign-in: 26 December 2026.</strong> The second way has signed its maker in through the real Minecraft Launcher and started the game, on one computer. The way with a code has only met a stand-in, and so have the launcher’s own downloads. Since 28 December 2026 the game is a program of its own: Unreal Engine no longer has to be on the computer.</p>
+    <p class="go"><a class="btn strong" href="https://github.com/TTG24/mcunreal/releases/latest/download/MCUnreal-Setup.exe">Download for Windows</a><a class="btn" href="https://github.com/TTG24/mcunreal/releases">All versions and news</a></p>
+    <p class="warn"><strong>Good to know.</strong> The file is not signed yet, so Windows may show a warning before it opens it. Get it only from here or from our page on GitHub. The whole way of a new player has been tried with stand-ins on the maker’s computer; the sign-in through the real Minecraft Launcher has worked there since 26 December 2026. Other computers will find what we have missed.</p>
   </div>
 </section>
 
@@ -261,7 +263,7 @@
     <ol>
       <li><h3>No password here</h3><p>You sign in on Microsoft’s own page or in the official Minecraft Launcher. MCUnreal never sees your password.</p></li>
       <li><h3>You must own the game</h3><p>Minecraft’s service is asked whether the account owns Minecraft: Java Edition. Without it the launcher downloads nothing and starts nothing.</p></li>
-      <li><h3>Files only from Mojang</h3><p>Game files come from Mojang’s servers or from your own Minecraft folder. We include none and pass none on.</p></li>
+      <li><h3>Minecraft’s files only from Mojang</h3><p>They come from Mojang’s servers or from your own Minecraft folder. We include none and pass none on.</p></li>
       <li><h3>Locked on your computer</h3><p>Your sign-in is kept encrypted by Windows, for your Windows user only. Signing out deletes it.</p></li>
       <li><h3>Sent to nobody else</h3><p>It goes only to Microsoft, Xbox and Minecraft services. Servers you join get your player name and id, as from any client, never the sign-in itself.</p></li>
       <li><h3>Nothing for us</h3><p>No ads, no payments, no tracking. Only when you press “Send” after a crash does a report come to us, and you see all of it first.</p></li>
@@ -299,7 +301,7 @@
     <li><h3>Fabulous and Ultra, polished</h3><p>Both looks are in the game. Light in dark caves, shadows under a rainy sky and a few other places still need work.</p></li>
     <li><h3>Sign-in by code</h3><p>As soon as Mojang has approved it. Along with it come public servers, skins, friends and Realms with a real account.</p></li>
     <li><h3>Mods</h3><p>Only a plan so far: mods for Fabric and Forge through a layer that translates, beginning with mods that live on the server. Nothing of it is built yet.</p></li>
-    <li><h3>A setup for everyone</h3><p>One step that prepares the game’s files still needs things that exist only on the maker’s computer and cannot be handed out. Before that is solved there will be no download.</p></li>
+    <li><h3>What you find</h3><p>The first public version will meet computers nobody has tried yet. Reports of crashes and bugs come first.</p></li>
   </ol>
 </section>
 
@@ -309,8 +311,8 @@
     <details><summary>Is this official?</summary><p>No. MCUnreal is a private project. It is not approved by or associated with Mojang or Microsoft.</p></details>
     <details><summary>Does it cost anything?</summary><p>No. MCUnreal is free, without ads or payments.</p></details>
     <details><summary>Do I need to own Minecraft?</summary><p>Yes, Minecraft: Java Edition, on the Microsoft account you sign in with. The launcher checks it before it downloads anything.</p></details>
-    <details><summary>Can I download it?</summary><p>Not yet. There is nothing to download here or anywhere else. If somebody offers you a copy, it is not from us.</p></details>
-    <details><summary>Is the source code public?</summary><p>No. The repository on GitHub holds only this website, pictures and news of the project.</p></details>
+    <details><summary>Can I download it?</summary><p>Yes, for Windows 10 and 11: <a href="https://github.com/TTG24/mcunreal/releases/latest/download/MCUnreal-Setup.exe">MCUnreal-Setup.exe</a>. Copies from anywhere else than this page and our page on GitHub are not from us.</p></details>
+    <details><summary>Is the source code public?</summary><p>No. The repository on GitHub holds this website, pictures, news and the finished program.</p></details>
     <details><summary>Does it work on servers?</summary><p>It speaks the same protocol as Minecraft Java 26.4.1, and in tests it joins 26.4.1 servers and plays on them. Those servers ran on the maker’s own computer. Public servers ask for a signed-in account, and that has not been tried yet.</p></details>
     <details><summary>Does it work on every computer?</summary><p>Nobody knows yet. It is made for Windows and has been measured on one very fast computer only.</p></details>
   </div>
@@ -323,7 +325,7 @@
   </div>
   <dl>
     <div><dt>There</dt><dd>This website, pictures of the game, and the state of the project.</dd></div>
-    <div><dt>Not there</dt><dd>The source code of the game and the launcher, anything to download and play, and any file of Mojang’s.</dd></div>
+    <div><dt>Not there</dt><dd>The source code of the game and the launcher, and any file of Mojang’s.</dd></div>
   </dl>
 </section>
 

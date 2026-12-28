@@ -6,7 +6,7 @@
 </picture>
 
 **The player's side of Minecraft: Java Edition, written new in C++ for Unreal Engine.**<br>
-Made by one person with the help of AI. In the making, no download yet.
+Made by one person with the help of AI. **[Download for Windows](https://github.com/TTG24/mcunreal/releases/latest/download/MCUnreal-Setup.exe)**, always the newest version.
 
 [![Open the website](assets/button-website.svg)][site]
 [![What works](assets/button-works.svg)][works]
@@ -43,7 +43,7 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 | **Ultra** (ray tracing) | New in the game, tried on one graphics card so far |
 | **Unreal Engine** | No longer needed to run the game. It is a program of its own since 28 December 2026 |
 | **Launcher and sign-in** | Signs in through the Minecraft Launcher, on the maker's computer so far. Mojang's approval for sign-in by code is still open |
-| **Download** | Not yet |
+| **Download** | [MCUnreal-Setup.exe](https://github.com/TTG24/mcunreal/releases/latest/download/MCUnreal-Setup.exe) for Windows 10 and 11. You need an account that owns Minecraft: Java Edition |
 
 ## Your account
 
@@ -58,7 +58,7 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 | Here | Not here |
 |:---|:---|
 | The website, in [`site`](site) | The source code of the game and the launcher, which is not public |
-| Pictures of the game | Anything to download and play |
+| Pictures of the game, and the finished program under [Releases](https://github.com/TTG24/mcunreal/releases) | Any file of Mojang's |
 | The state of the project | Any game file of Mojang's |
 
 ---

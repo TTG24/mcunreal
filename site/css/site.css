@@ -40,7 +40,7 @@ ul,ol,dl,dd,figure{margin:0;padding:0}
 .hero h1{font-size:clamp(64px,12.5vw,178px);color:#fff;margin-left:-.045em;text-shadow:0 4px 40px #070b1c80}
 .lead{font:400 clamp(19px,1.7vw,26px)/1.45 var(--show);max-width:31em}.hero .lead{margin:18px 0 14px;text-shadow:0 1px 14px #070b1c}
 .state{display:flex;align-items:center;gap:11px;font-weight:600;margin-bottom:28px;text-shadow:0 1px 12px #070b1c}.state i{width:11px;height:11px;background:var(--amber);box-shadow:0 0 16px 3px #ffb95a99}
-.go{display:flex;flex-wrap:wrap;gap:12px;margin:0}
+.go{display:flex;flex-wrap:wrap;gap:12px;margin:0}.launcher .go{margin-top:34px}.under{margin:14px 0 0;font-size:15px;color:#d5dcee;text-shadow:0 1px 10px #070b1c}
 .clock{position:absolute;z-index:3;right:var(--side);bottom:clamp(96px,13vh,148px);display:flex;padding:5px;gap:2px;border-radius:14px;background:#0b1126c4;border:1px solid #ffffff2e}.clock[hidden]{display:none}
 .clock button{border:0;background:none;color:var(--text);font:600 14.5px var(--read);padding:9px 13px;border-radius:10px;cursor:pointer;min-height:40px}.clock button:hover{background:#ffffff1c}.clock [data-time][aria-pressed=true]{background:var(--sun);color:var(--brown)}
 .clock .hold{padding-inline:12px}.hold svg{width:16px;fill:currentColor}.hold .p2,.hold[aria-pressed=true] .p1{display:none}.hold[aria-pressed=true] .p2{display:inline}
