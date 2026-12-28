@@ -56,5 +56,7 @@
   text.addEventListener('input', function () { counted(); if (text.hasAttribute('aria-invalid')) textRight(); });
   kinds.forEach(function (r) { r.addEventListener('change', kindRight); });
 
+  // the game's buttons lead to feedback#bug and feedback#idea: the kind is chosen already
+  kinds.forEach(function (r) { if (location.hash === '#' + r.value) r.checked = true; });
   $('nojs').hidden = true; form.hidden = false; counted(); // the browser may have kept the text after a reload
 }());
