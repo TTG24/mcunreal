@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feedback: MCUnreal</title>
+<meta name="description" content="Tell the maker of MCUnreal about a bug, an idea or anything else. No account needed.">
+<!-- connect-src: this page alone may send something, and only to this website. The server's own header says the same. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#ffb854">
+<meta name="color-scheme" content="dark">
+<meta property="og:site_name" content="Unofficial fan project">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://mcunreal.sommnas.org/feedback.html">
+<meta property="og:title" content="MCUnreal: feedback">
+<meta property="og:description" content="Tell the maker about a bug, an idea or anything else. No account needed.">
+<meta property="og:image" content="https://mcunreal.sommnas.org/img/embed.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="MCUnreal: a blocky coast at dusk with a lighthouse">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://mcunreal.sommnas.org/img/embed.jpg">
+<link rel="canonical" href="https://mcunreal.sommnas.org/feedback.html">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/site.css">
+<script src="js/site.js" defer></script>
+<script src="js/feedback.js" defer></script>
+</head>
+<body class="paper">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="bar solid" id="top">
+  <a class="mark" href="index.html" aria-label="MCUnreal, front page"><b>MC</b>Unreal</a>
+  <button class="burger" type="button" aria-expanded="false" aria-controls="menu"><span></span><span></span><span class="hide">Menu</span></button>
+  <nav id="menu" aria-label="Main">
+    <a href="index.html">Front page</a>
+    <a href="index.html#works">What works</a>
+    <a href="index.html#launcher">Launcher</a>
+    <a href="index.html#questions">Questions</a>
+    <a href="feedback.html" aria-current="page">Feedback</a>
+    <a href="privacy.html">Privacy</a>
+    <a class="git" href="https://github.com/TTG24/mcunreal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 6-12 3-12 6"/></svg>Repository</a>
+  </nav>
+</header>
+
+<main id="main" class="talk">
+  <div class="intro">
+    <h1><b>Tell us</b> what you think</h1>
+    <p class="lead">Something broken, an idea, or anything else. You need no account for it.</p>
+  </div>
+
+  <div>
+    <!-- feedback.js hides this line and shows the form -->
+    <p class="warn" id="nojs"><strong>The form needs JavaScript,</strong> and it is not running here. You can write to us <a href="https://github.com/TTG24/mcunreal/issues">on GitHub</a> instead. What you write there is public.</p>
+
+    <form id="feedback" novalidate hidden>
+      <fieldset id="kinds" aria-describedby="kind-no">
+        <legend>What is it about?</legend>
+        <div class="picks">
+          <label><input type="radio" name="kind" value="bug" required>Bug</label>
+          <label><input type="radio" name="kind" value="idea">Idea</label>
+          <label><input type="radio" name="kind" value="other">Other</label>
+        </div>
+        <p class="no" id="kind-no" hidden>Please choose one of the three.</p>
+      </fieldset>
+
+      <div class="field">
+        <label for="text">Your message</label>
+        <p class="hint" id="text-hint">For a bug: what did you do, and what happened? Please write no passwords, sign-in codes or other private things.</p>
+        <textarea id="text" rows="9" required aria-describedby="text-hint count text-no"></textarea>
+        <p class="count" id="count">0 of 2000 characters</p>
+        <p class="no" id="text-no" hidden></p>
+      </div>
+
+      <div class="pair">
+        <div class="field">
+          <label for="contact">Contact <span>(optional)</span></label>
+          <p class="hint" id="contact-hint">Only if you want an answer: an email address or a Discord name, for example.</p>
+          <input id="contact" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="contact-hint">
+        </div>
+        <div class="field">
+          <label for="version">MCUnreal version <span>(optional)</span></label>
+          <p class="hint" id="version-hint">If you know it, for example 1.0.1.</p>
+          <input id="version" type="text" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="version-hint">
+        </div>
+      </div>
+
+      <button class="btn strong" id="send" type="submit">Send</button>
+    </form>
+
+    <div id="state" role="status" aria-live="polite" aria-atomic="true"></div>
+    <p id="more" hidden><button class="btn" id="again" type="button">Write another one</button></p>
+  </div>
+
+  <aside aria-label="Good to know">
+    <h2>Good to know</h2>
+    <h3>Where it goes</h3>
+    <p>To this website, where the maker of MCUnreal reads it. It is not shown in public. We keep what you write here and the time, not your internet address. <a href="privacy.html#feedback">More about that</a></p>
+    <h3>Bugs, in public</h3>
+    <p>You can also <a href="https://github.com/TTG24/mcunreal/issues">report a bug on GitHub</a>. Everybody can read it there, and you need a GitHub account.</p>
+    <h3>After a crash</h3>
+    <p>The launcher offers “Send a report”. That tells us more about a crash than this form can.</p>
+  </aside>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="notice">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+    <div class="foot">
+      <a class="mark" href="index.html" aria-label="MCUnreal, front page"><b>MC</b>Unreal</a>
+      <nav aria-label="Footer"><a href="index.html">Front page</a><a href="index.html#works">What works</a><a href="index.html#questions">Questions</a><a href="privacy.html">Privacy and sign-in</a><a href="#top">Top</a><a href="https://github.com/TTG24/mcunreal">Repository on GitHub</a></nav>
+    </div>
+    <p class="small">Minecraft is a trademark of the Microsoft group of companies, Unreal Engine one of Epic Games. Both names are used here only to say what MCUnreal works with. This site sets no cookies and loads nothing from other addresses.</p>
+  </div>
+</footer>
+</body>
+</html>
