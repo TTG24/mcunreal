@@ -15,22 +15,22 @@ Made by one person with the help of AI. In the making, no download yet.
 
 </div>
 
-## Two looks
+## Three looks
 
-| Normal | Fabulous |
-|:---:|:---:|
-| ![A meadow in even light](site/img/look-normal-768.webp) | ![The same meadow with sun, shadows and haze](site/img/look-fabulous-768.webp) |
-| Copies Java's picture | Sun, shadows, bounced light, water and sky |
+| Normal | Fabulous | Ultra |
+|:---:|:---:|:---:|
+| ![A village on a steep coast in even light](site/img/village-normal-768.webp) | ![The same village with sun and shadows](site/img/village-fabulous-640.webp) | ![The same village with ray traced light and waves](site/img/village-ultra-768.webp) |
+| Copies Java's picture | Sun, shadows, bounced light, water and sky | Light by ray tracing, waves, wind, mist |
 
-Fabulous is in the game since 27 December 2026. These pictures come from the test scene it was made in.
+All three are in the game. The pictures were taken in it on 28 December 2026, at the same spot.
 
 ## Pictures
 
 | A new world | Creatures on the test floor | 128 chunks of view |
 |:---:|:---:|:---:|
 | ![River landscape](site/img/game-river-640.webp) | ![Many creatures on a stone floor](site/img/game-mobs-640.webp) | ![Snow and ice to the horizon](site/img/far-snow-640.webp) |
-| **Cave**, Fabulous test scene | **Lake**, Fabulous test scene | **Lamps**, Fabulous test scene |
-| ![Lit cave at night](site/img/fab-cave-mouth-640.webp) | ![Blue lake](site/img/fab-lake-640.webp) | ![Night meadow with lamps](site/img/fab-night-640.webp) |
+| **Mangroves**, Ultra | **Village at night**, Ultra | **The End**, Ultra |
+| ![Mangroves in front of a mountain](site/img/ultra-mangrove-640.webp) | ![Village lit by torches](site/img/ultra-night-640.webp) | ![Dark towers under a purple sky](site/img/ultra-end-640.webp) |
 
 ## State of the project
 
@@ -40,6 +40,7 @@ Fabulous is in the game since 27 December 2026. These pictures come from the tes
 | **Render distance** | Up to 128 chunks in your own worlds, 32 elsewhere |
 | **Fabulous look** | In the game, still being polished |
 | **Ultra** (ray tracing) | New in the game, tried on one graphics card so far |
+| **Unreal Engine** | No longer needed to run the game. It is a program of its own since 28 December 2026 |
 | **Launcher and sign-in** | Signs in through the Minecraft Launcher, on the maker's computer so far. Mojang's approval for sign-in by code is still open |
 | **Download** | Not yet |
 
