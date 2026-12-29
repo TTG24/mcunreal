@@ -65,6 +65,8 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 
 <div align="center">
 
+Published by TTG24. [Contact][contact]
+
 **NOT AN OFFICIAL MINECRAFT PRODUCT.<br>NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
 
 </div>
@@ -73,3 +75,4 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 [works]: https://mcunreal.sommnas.org/#works
 [privacy]: https://mcunreal.sommnas.org/privacy.html
 [questions]: https://mcunreal.sommnas.org/#questions
+[contact]: https://mcunreal.sommnas.org/privacy.html#ask
