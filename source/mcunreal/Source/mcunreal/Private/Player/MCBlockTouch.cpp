@@ -10,7 +10,7 @@
 
 FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id); // Net/MCConnection.cpp
 
-static int32 MCBlockT_Slot(const FMCBlockHit& H, const FString& Facing, int32 Rows, int32 Columns) // SelectableSlotContainer.getHitSlot; -1: not its front
+static int32 MCBlockT_Slot(const FMCBlockHit& H, const FString& Facing, int32 Rows, int32 Columns)
 {
 	static const TCHAR* const D[6] = { TEXT("down"), TEXT("up"), TEXT("north"), TEXT("south"), TEXT("west"), TEXT("east") }; const int32 F = FMath::Clamp((int32)H.Face, 0, 5); if (F < 2 || Facing != D[F]) return -1;
 	const float X = F == 2 ? 1.0f - H.CursorX : F == 3 ? H.CursorX : F == 4 ? H.CursorZ : 1.0f - H.CursorZ; const auto Part = [](float V, int32 N) { return FMath::Clamp(FMath::FloorToInt32(V * 16.0f / (16.0f / N)), 0, N - 1); };
@@ -23,7 +23,7 @@ EMCBlockTouch MCBlockTouch(const UMCConnection& C, const FString& B, const TMap<
 	const auto Is = [&](const TCHAR* Tag) { return !bEmpty && GMCTags.Has(TEXT("minecraft:item"), FString(TEXT("minecraft:")) + Tag, S.ItemId); }; const auto Num = [&P](const TCHAR* K) { return FCString::Atoi(*P.FindRef(K)); }; const auto On = [&P](const TCHAR* K) { return P.FindRef(K) == TEXT("true"); };
 	const auto Bare = [bMain](E R) { return bMain ? R : E::Pass; }; // useWithoutItem: only asked for the main hand
 
-	if (B == TEXT("cauldron") || B.EndsWith(TEXT("_cauldron"))) // CauldronInteractions.java
+	if (B == TEXT("cauldron") || B.EndsWith(TEXT("_cauldron")))
 	{
 		const bool bWater = B == TEXT("water_cauldron"), bSnow = B == TEXT("powder_snow_cauldron"), bFull = Num(TEXT("level")) == 3;
 		if (N == TEXT("water_bucket")) return E::Success; if (N == TEXT("lava_bucket") || N == TEXT("powder_snow_bucket")) return FMCPhysicsData::Get().State(C.GetBlockStateAt(H.PosX, H.PosY + 1, H.PosZ)).Fluid == 1 ? E::Consume : E::Success; // isUnderWater
@@ -55,7 +55,7 @@ EMCBlockTouch MCBlockTouch(const UMCConnection& C, const FString& B, const TMap<
 	if (B == TEXT("sweet_berry_bush")) { const int32 Age = Num(TEXT("age")); return (Age != 3 && N == TEXT("bone_meal")) || Age <= 1 ? E::Pass : Bare(E::Success); }
 	if (B == TEXT("tnt")) return N == TEXT("flint_and_steel") || N == TEXT("fire_charge") ? E::Success : E::Pass;
 	if (B == TEXT("vault")) return !bEmpty && P.FindRef(TEXT("vault_state")) == TEXT("active") ? E::Server : E::Pass;
-	if (B == TEXT("bell")) // BellBlock.isProperHit
+	if (B == TEXT("bell"))
 	{
 		if (H.Face < 2 || H.CursorY > 0.8124f) return E::Pass; const FString F = P.FindRef(TEXT("facing")), A = P.FindRef(TEXT("attachment")); const bool bSame = (F == TEXT("north") || F == TEXT("south")) == (H.Face == 2 || H.Face == 3); return Bare(A == TEXT("ceiling") || (A == TEXT("floor") ? bSame : !bSame) ? E::Success : E::Pass);
 	}

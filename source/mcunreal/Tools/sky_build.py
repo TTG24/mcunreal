@@ -1,37 +1,5 @@
 #!/usr/bin/env python3
-"""SKY — sky/cloud sprite atlas builder (TASK-SKY deliverable 1).
-
-Extracts from G:/minecraftunreal/mc264-data/client-26.4.jar:
-  assets/minecraft/textures/environment/celestial/sun.png            32x32 P
-  assets/minecraft/textures/environment/celestial/moon/*.png         8x 32x32 P
-  assets/minecraft/textures/environment/clouds.png                   256x256 mode '1'
-  assets/minecraft/textures/environment/rain.png                     64x256 RGBA
-  assets/minecraft/textures/environment/snow.png                     64x256 P
-
-Packs Content/MCUnreal/Textures/mcsky.png (384x288, top-down rows):
-  row 0  y=0..31   : sun    x=0..31
-                     moon_p x=32+32p, p=0..7 in MoonPhase enum order
-                     (MoonPhase.class static init :122-183: FULL_MOON, WANING_GIBBOUS,
-                      THIRD_QUARTER, WANING_CRESCENT, NEW_MOON, WAXING_CRESCENT,
-                      FIRST_QUARTER, WAXING_GIBBOUS; sprite = getSerializedName())
-  row 1  y=32..287 : clouds 256x256 x=0..255 | rain 64x256 x=256..319 | snow 64x256 x=320..383
-
-Stars are PROCEDURAL (no texture): SkyRenderer.buildStars :1523 seeds
-RandomSource.createThreadLocalInstance(10842L), 1500 tries -> 764 quads
-(lengthSquared in (0.010000001, 1.0), dir = normalize*100). See MCSkyRenderer.cpp.
-
-Cloud mask semantics (CloudRenderer): cell presence from clouds.png alpha;
-emitted as GCloudBits uint32[2048], bit i = png pixel (i%256, i/256) top-down,
-present = alpha >= 10. Vanilla samples mask at world-locked cells
-(CloudRenderer getSizeForCloudDistance/buildMesh: mask = cells[floorMod(cellZ+dz,256)*256
-+ floorMod(cellX+dx,256)]).
-
-UV convention: FCAtlasUV V0 = image-top (y/288). Mesh UVs flip V (PMC
-UV0 = (U, 1-V), MCChunkActor.cpp SetSectionMesh :448-534) and MCTextureUtil
-row-flips on upload (double flip -> buffer row = image row).
-
-Re-runnable: PYTHONIOENCODING=utf-8 python Tools/sky_build.py
-"""
+"""Makes one of the files of the game."""
 import io
 import os
 import sys
@@ -45,7 +13,7 @@ OUT_PNG = os.path.join(REPO, "Content/MCUnreal/Textures/mcsky.png")
 OUT_H = os.path.join(REPO, "Source/mcunreal/Public/Generated/MCSkySprites.generated.h")
 
 ENV = "assets/minecraft/textures/environment/"
-MOON_ORDER = [  # MoonPhase.class enum order (static init :122-183) == sprite names
+MOON_ORDER = [
     ("FULL_MOON", "full_moon"),
     ("WANING_GIBBOUS", "waning_gibbous"),
     ("THIRD_QUARTER", "third_quarter"),
@@ -216,7 +184,6 @@ def main():
         assert list(crop.getdata()) == list(srcs[name].getdata()), f"pixel mismatch {name}"
     print("verify (a): all 12 slots full-tile pixel equality vs jar PNGs — PASS")
 
-    # sun center pixel (jar sun.png (16,16) == (255,255,217,255) per prior extraction)
     c = sun.getpixel((16, 16))
     assert c == (255, 255, 217, 255), c
     assert apx[16, 16] == c

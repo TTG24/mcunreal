@@ -8,7 +8,7 @@
 #include "Gui/MCItemProps.h"
 #include "Gui/MCRichText.h"
 #include "Gui/MCTooltip.h"
-#include "Gui/MCItemValues.h"
+#include "Gui/MCStackFacts.h"
 #include "Gui/MCScreen.h"
 #include "Net/MCConnection.h"
 #include "Net/MCItemHash.h"
@@ -42,7 +42,7 @@ namespace
 		}
 		bool Read(const TArray<uint8>& Patch) { if (!Patch.Num()) return true; FMCReader R(Patch.GetData(), Patch.Num()); return Read(R); }
 		const TArray<uint8>* Find(int32 Id) const { for (const TPair<int32, TArray<uint8>>& A : Added) if (A.Key == Id) return &A.Value; return nullptr; }
-		void Put(int32 Id, const TArray<uint8>& V, bool bDefault) { Added.RemoveAll([Id](const TPair<int32, TArray<uint8>>& A) { return A.Key == Id; }); Gone.Remove(Id); if (!bDefault) Added.Emplace(Id, V); } // PatchedDataComponentMap.set: a value equal to the item's own leaves the patch
+		void Put(int32 Id, const TArray<uint8>& V, bool bDefault) { Added.RemoveAll([Id](const TPair<int32, TArray<uint8>>& A) { return A.Key == Id; }); Gone.Remove(Id); if (!bDefault) Added.Emplace(Id, V); }
 		void PutInt(int32 Id, int32 V, int32 Default) { FMCWriter W; W.WriteVarInt(V); Put(Id, W.Data, V == Default); }
 		TArray<uint8> Write() const
 		{
@@ -55,7 +55,7 @@ namespace
 	bool MenuFilled(int32 Slot) { return MenuFilled(MCScreen_GetSlot(Slot)); }
 	bool MenuIs(const FMCRuleStack& S, const TCHAR* Name) { return S.Count > 0 && MCItemModels::NameOf(S.ItemId) == Name; }
 	bool MenuTag(const FMCRuleStack& S, const TCHAR* Tag) { return S.Count > 0 && GMCTags.Has(TEXT("minecraft:item"), FString(TEXT("minecraft:")) + Tag, S.ItemId); }
-	bool MenuFits(const FMCRuleStack& S) { const FString& N = MCItemModels::NameOf(S.ItemId); return N != TEXT("shulker_box") && !N.EndsWith(TEXT("_shulker_box")); } // Item.canFitInsideContainerItems (BlockItem.java:200)
+	bool MenuFits(const FMCRuleStack& S) { const FString& N = MCItemModels::NameOf(S.ItemId); return N != TEXT("shulker_box") && !N.EndsWith(TEXT("_shulker_box")); }
 	bool MenuCreative() { return GMCScr.Conn && GMCScr.Conn->IsInstabuild(); }
 	void MenuTidy(FMCRuleStack& S) { if (S.Count <= 0) S = FMCRuleStack(); }
 	FMCRuleStack MenuSplit(FMCRuleStack& S, int32 N) { FMCRuleStack Out = S; Out.Count = FMath::Min(N, S.Count); S.Count -= Out.Count; MenuTidy(S); MenuTidy(Out); return Out; }
@@ -89,7 +89,7 @@ namespace
 	int32 MenuEnchantFee(const FMenuEnchant& E) { return E.Data ? MenuNbtInt(E.Data->Find(TEXT("anvil_cost")), 0) : E.Own ? E.Own->AnvilCost : 0; }
 	bool MenuEnchantFits(const FMenuEnchant& E, int32 ItemId) { const FString Item = TEXT("minecraft:") + MCItemModels::NameOf(ItemId); return E.Data ? MenuInSet(E.Data->Find(TEXT("supported_items")), TEXT("minecraft:item"), ItemId, Item) : E.Own && MenuInSet(FString(UTF8_TO_TCHAR(E.Own->Supported)), TEXT("minecraft:item"), ItemId, Item); }
 	bool MenuEnchantExcludes(const FMenuEnchant& E, const FMenuEnchant& O) { return E.Data ? MenuInSet(E.Data->Find(TEXT("exclusive_set")), TEXT("minecraft:enchantment"), O.Id, O.Name) : E.Own && MenuInSet(FString(UTF8_TO_TCHAR(E.Own->Exclusive)), TEXT("minecraft:enchantment"), O.Id, O.Name); }
-	bool MenuNoArmorChange(const FMCRuleStack& S) // EnchantmentHelper.has(PREVENT_ARMOR_CHANGE)
+	bool MenuNoArmorChange(const FMCRuleStack& S)
 	{
 		TArray<int32> Ids; if (!MenuEnchants(S, MCC_ENCHANTMENTS, &Ids)) return false;
 		for (const int32 Id : Ids) { const FMenuEnchant E = MenuEnchantOf(Id); const FNbtTag* Fx = E.Data ? E.Data->Find(TEXT("effects")) : nullptr; if (Fx ? Fx->Find(TEXT("minecraft:prevent_armor_change")) != nullptr : E.Own && E.Own->bPreventArmorChange) return true; }
@@ -104,7 +104,7 @@ namespace
 	int32 MenuOwnMaxDamage(const FMCRuleStack& S) { return S.ItemId >= 0 && S.ItemId < (int32)MCItemIcons::GItemCount ? MCItemIcons::GItemMaxDamage[S.ItemId] : 0; }
 	int32 MenuMaxDamage(const FMCRuleStack& S) { return MenuInt(S, MCC_MAX_DAMAGE, MenuOwnMaxDamage(S)); }
 	int32 MenuDamage(const FMCRuleStack& S) { return FMath::Clamp(MenuInt(S, MCC_DAMAGE, 0), 0, MenuMaxDamage(S)); }
-	int32 MenuEnchantComp(const FMCRuleStack& S) { return MenuIs(S, TEXT("enchanted_book")) ? MCC_STORED_ENCHANTMENTS : MCC_ENCHANTMENTS; } // EnchantmentHelper.getComponentType
+	int32 MenuEnchantComp(const FMCRuleStack& S) { return MenuIs(S, TEXT("enchanted_book")) ? MCC_STORED_ENCHANTMENTS : MCC_ENCHANTMENTS; }
 	using FMenuLevels = TArray<TPair<int32, int32>>; // enchantment id, level
 	FMenuLevels MenuLevels(const FMCRuleStack& S)
 	{
@@ -118,13 +118,13 @@ namespace
 	{
 		if (!S.CustomName.IsEmpty()) return MCTextString(MCRichText_FromLegacy(S.CustomName, FMCTextRun())); return S.Ext.BookTitle.IsEmpty() ? MCLang_ItemName(S.ItemId) : S.Ext.BookTitle;
 	}
-	TArray<uint8> MenuLiteral(const FString& Text) // Component.literal as ComponentSerialization writes it: an NBT string (modified UTF-8)
+	TArray<uint8> MenuLiteral(const FString& Text)
 	{
 		TArray<uint8> B; for (const TCHAR Ch : Text) { const uint32 C = (uint16)Ch; if (C && C < 0x80) B.Add((uint8)C); else if (C < 0x800) { B.Add((uint8)(0xC0 | C >> 6)); B.Add((uint8)(0x80 | (C & 63))); } else { B.Add((uint8)(0xE0 | C >> 12)); B.Add((uint8)(0x80 | (C >> 6 & 63))); B.Add((uint8)(0x80 | (C & 63))); } }
 		TArray<uint8> Out = { 8, (uint8)(B.Num() >> 8), (uint8)B.Num() }; Out.Append(B); return Out;
 	}
 	FMCRuleStack MenuBuild(int32 ItemId, int32 Count, const FMenuPatch& P) { FMCRuleStack S; return MCConnection_StackFromPatch(GMCScr.Conn, ItemId, Count, P.Write(), S) ? S : FMCRuleStack(); }
-	bool MenuRepairs(const FMCRuleStack& S, const FMCRuleStack& With) // ItemStack.isValidRepairItem
+	bool MenuRepairs(const FMCRuleStack& S, const FMCRuleStack& With)
 	{
 		if (!MCMenu_Has(S, MCC_REPAIRABLE)) return false; const FString Name = TEXT("minecraft:") + MCItemModels::NameOf(With.ItemId); FMenuPatch P;
 		if (const TArray<uint8>* V = P.Read(S.Ext.Patch) ? P.Find(MCC_REPAIRABLE) : nullptr; V && V->Num())
@@ -136,7 +136,7 @@ namespace
 
 	// ---- results the client works out itself ----
 	struct FMenuAnvil { FMCRuleStack Result; int32 Cost = 0, Used = 0; bool bOnlyRenaming = false; };
-	FMenuAnvil MenuAnvil(const FMCRuleStack& In, const FMCRuleStack& Add) // AnvilMenu.createResult (:117-268)
+	FMenuAnvil MenuAnvil(const FMCRuleStack& In, const FMCRuleStack& Add)
 	{
 		FMenuAnvil Out; const int32 Comp = MenuEnchantComp(In); if (In.Count <= 0 || !MCMenu_Has(In, Comp)) return Out;
 		FMenuPatch P; if (!P.Read(In.Ext.Patch)) return Out; const int32 Max = MenuMaxDamage(In), InDamage = MenuDamage(In), CostIn = MenuInt(In, MCC_REPAIR_COST, 0), CostAdd = Add.Count > 0 ? MenuInt(Add, MCC_REPAIR_COST, 0) : 0; const bool bDamageable = MenuDamageable(In);
@@ -171,7 +171,7 @@ namespace
 		int32 Base = FMath::Max(CostIn, CostAdd); if (Naming != Price || Naming == 0) Base = (int32)FMath::Min<int64>(Base * 2ll + 1, MAX_int32);
 		if (Damage != InDamage) P.PutInt(MCC_DAMAGE, Damage, 0); P.PutInt(MCC_REPAIR_COST, Base, 0); MenuPutLevels(P, Comp, Levels); Out.Result = MenuBuild(In.ItemId, In.Count, P); return Out;
 	}
-	FMCRuleStack MenuGrind(const FMCRuleStack& A, const FMCRuleStack& B) // GrindstoneMenu.computeResult, mergeItems, removeNonCursesFrom
+	FMCRuleStack MenuGrind(const FMCRuleStack& A, const FMCRuleStack& B)
 	{
 		const bool bA = A.Count > 0, bB = B.Count > 0; if ((!bA && !bB) || A.Count > 1 || B.Count > 1) return FMCRuleStack(); const FMCRuleStack& In = bA ? A : B; FMenuPatch P; if (!P.Read(In.Ext.Patch)) return FMCRuleStack(); int32 Count = In.Count; FMenuLevels Levels = MenuLevels(In);
 		if (!bA || !bB) { if (!MenuEnchants(In, MCC_ENCHANTMENTS) && !MenuEnchants(In, MCC_STORED_ENCHANTMENTS)) return FMCRuleStack(); }
@@ -186,7 +186,7 @@ namespace
 		return MenuBuild(Item, Count, P);
 	}
 	TArray<FString> MenuPatterns(const FMCRuleStack& Banner, const FMCRuleStack& Dye, const FMCRuleStack& Pattern) { return Banner.Count > 0 && Dye.Count > 0 ? FMCRecipeSync::LoomPatternsFor(Pattern.Count > 0 ? Pattern.ItemId : -1, Pattern.Count > 0 ? &Pattern.Ext.Patch : nullptr) : TArray<FString>(); }
-	FMCRuleStack MenuWeave(const FMCRuleStack& Banner, const FMCRuleStack& Dye, const FString& Pattern) // LoomMenu.setupResultSlot (:269-286)
+	FMCRuleStack MenuWeave(const FMCRuleStack& Banner, const FMCRuleStack& Dye, const FString& Pattern)
 	{
 		static const TCHAR* const Colors[16] = { TEXT("white"), TEXT("orange"), TEXT("magenta"), TEXT("light_blue"), TEXT("yellow"), TEXT("lime"), TEXT("pink"), TEXT("gray"), TEXT("light_gray"), TEXT("cyan"), TEXT("purple"), TEXT("blue"), TEXT("brown"), TEXT("green"), TEXT("red"), TEXT("black") };
 		if (!MCMenu_Has(Dye, MCC_DYE)) return FMCRuleStack(); const FString& DyeName = MCItemModels::NameOf(Dye.ItemId); int32 Own = 0; for (int32 i = 0; i < 16; ++i) if (DyeName == FString(Colors[i]) + TEXT("_dye")) Own = i; const int32 Color = MenuInt(Dye, MCC_DYE, Own);
@@ -195,11 +195,7 @@ namespace
 		FMCWriter W; W.WriteVarInt(N + 1); W.Data.Append(Rest); W.WriteVarInt(Id + 1); W.WriteVarInt(Color); P.Put(MCC_BANNER_PATTERNS, W.Data, false); return MenuBuild(Banner.ItemId, 1, P);
 	}
 	int32 MenuLayers(const FMCRuleStack& Banner) { return MenuInt(Banner, MCC_BANNER_PATTERNS, 0); } // the list begins with its length
-	FMCRuleStack MenuCut(const FMCRuleStack& In, int32 At) // StonecutterMenu.setupResultSlot; the list is the one of the buttons (FMCRecipeSync::StonecutterFor)
-	{
-		FMCRuleStack Out; if (In.Count <= 0 || At < 0) return Out;
-		for (const FMCStonecutterEntry& E : FMCRecipeSync::StonecutterEntries()) if ((E.TagName.IsEmpty() ? E.ItemIds.Contains(In.ItemId) : GMCTags.Has(TEXT("minecraft:item"), E.TagName, In.ItemId)) && At-- == 0) { Out.ItemId = E.ResultItemId; Out.Count = E.ResultCount; break; } return Out;
-	}
+	FMCRuleStack MenuCut(const FMCRuleStack& In, int32 At) { FMCRuleStack Out; const TArray<const FMCStonecutterEntry*> All = FMCRecipeSync::StonecutterFor(In.Count > 0 ? In.ItemId : -1); if (All.IsValidIndex(At)) { Out.ItemId = All[At]->ResultItemId; Out.Count = All[At]->ResultCount; } return Out; } // At: which button was pressed
 
 	// The equippable component: EquipmentSlot id (1 feet, 2 legs, 3 chest, 4 head, 5 off hand, 6 body, 7 saddle), -1 without. Wearer: who should wear it, null = the own player; bCan = canBeEquippedBy.
 	int32 MenuEquip(const FMCRuleStack& S, const FMCEntityRecord* Wearer, bool& bCan)
@@ -207,7 +203,7 @@ namespace
 		bCan = true; if (!MCMenu_Has(S, MCC_EQUIPPABLE)) return -1; static const int32 PlayerType = [] { for (int32 i = 0; i < 1024; ++i) if (const char* N = MCEntityTypes::ResolveEntityTypeName(i); N && (FCStringAnsi::Strcmp(N, "player") == 0 || FCStringAnsi::Strcmp(N, "minecraft:player") == 0)) return i; return -1; }();
 		const FString Type = Wearer ? (Wearer->TypeName.StartsWith(TEXT("minecraft:")) ? Wearer->TypeName.Mid(10) : Wearer->TypeName) : FString(TEXT("player")); const int32 TypeId = Wearer ? Wearer->TypeNetId : PlayerType;
 		FMenuPatch P; const TArray<uint8>* V = P.Read(S.Ext.Patch) ? P.Find(MCC_EQUIPPABLE) : nullptr;
-		if (V && V->Num()) // Equippable.STREAM_CODEC (:63-87)
+		if (V && V->Num())
 		{
 			FMCReader R(V->GetData(), V->Num()); const int32 Slot = R.ReadVarInt(); if (R.ReadBool() && R.ReadVarInt() == 0) { R.ReadUtf(); if (R.ReadBool()) R.ReadFloat(); } if (R.ReadBool()) R.ReadUtf(); if (R.ReadBool()) R.ReadUtf();
 			if (R.ReadBool()) { const int32 N = R.ReadVarInt(); if (N == 0) bCan = GMCTags.Has(TEXT("minecraft:entity_type"), R.ReadUtf(), TypeId); else { bCan = false; for (int32 i = 1; i < N; ++i) bCan |= R.ReadVarInt() == TypeId; } }
@@ -222,16 +218,13 @@ namespace
 		}
 		return -1;
 	}
-	bool MenuMountWears(const FMCRuleStack& S, int32 EquipSlot) // ArmorSlot of HorseInventoryMenu / NautilusInventoryMenu: LivingEntity.isEquippableInSlot (:3918-3923)
+	bool MenuMountWears(const FMCRuleStack& S, int32 EquipSlot)
 	{
 		const FMCEntityRecord* E = GMCScr.Conn ? GMCScr.Conn->EntityStore.Find(GMCScr.MountEntityId) : nullptr; bool bCan = false; if (!E || MenuEquip(S, E, bCan) != EquipSlot || !bCan) return false;
 		const FString T = E->TypeName.StartsWith(TEXT("minecraft:")) ? E->TypeName.Mid(10) : E->TypeName; if (!T.EndsWith(TEXT("nautilus")) && !(EquipSlot == 7 && (T == TEXT("donkey") || T == TEXT("mule") || T == TEXT("camel") || T == TEXT("camel_husk")))) return true;
-		return E->Health() > 0.0f && !MCEntity_IsBaby(*E, T); // AbstractHorse.canUseSlot (:224-226), AbstractNautilus (:155-157); the menu only opens for a tame one
+		return E->Health() > 0.0f && !MCEntity_IsBaby(*E, T);
 	}
-	bool MenuAcceptsCut(const FMCRuleStack& S) // SelectableRecipe.SingleInputSet.acceptsInput
-	{
-		for (const FMCStonecutterEntry& E : FMCRecipeSync::StonecutterEntries()) if (E.TagName.IsEmpty() ? E.ItemIds.Contains(S.ItemId) : GMCTags.Has(TEXT("minecraft:item"), E.TagName, S.ItemId)) return true; return false;
-	}
+	bool MenuAcceptsCut(const FMCRuleStack& S) { return FMCRecipeSync::StonecutterFor(S.ItemId).Num() > 0; }
 	const TCHAR* MenuSmeltSet() { return GMCScr.Kind == MC_SCR_BLAST_FURNACE ? TEXT("blast_furnace_input") : GMCScr.Kind == MC_SCR_SMOKER ? TEXT("smoker_input") : TEXT("furnace_input"); }
 	bool MenuFurnace() { return GMCScr.Kind == MC_SCR_FURNACE || GMCScr.Kind == MC_SCR_BLAST_FURNACE || GMCScr.Kind == MC_SCR_SMOKER; }
 	int32 MenuResultSlot()
@@ -248,23 +241,22 @@ namespace
 	}
 
 	// ---- MerchantContainer / MerchantOffer ----
-	int32 MenuCostA(const FMCScrMerchantOffer& O) { return FMCMerchantScreen::ModifiedCostCount(O.CostA.Count, O.Demand, O.PriceMultiplier, O.SpecialPriceDiff, MCMenu_MaxStack(O.CostA)); }
-	bool MenuSatisfied(const FMCScrMerchantOffer& O, const FMCRuleStack& A, const FMCRuleStack& B) // satisfiedBy (:213-219)
+	bool MenuSatisfied(const FMCScrMerchantOffer& O, const FMCRuleStack& A, const FMCRuleStack& B)
 	{
-		if (!MCMenu_CostTest(O.CostA, A) || A.Count < MenuCostA(O)) return false; return O.bHasCostB ? MCMenu_CostTest(O.CostB, B) && B.Count >= O.CostB.Count : B.Count <= 0;
+		if (!MCMenu_CostTest(O.CostA, A) || A.Count < MCMenu_Price(O)) return false; return O.bHasCostB ? MCMenu_CostTest(O.CostB, B) && B.Count >= O.CostB.Count : B.Count <= 0;
 	}
-	FMCScrMerchantOffer* MenuOfferFor(const FMCRuleStack& A, const FMCRuleStack& B) // MerchantOffers.getRecipeFor (:34-48)
+	FMCScrMerchantOffer* MenuOfferFor(const FMCRuleStack& A, const FMCRuleStack& B)
 	{
 		TArray<FMCScrMerchantOffer>& All = GMCScr.MerchantOffers; const int32 Hint = GMCScr.MerchantSelected; if (Hint > 0 && Hint < All.Num()) return MenuSatisfied(All[Hint], A, B) ? &All[Hint] : nullptr;
 		for (FMCScrMerchantOffer& O : All) if (MenuSatisfied(O, A, B)) return &O; return nullptr;
 	}
-	FMCScrMerchantOffer* MenuActiveOffer() // updateSellItem (:91-123)
+	FMCScrMerchantOffer* MenuActiveOffer()
 	{
 		const FMCRuleStack *A = MCScreen_GetSlot(0), *B = MCScreen_GetSlot(1); if (!A || !B) return nullptr; const FMCRuleStack None; if (!MenuFilled(A)) { A = B; B = &None; } if (!MenuFilled(A)) return nullptr;
 		FMCScrMerchantOffer* O = MenuOfferFor(*A, *B); if (!O || O->bOutOfStock) O = MenuOfferFor(*B, *A); return O;
 	}
 
-	bool MenuInvAdd(FMCRuleStack S) // Inventory.add (:251-293)
+	bool MenuInvAdd(FMCRuleStack S)
 	{
 		const auto Inv = [](int32 i) -> FMCRuleStack& { return GMCHudState.Inventory[i == 40 ? 45 : i < 9 ? 36 + i : i]; }; const auto Free = [&Inv] { for (int32 i = 0; i < 36; ++i) if (Inv(i).Count <= 0) return i; return -1; };
 		if (S.Damage > 0 && MenuDamageable(S)) { const int32 F = Free(); if (F < 0) return MenuCreative(); Inv(F) = S; return true; }
@@ -277,12 +269,12 @@ namespace
 		return S.Count < Was || MenuCreative();
 	}
 
-	void MenuOnTake(int32 Slot) // Slot.onTake of the result slots
+	void MenuOnTake(int32 Slot)
 	{
 		if (Slot != MenuResultSlot()) return;
 		switch (GMCScr.Kind)
 		{
-		case MC_SCR_INVENTORY: case MC_SCR_CRAFTING: // ResultSlot.onTake with CraftingRecipe.defaultCraftingReminder; the next result comes from the server
+		case MC_SCR_INVENTORY: case MC_SCR_CRAFTING:
 			for (int32 i = 1; i <= (GMCScr.Kind == MC_SCR_CRAFTING ? 9 : 4); ++i) if (FMCRuleStack* S = MCScreen_GetSlot(i); MenuFilled(S))
 			{
 				FMCRuleStack Rest; Rest.ItemId = MCItem_Remainder(S->ItemId); Rest.Count = Rest.ItemId >= 0 ? 1 : 0; MenuShrink(i, 1); if (!Rest.Count) continue;
@@ -294,17 +286,17 @@ namespace
 		case MC_SCR_CARTOGRAPHY: MenuShrink(0, 1); MenuShrink(1, 1); break;
 		case MC_SCR_LOOM: MenuShrink(0, 1); MenuShrink(1, 1); break;
 		case MC_SCR_STONECUTTER: MenuShrink(0, 1); break;
-		case MC_SCR_ANVIL: // AnvilMenu.onTake (:74-107)
+		case MC_SCR_ANVIL:
 		{
 			if (!MenuCreative()) GMCHudState.XpLevel = FMath::Max(0, GMCHudState.XpLevel - MenuData(0)); const FMCRuleStack *In = MCScreen_GetSlot(0), *Add = MCScreen_GetSlot(1); const FMenuAnvil A = MenuAnvil(*In, *Add);
 			if (A.Used > 0 && Add->Count > A.Used) MenuShrink(1, A.Used); else if (A.Used > 0 || !A.bOnlyRenaming) MenuClear(1);
 			MenuData(0) = 0; MenuClear(0); break;
 		}
-		case MC_SCR_MERCHANT: // MerchantResultSlot.onTake (:61-78)
+		case MC_SCR_MERCHANT:
 			if (FMCScrMerchantOffer* O = MenuActiveOffer())
 			{
 				const bool bFirst = MenuSatisfied(*O, *MCScreen_GetSlot(0), *MCScreen_GetSlot(1)), bSecond = !bFirst && MenuSatisfied(*O, *MCScreen_GetSlot(1), *MCScreen_GetSlot(0));
-				if (bFirst || bSecond) { MenuShrink(bFirst ? 0 : 1, MenuCostA(*O)); if (O->bHasCostB) MenuShrink(bFirst ? 1 : 0, O->CostB.Count); ++O->Uses; O->bOutOfStock = O->Uses >= O->MaxUses; }
+				if (bFirst || bSecond) { MenuShrink(bFirst ? 0 : 1, MCMenu_Price(*O)); if (O->bHasCostB) MenuShrink(bFirst ? 1 : 0, O->CostB.Count); ++O->Uses; O->bOutOfStock = O->Uses >= O->MaxUses; }
 				GMCScr.MerchantVillagerXp += O->Xp;
 			}
 			break;
@@ -313,13 +305,13 @@ namespace
 		MCMenu_SlotsChanged();
 	}
 
-	bool MenuTryRemove(int32 Slot, int32 Amount, int32 MaxAmount, FMCRuleStack& Out) // Slot.tryRemove (:114-134)
+	bool MenuTryRemove(int32 Slot, int32 Amount, int32 MaxAmount, FMCRuleStack& Out)
 	{
 		FMCRuleStack* S = MCScreen_GetSlot(Slot); if (!MenuFilled(S) || !MCMenu_MayPickup(Slot) || (MaxAmount < S->Count && !MCMenu_MayPlace(Slot, *S))) return false;
 		Out = MenuSplit(*S, FMath::Max(0, FMath::Min(Amount, MaxAmount))); return Out.Count > 0;
 	}
 	FMCRuleStack MenuSafeTake(int32 Slot, int32 Amount, int32 MaxAmount) { FMCRuleStack Out; if (!MenuTryRemove(Slot, Amount, MaxAmount, Out)) return FMCRuleStack(); MenuOnTake(Slot); return Out; }
-	FMCRuleStack MenuSafeInsert(int32 Slot, FMCRuleStack In, int32 Amount) // Slot.safeInsert (:151-172): what is left of the stack
+	FMCRuleStack MenuSafeInsert(int32 Slot, FMCRuleStack In, int32 Amount)
 	{
 		FMCRuleStack* S = MCScreen_GetSlot(Slot); if (In.Count <= 0 || !S || !MCMenu_MayPlace(Slot, In)) return In; const int32 Have = FMath::Max(0, S->Count);
 		const int32 N = FMath::Min(FMath::Min(Amount, In.Count), MCMenu_SlotMax(Slot, In) - Have); if (N <= 0) return In;
@@ -367,10 +359,10 @@ namespace
 	bool MenuBundleRemove(FMenuBundle& B, FMCRuleStack& Out) { if (!B.Items.Num()) return false; const int32 At = B.Items.IsValidIndex(B.Selected) ? B.Selected : 0; Out = B.Items[At]; B.Items.RemoveAt(At); B.Selected = -1; MenuBundleTotal(B); return true; } // removeOne
 	void MenuBundleSound(const TCHAR* Name) { if (FCString::Strcmp(Name, TEXT("item.bundle.insert_fail")) == 0) MCSoundManager::PlayPlayer(Name); else MCSoundManager::PlayPlayer(Name, 0.8f, 0.8f + FMath::FRand() * 0.4f); }
 
-	bool MenuBundleClick(int32 Slot, bool bPrimary, const UMCConnection* Conn) // tryItemClickBehaviourOverride (:568-576): BundleItem.overrideStackedOnOther, then overrideOtherStackedOnMe
+	bool MenuBundleClick(int32 Slot, bool bPrimary, const UMCConnection* Conn)
 	{
 		FMCRuleStack& Self = GMCScr.Carried; FMCRuleStack& Other = *MCScreen_GetSlot(Slot); FMenuBundle B;
-		if (MenuBundleRead(Self, Conn, B) && bPrimary == (Other.Count > 0)) // :62-95
+		if (MenuBundleRead(Self, Conn, B) && bPrimary == (Other.Count > 0))
 		{
 			if (bPrimary)
 			{
@@ -381,7 +373,7 @@ namespace
 			MenuBundleWrite(Self, Conn, B); return true;
 		}
 		B = FMenuBundle(); if (Other.Count <= 0 || !MCScr_IsBundleItem(Other.ItemId)) return false;
-		if (bPrimary == (Self.Count > 0) && MenuBundleRead(Other, Conn, B)) // :98-136
+		if (bPrimary == (Self.Count > 0) && MenuBundleRead(Other, Conn, B))
 		{
 			const bool bMay = MCMenu_MayPickup(Slot) && MCMenu_MayPlace(Slot, Other); // allowModification
 			if (bPrimary) MenuBundleSound(bMay && MenuBundleInsert(B, Self) > 0 ? TEXT("item.bundle.insert") : TEXT("item.bundle.insert_fail"));
@@ -391,54 +383,90 @@ namespace
 		Other.Ext.BundleSelected = -1; return false;
 	}
 
-	FMCRuleStack MenuQuickMove(int32 I) // quickMoveStack of the open menu
+	// ---- where a shift click sends a stack: a table for each kind of container
+	enum class EWhen : uint8 { Always, Takes, Room, Free, Single, Smelts, Burns, Cuts }; // the first of the places takes it; one of them would take it and is empty; one of them is empty; the same for a stack of one; by what the item is good for
+	struct FRoute { EWhen When; int32 From, To; }; struct FMenuPlan { int32 Own, Last; TArray<FRoute> Routes; }; // Own: how many slots it has before those of the player; Last: the slot that fills the player from the end of the hotbar, -1: all do
+
+	FMenuPlan MenuPlan()
 	{
-		FMCRuleStack* Slot = MCScreen_GetSlot(I); if (!MenuFilled(Slot)) return FMCRuleStack(); FMCRuleStack& S = *Slot; const FMCRuleStack Clicked = S; bool bOk = true;
-		const auto Go = [&S](int32 A, int32 B, bool bBack = false) { return MCMenu_MoveItemStackTo(S, A, B, bBack); };
-		const auto Shuffle = [&](int32 Inv) { return I < Inv + 27 ? Go(Inv + 27, Inv + 36) : Go(Inv, Inv + 27); }; // between the main inventory and the hotbar
-		switch (GMCScr.Kind)
+		using E = EWhen; static const FMenuPlan Oven{ 3, 2, { { E::Smelts, 0, 1 }, { E::Burns, 1, 2 } } };
+		static const TMap<uint8, FMenuPlan> Known = {
+			{ MC_SCR_INVENTORY, { 9, 0, {} } }, { MC_SCR_CRAFTING, { 10, 0, {} } }, { MC_SCR_FURNACE, Oven }, { MC_SCR_BLAST_FURNACE, Oven }, { MC_SCR_SMOKER, Oven }, { MC_SCR_MERCHANT, { 3, 2, {} } }, { MC_SCR_ENCHANT, { 2, -1, {} } },
+			{ MC_SCR_BREWING, { 5, -1, { { E::Takes, 3, 4 }, { E::Takes, 0, 3 } } } }, { MC_SCR_ANVIL, { 3, 2, { { E::Always, 0, 2 } } } }, { MC_SCR_SMITHING, { 4, 3, { { E::Room, 0, 3 } } } }, { MC_SCR_GRINDSTONE, { 3, 2, { { E::Free, 0, 2 } } } }, { MC_SCR_STONECUTTER, { 2, 1, { { E::Cuts, 0, 1 } } } },
+			{ MC_SCR_LOOM, { 4, 3, { { E::Takes, 0, 1 }, { E::Takes, 1, 2 }, { E::Takes, 2, 3 } } } }, { MC_SCR_CARTOGRAPHY, { 3, 2, { { E::Takes, 0, 1 }, { E::Takes, 1, 2 } } } }, { MC_SCR_BEACON, { 1, -1, { { E::Single, 0, 1 } } } } };
+		if (const FMenuPlan* P = Known.Find(GMCScr.Kind)) return *P; const int32 Half = MCScreen_MenuHalfCount(); return GMCScr.Kind == MC_SCR_MOUNT ? FMenuPlan{ Half, -1, { { E::Room, 1, 2 }, { E::Room, 0, 1 } } } : FMenuPlan{ Half, -1, { { E::Always, 0, Half } } };
+	}
+	bool MenuRouteFits(const FRoute& R, const FMCRuleStack& S)
+	{
+		auto Any = [&R](auto Test) { for (int32 I = R.From; I < R.To; ++I) if (Test(I)) return true; return false; }; auto Room = [&S](int32 I) { return MCMenu_MayPlace(I, S) && !MenuFilled(I); };
+		switch (R.When) { case EWhen::Takes: return MCMenu_MayPlace(R.From, S); case EWhen::Room: return Any(Room); case EWhen::Free: return Any([](int32 I) { return !MenuFilled(I); }); case EWhen::Single: return S.Count == 1 && Any(Room); case EWhen::Smelts: return MCMenu_PropertySet(MenuSmeltSet(), S.ItemId); case EWhen::Burns: return MCMenu_Has(S, MCC_COOKING_FUEL); case EWhen::Cuts: return MenuAcceptsCut(S); default: return true; }
+	}
+	FMCRuleStack MenuQuickMove(int32 I) // gives what the slot held if something moved
+	{
+		FMCRuleStack* Slot = MCScreen_GetSlot(I); if (!MenuFilled(Slot)) return FMCRuleStack(); FMCRuleStack& S = *Slot; const FMCRuleStack Before = S; const FMenuPlan Plan = MenuPlan(); const int32 Own = Plan.Own, Bar = Own + 27;
+		auto Into = [&S](int32 From, int32 To, bool bBack = false) { return MCMenu_MoveItemStackTo(S, From, To, bBack); }; auto Aside = [&] { return I < Bar ? Into(Bar, Bar + 9) : Into(Own, Bar); }; // Aside: between bag and hotbar
+		auto Go = [&]() -> bool
 		{
-		case MC_SCR_INVENTORY: // InventoryMenu (:109-170)
+			if (I < Own) return Into(Own, Own + 36, Plan.Last < 0 || I == Plan.Last); for (const FRoute& R : Plan.Routes) if (!(GMCScr.Kind == MC_SCR_BREWING && MCMenu_Has(Before, MCC_BREWING_FUEL)) && MenuRouteFits(R, S)) return Into(R.From, R.To);
+			switch (GMCScr.Kind)
+			{
+			case MC_SCR_INVENTORY: { bool bCan; const int32 Wear = MenuEquip(Before, nullptr, bCan), To = Wear >= 1 && Wear <= 4 ? 9 - Wear : Wear == 5 ? 45 : -1; return To >= 0 && !MenuFilled(To) ? Into(To, To + 1) : I == 45 ? Into(9, 45) : Aside(); }
+			case MC_SCR_CRAFTING: return Into(1, 10) || Aside();
+			case MC_SCR_BREWING: return MCMenu_Has(Before, MCC_BREWING_FUEL) ? !Into(4, 5) && (!MCMenu_MayPlace(3, S) || Into(3, 4)) : Aside();
+			case MC_SCR_ENCHANT: if (MCMenu_MayPlace(1, S)) return Into(1, 2, true); if (MenuFilled(0)) return false; *MCScreen_GetSlot(0) = MenuSplit(S, 1); return true;
+			case MC_SCR_MOUNT: if (Own > 2 && Into(2, Own)) return true; Aside(); return false;
+			default: return Aside();
+			}
+		};
+		const bool bWent = Go(); MenuTidy(S); if (!bWent || S.Count == Before.Count) return FMCRuleStack(); MenuOnTake(I); return Before;
+	}
+
+	// ---- a click, by its kind
+	struct FClick { int32 Slot, Button; UMCConnection* Conn; FMCRuleStack* At; FMCRuleStack& Hand; };
+	bool MenuDropped(const FClick& K) { if (K.Slot != -999) return false; if (K.Hand.Count > 0) MenuSplit(K.Hand, K.Button ? 1 : K.Hand.Count); return true; } // a click beside the window throws what the hand holds
+
+	void ClickPlain(const FClick& K)
+	{
+		if (K.Button < 0 || K.Button > 1 || MenuDropped(K) || !K.At || MenuBundleClick(K.Slot, !K.Button, K.Conn)) return; const FMCRuleStack There = *K.At; FMCRuleStack& Hand = K.Hand; const int32 Give = K.Button ? 1 : Hand.Count; FMCRuleStack Got;
+		if (There.Count <= 0) { if (Hand.Count > 0) Hand = MenuSafeInsert(K.Slot, Hand, Give); return; } if (!MCMenu_MayPickup(K.Slot)) return;
+		if (Hand.Count <= 0) { if (MenuTryRemove(K.Slot, K.Button ? (There.Count + 1) / 2 : There.Count, MAX_int32, Got)) { Hand = Got; MenuOnTake(K.Slot); } return; } const bool bSame = MCMenu_SameItem(There, Hand);
+		if (!MCMenu_MayPlace(K.Slot, Hand)) { if (bSame && MenuTryRemove(K.Slot, There.Count, MCMenu_MaxStack(Hand) - Hand.Count, Got)) { Hand.Count += Got.Count; MenuOnTake(K.Slot); } } // a result: more of it into the hand
+		else if (bSame) Hand = MenuSafeInsert(K.Slot, Hand, Give); else if (Hand.Count <= MCMenu_SlotMax(K.Slot, Hand)) { *K.At = Hand; Hand = There; }
+	}
+	void ClickShift(const FClick& K) { if (K.Button < 0 || K.Button > 1 || MenuDropped(K) || !K.At || !MCMenu_MayPickup(K.Slot)) return; FMCRuleStack Went; do Went = MenuQuickMove(K.Slot); while (Went.Count > 0 && K.At->Count > 0 && K.At->ItemId == Went.ItemId); }
+	void ClickNumber(const FClick& K) // changes places with a slot of the hotbar or the other hand
+	{
+		if (!K.At || !((K.Button >= 0 && K.Button < 9) || K.Button == 40)) return; FMCRuleStack& Mine = GMCHudState.Inventory[K.Button == 40 ? 45 : 36 + K.Button]; const FMCRuleStack Give = Mine, Take = *K.At; const bool bTakes = Take.Count > 0; if (bTakes && !MCMenu_MayPickup(K.Slot)) return;
+		if (Give.Count <= 0) { if (bTakes) { Mine = Take; MenuClear(K.Slot); MenuOnTake(K.Slot); } return; } if (!MCMenu_MayPlace(K.Slot, Give)) return;
+		const int32 Max = MCMenu_SlotMax(K.Slot, Give); const bool bAll = Give.Count <= Max; if (bAll) { Mine = Take; MenuTidy(Mine); *K.At = Give; } else *K.At = MenuSplit(Mine, Max); if (bTakes) { MenuOnTake(K.Slot); if (!bAll) MenuInvAdd(Take); }
+	}
+	void ClickCopy(const FClick& K) { if (K.At && K.At->Count > 0 && K.Hand.Count <= 0 && K.Conn->IsInstabuild()) { K.Hand = *K.At; K.Hand.Count = MCMenu_MaxStack(K.Hand); } }
+	void ClickThrow(const FClick& K) { if (!K.At || K.Hand.Count > 0) return; const int32 N = K.Button ? K.At->Count : 1; FMCRuleStack Got; do Got = MenuSafeTake(K.Slot, N, MAX_int32); while (K.Button == 1 && Got.Count > 0 && K.At->Count > 0 && K.At->ItemId == Got.ItemId); }
+	void MenuSpread(const FClick& K) // shares the hand among the slots it was dragged over
+	{
+		const FMCRuleStack All = K.Hand; const TArray<int32>& Over = GMCScr.QuickCraftMenuSlots; const uint8 How = GMCScr.QuickCraftMenuType; int32 Left = All.Count; if (!Over.Num() || (How != 2 && All.Count < Over.Num())) return;
+		for (const int32 I : Over) if (FMCRuleStack* T = MCScreen_GetSlot(I); T && MCScreen_CanItemQuickReplace(I, All, true) && MCMenu_MayPlace(I, All)) { const int32 Had = FMath::Max(0, T->Count), Now = FMath::Min(MCScreen_QuickCraftPlaceCount(Over.Num(), How, All) + Had, MCMenu_SlotMax(I, All)); Left -= Now - Had; *T = All; T->Count = Now; } K.Hand.Count = Left; MenuTidy(K.Hand);
+	}
+	void ClickDrag(const FClick& K) // 0 begins, 1 adds a slot, 2 ends; anything out of turn stops it
+	{
+		const int32 Was = GMCScr.QuickCraftMenuStatus, Now = K.Button & 3, How = K.Button >> 2 & 3; TArray<int32>& Over = GMCScr.QuickCraftMenuSlots; GMCScr.QuickCraftMenuStatus = Now;
+		if (K.Hand.Count > 0 && (Now == Was || (Was == 1 && Now == 2)))
 		{
-			bool bCan; const int32 Eq = MenuEquip(Clicked, nullptr, bCan); // getEquipmentSlotForItem
-			if (I == 0) bOk = Go(9, 45, true); else if (I < 9) bOk = Go(9, 45); else if (Eq >= 1 && Eq <= 4 && !MenuFilled(9 - Eq)) bOk = Go(9 - Eq, 10 - Eq); else if (Eq == 5 && !MenuFilled(45)) bOk = Go(45, 46);
-			else if (I < 45) bOk = Shuffle(9); else bOk = Go(9, 45); break;
+			if (Now == 0 && (How < 2 || (How == 2 && K.Conn->IsInstabuild()))) { GMCScr.QuickCraftMenuStatus = 1; GMCScr.QuickCraftMenuType = How; Over.Reset(); return; }
+			if (Now == 1) { if (K.At && MCScreen_CanItemQuickReplace(K.Slot, K.Hand, true) && MCMenu_MayPlace(K.Slot, K.Hand) && (GMCScr.QuickCraftMenuType == 2 || K.Hand.Count > Over.Num())) Over.AddUnique(K.Slot); return; }
+			if (Now == 2) { if (Over.Num() == 1) { const int32 Only = Over[0], Type = GMCScr.QuickCraftMenuType; MCScreen_QuickCraftMenuReset(); return MCMenu_DoClick(Only, Type, 0, K.Conn); } MenuSpread(K); }
 		}
-		case MC_SCR_FURNACE: case MC_SCR_BLAST_FURNACE: case MC_SCR_SMOKER: // AbstractFurnaceMenu (:94-141)
-			if (I < 3) bOk = Go(3, 39, I == 2); else if (MCMenu_PropertySet(MenuSmeltSet(), S.ItemId)) bOk = Go(0, 1); else if (MCMenu_Has(S, MCC_COOKING_FUEL)) bOk = Go(1, 2); else bOk = Shuffle(3); break;
-		case MC_SCR_CRAFTING: // CraftingMenu (:110-152)
-			if (I < 10) bOk = Go(10, 46, I == 0); else bOk = Go(1, 10) || Shuffle(10); break;
-		case MC_SCR_BREWING: // BrewingStandMenu (:62-116). Fuel that went in ends the move at once, like in Java
-			if (I < 5) bOk = Go(5, 41, true); else if (MCMenu_Has(Clicked, MCC_BREWING_FUEL)) bOk = !(Go(4, 5) || (MCMenu_MayPlace(3, S) && !Go(3, 4))); else if (MCMenu_MayPlace(3, S)) bOk = Go(3, 4); else if (MCMenu_MayPlace(0, S)) bOk = Go(0, 3); else bOk = Shuffle(5); break;
-		case MC_SCR_ANVIL: // ItemCombinerMenu (:121-167)
-			if (I < 3) bOk = Go(3, 39, I == 2); else bOk = Go(0, 2); break;
-		case MC_SCR_SMITHING:
-		{
-			const bool bInto = (MCMenu_MayPlace(0, S) && !MenuFilled(0)) || (MCMenu_MayPlace(1, S) && !MenuFilled(1)) || (MCMenu_MayPlace(2, S) && !MenuFilled(2)); // canMoveIntoInputSlots
-			if (I < 4) bOk = Go(4, 40, I == 3); else bOk = bInto ? Go(0, 3) : Shuffle(4); break;
-		}
-		case MC_SCR_GRINDSTONE: if (I < 3) bOk = Go(3, 39, I == 2); else bOk = MenuFilled(0) && MenuFilled(1) ? Shuffle(3) : Go(0, 2); break;
-		case MC_SCR_STONECUTTER: if (I < 2) bOk = Go(2, 38, I == 1); else bOk = MenuAcceptsCut(S) ? Go(0, 1) : Shuffle(2); break;
-		case MC_SCR_LOOM: if (I < 4) bOk = Go(4, 40, I == 3); else bOk = MCMenu_MayPlace(0, S) ? Go(0, 1) : MCMenu_MayPlace(1, S) ? Go(1, 2) : MCMenu_MayPlace(2, S) ? Go(2, 3) : Shuffle(4); break;
-		case MC_SCR_CARTOGRAPHY: if (I < 3) bOk = Go(3, 39, I == 2); else bOk = MCMenu_MayPlace(0, S) ? Go(0, 1) : MCMenu_MayPlace(1, S) ? Go(1, 2) : Shuffle(3); break;
-		case MC_SCR_ENCHANT:
-			if (I < 2) bOk = Go(2, 38, true); else if (MCMenu_MayPlace(1, S)) bOk = Go(1, 2, true); else if (MenuFilled(0)) bOk = false; else *MCScreen_GetSlot(0) = MenuSplit(S, 1); break;
-		case MC_SCR_BEACON: if (I == 0) bOk = Go(1, 37, true); else bOk = !MenuFilled(0) && MCMenu_MayPlace(0, S) && S.Count == 1 ? Go(0, 1) : Shuffle(1); break;
-		case MC_SCR_MERCHANT: if (I < 3) bOk = Go(3, 39, I == 2); else bOk = Shuffle(3); break;
-		case MC_SCR_MOUNT: // AbstractMountInventoryMenu
-		{
-			const int32 Inv = MCScreen_MenuHalfCount();
-			if (I < Inv) bOk = Go(Inv, Inv + 36, true); else if (MCMenu_MayPlace(1, S) && !MenuFilled(1)) bOk = Go(1, 2); else if (MCMenu_MayPlace(0, S) && !MenuFilled(0)) bOk = Go(0, 1); else if (Inv == 2 || !Go(2, Inv)) { Shuffle(Inv); bOk = false; } break;
-		}
-		default: // ChestMenu, ShulkerBoxMenu, HopperMenu, DispenserMenu, CrafterMenu
-		{
-			const int32 Inv = MCScreen_MenuHalfCount(); bOk = I < Inv ? Go(Inv, Inv + 36, true) : Go(0, Inv); break;
-		}
-		}
-		MenuTidy(S); if (!bOk || S.Count == Clicked.Count) return FMCRuleStack(); MenuOnTake(I); return Clicked;
+		MCScreen_QuickCraftMenuReset();
+	}
+	void ClickGather(const FClick& K) // a double click: the same item from everywhere, full stacks last
+	{
+		FMCRuleStack& Hand = K.Hand; if (!K.At || Hand.Count <= 0 || (K.At->Count > 0 && MCMenu_MayPickup(K.Slot))) return; const int32 Max = MCMenu_MaxStack(Hand), N = MCScreen_SlotCount();
+		for (int32 At = 0; At < N * 2 && Hand.Count < Max; ++At) { const int32 I = K.Button ? N - 1 - At % N : At % N; const FMCRuleStack* T = MCScreen_GetSlot(I); if (MenuFilled(T) && (At >= N || T->Count != Max) && MCScreen_CanItemQuickReplace(I, Hand, true) && MCMenu_MayPickup(I) && MCMenu_CanTakeForPickAll(I)) Hand.Count += MenuSafeTake(I, T->Count, Max - Hand.Count).Count; }
 	}
 }
 
+void MCMenu_EachPart(const TArray<uint8>& Patch, TFunctionRef<void(int32 Comp, FMCReader& Value)> Do, TArray<int32>* Gone) { FMenuPatch P; if (!Patch.Num() || !P.Read(Patch)) return; for (const TPair<int32, TArray<uint8>>& Part : P.Added) { FMCReader R(Part.Value.GetData(), Part.Value.Num()); Do(Part.Key, R); } if (Gone) *Gone = P.Gone; }
+int32 MCMenu_CompId(const TCHAR* Name) { for (int32 I = 0; I < (int32)MCItemIcons::GCompTypeCount; ++I) if (FString(UTF8_TO_TCHAR(MCItemIcons::GCompTypes[I].Name)) == Name) return I; return -1; }
 bool MCMenu_PatchValue(const TArray<uint8>& Patch, int32 Comp, TArray<uint8>& Out, bool& bGone)
 {
 	FMenuPatch P; if (!P.Read(Patch)) return false; bGone = P.Gone.Contains(Comp); if (bGone) return true; const TArray<uint8>* V = P.Find(Comp); if (V) Out = *V; return V != nullptr;
@@ -447,8 +475,7 @@ bool MCMenu_Has(const FMCRuleStack& S, int32 Comp)
 {
 	if (S.Count <= 0 || S.ItemId < 0) return false;
 	if (S.Ext.Patch.Num()) { FMenuPatch P; if (P.Read(S.Ext.Patch)) { if (P.Find(Comp)) return true; if (P.Gone.Contains(Comp)) return false; } }
-	static TMap<int32, TSet<int32>> Own; TSet<int32>* D = Own.Find(S.ItemId); if (!D) { FMCItemValues V; MCItemDefaultComponents(MCItemModels::NameOf(S.ItemId), V); D = &Own.Add(S.ItemId, TSet<int32>(V.DefaultCompIds)); }
-	return D->Contains(Comp);
+	return MCStackFacts_Kind(MCItemModels::NameOf(S.ItemId)).Contains(Comp);
 }
 
 bool MCMenu_SameItem(const FMCRuleStack& A, const FMCRuleStack& B)
@@ -466,7 +493,7 @@ int32 MCMenu_MaxStack(const FMCRuleStack& S)
 	return MCItem_MaxStack(S.ItemId);
 }
 
-void MCMenu_ReadPropertySets(FMCReader R) // ClientboundUpdateRecipesPacket.java:19, RecipePropertySet.java:30-32
+void MCMenu_ReadPropertySets(FMCReader R)
 {
 	GMenuSets.Reset(); const int32 N = R.ReadVarInt();
 	for (int32 i = 0; i < N && !R.Eof(); ++i) { FString Name = R.ReadUtf(); Name.RemoveFromStart(TEXT("minecraft:")); TSet<int32>& Set = GMenuSets.Add(Name); for (int32 C = R.ReadVarInt(); C > 0 && !R.Eof(); --C) Set.Add(R.ReadVarInt()); }
@@ -481,7 +508,7 @@ bool MCMenu_MayPlace(int32 Slot, const FMCRuleStack& S)
 	case MC_SCR_INVENTORY: if (Slot >= 5 && Slot <= 8) { bool bCan; return MenuEquip(S, nullptr, bCan) == 9 - Slot && bCan; } return true; // ArmorSlot
 	case MC_SCR_FURNACE: case MC_SCR_BLAST_FURNACE: case MC_SCR_SMOKER: return Slot != 1 || MCMenu_Has(S, MCC_COOKING_FUEL) || MenuIs(S, TEXT("bucket")); // FurnaceFuelSlot
 	case MC_SCR_BREWING:
-		if (Slot <= 2) return MCMenu_PropertySet(TEXT("brewing_input"), S.ItemId) || MenuTag(S, TEXT("brewing_potion_inputs")); // PotionIngredient.isPotionInput
+		if (Slot <= 2) return MCMenu_PropertySet(TEXT("brewing_input"), S.ItemId) || MenuTag(S, TEXT("brewing_potion_inputs"));
 		return Slot == 3 ? MCMenu_PropertySet(TEXT("brewing_reagent"), S.ItemId) : Slot != 4 || MCMenu_Has(S, MCC_BREWING_FUEL);
 	case MC_SCR_SHULKER: return Slot >= 27 || MenuFits(S); // ShulkerBoxSlot
 	case MC_SCR_CRAFTER: return Slot >= 9 || GMCScr.ContainerData.FindRef(GMCScr.ContainerId).FindRef(Slot) != 1; // CrafterSlot
@@ -501,16 +528,16 @@ bool MCMenu_MayPlace(int32 Slot, const FMCRuleStack& S)
 bool MCMenu_MayPickup(int32 Slot)
 {
 	const FMCRuleStack* S = MCScreen_GetSlot(Slot); if (!S) return false;
-	if ((GMCScr.Kind == MC_SCR_INVENTORY && Slot >= 5 && Slot <= 8) || (GMCScr.Kind == MC_SCR_MOUNT && Slot <= 1)) return MenuCreative() || !MenuNoArmorChange(*S); // ArmorSlot.mayPickup
+	if ((GMCScr.Kind == MC_SCR_INVENTORY && Slot >= 5 && Slot <= 8) || (GMCScr.Kind == MC_SCR_MOUNT && Slot <= 1)) return MenuCreative() || !MenuNoArmorChange(*S);
 	if (Slot != MenuResultSlot()) return true;
-	if (GMCScr.Kind == MC_SCR_ANVIL) { const int32 Cost = MenuData(0); return Cost > 0 && (MenuCreative() || GMCHudState.XpLevel >= Cost); } // AnvilMenu (:69-71)
+	if (GMCScr.Kind == MC_SCR_ANVIL) { const int32 Cost = MenuData(0); return Cost > 0 && (MenuCreative() || GMCHudState.XpLevel >= Cost); }
 	return GMCScr.Kind == MC_SCR_CRAFTER ? false : GMCScr.Kind != MC_SCR_MERCHANT || MenuActiveOffer() != nullptr; // NonInteractiveResultSlot, MerchantResultSlot
 }
 
 int32 MCMenu_SlotMax(int32 Slot, const FMCRuleStack& S)
 {
 	const uint8 K = GMCScr.Kind; const bool bOne = (K == MC_SCR_INVENTORY && Slot >= 5 && Slot <= 8) || (K == MC_SCR_MOUNT && Slot <= 1) || (K == MC_SCR_BREWING && Slot <= 2) || ((K == MC_SCR_ENCHANT || K == MC_SCR_BEACON) && Slot == 0) || (MenuFurnace() && Slot == 1 && MenuIs(S, TEXT("bucket")));
-	return bOne ? 1 : FMath::Min(99, MCMenu_MaxStack(S)); // Container.getMaxStackSize (:34-36)
+	return bOne ? 1 : FMath::Min(99, MCMenu_MaxStack(S));
 }
 
 bool MCMenu_CanTakeForPickAll(int32 Slot) // canTakeItemForPickAll: MerchantMenu never; the menus with their own result container not from the result
@@ -518,7 +545,7 @@ bool MCMenu_CanTakeForPickAll(int32 Slot) // canTakeItemForPickAll: MerchantMenu
 	switch (GMCScr.Kind) { case MC_SCR_MERCHANT: return false; case MC_SCR_INVENTORY: case MC_SCR_CRAFTING: case MC_SCR_SMITHING: case MC_SCR_CARTOGRAPHY: case MC_SCR_STONECUTTER: return Slot != MenuResultSlot(); default: return true; }
 }
 
-bool MCMenu_MoveItemStackTo(FMCRuleStack& Stack, int32 Start, int32 End, bool bBack) // AbstractContainerMenu (:650-716); Stack is the live stack of its slot
+bool MCMenu_MoveItemStackTo(FMCRuleStack& Stack, int32 Start, int32 End, bool bBack)
 {
 	bool bChanged = false; const int32 First = bBack ? End - 1 : Start, Step = bBack ? -1 : 1;
 	if (MenuStackable(Stack)) for (int32 i = First; Stack.Count > 0 && i >= Start && i < End; i += Step)
@@ -540,14 +567,14 @@ void MCMenu_SlotsChanged()
 	{
 	case MC_SCR_ANVIL: if (bNew) { const FMenuAnvil A = MenuAnvil(In(0), In(1)); *Out = A.Result; MenuData(0) = (int16)FMath::Min(A.Cost, 32767); } break;
 	case MC_SCR_GRINDSTONE: if (bNew) *Out = MenuGrind(In(0), In(1)); break;
-	case MC_SCR_SMITHING: if (bNew) *Out = None; break; // createResult (:128-146): only the server knows the recipes
+	case MC_SCR_SMITHING: if (bNew) *Out = None; break;
 	case MC_SCR_CARTOGRAPHY: if (In(0).Count <= 0 || In(1).Count <= 0) *Out = None; break; // setupResultSlot runs through the access, which is empty on the client
-	case MC_SCR_STONECUTTER: // slotsChanged (:128-145), setupResultSlot (:147-167)
+	case MC_SCR_STONECUTTER:
 	{
 		if (In(0).ItemId != GMenuIn[0].ItemId) { MenuData(0) = -1; *Out = None; GMenuIn[0] = In(0); break; }
 		if (Out->Count <= 0 && In(0).Count > 0 && GMCScr.ContainerData.FindRef(GMCScr.ContainerId).Contains(0)) *Out = MenuCut(In(0), MenuData(0)); break; // one was taken
 	}
-	case MC_SCR_LOOM: // LoomMenu.slotsChanged (:148-196)
+	case MC_SCR_LOOM:
 	{
 		if (!bNew) break; if (In(0).Count <= 0 || In(1).Count <= 0) { *Out = None; MenuData(0) = -1; break; }
 		const TArray<FString> Was = MenuPatterns(GMenuIn[0], GMenuIn[1], GMenuIn[2]), Now = MenuPatterns(In(0), In(1), In(2)); int16& At = MenuData(0); At = (int16)(Now.Num() == 1 ? 0 : Was.IsValidIndex(At) ? Now.IndexOfByKey(Was[At]) : -1);
@@ -559,19 +586,20 @@ void MCMenu_SlotsChanged()
 	if (bNew) for (int32 i = 0; i < 3; ++i) GMenuIn[i] = In(i);
 }
 
-void MCMenu_ButtonResult() // clickMenuButton of loom (:125-133) and stonecutter (:111-122), after the data slot was set
+void MCMenu_ButtonResult()
 {
 	FMCRuleStack* Out = MCScreen_GetSlot(MenuResultSlot()); const FMCRuleStack* In = MCScreen_GetSlot(0); if (!Out || !In) return;
 	if (GMCScr.Kind == MC_SCR_STONECUTTER) *Out = MenuCut(*In, MenuData(0));
 	else if (GMCScr.Kind == MC_SCR_LOOM) { const TArray<FString> Now = MenuPatterns(*In, *MCScreen_GetSlot(1), *MCScreen_GetSlot(2)); if (Now.IsValidIndex(MenuData(0))) *Out = MenuWeave(*In, *MCScreen_GetSlot(1), Now[MenuData(0)]); }
 }
 
-void MCMenu_AnvilNamed() // AnvilMenu.setItemName (:279-301) -> createResult
+void MCMenu_AnvilNamed()
 {
 	FMCRuleStack* Out = MCScreen_GetSlot(2); if (GMCScr.Kind != MC_SCR_ANVIL || !Out) return; const FMenuAnvil A = MenuAnvil(*MCScreen_GetSlot(0), *MCScreen_GetSlot(1)); *Out = A.Result; MenuData(0) = (int16)FMath::Min(A.Cost, 32767);
 }
 
-bool MCMenu_CostTest(const FMCRuleStack& Cost, const FMCRuleStack& S) // ItemCost.test: the item, and every component the cost names (DataComponentExactPredicate.java:77-86)
+int32 MCMenu_Price(const FMCScrMerchantOffer& O) { const int32 Base = O.CostA.Count, Demand = FMath::Max(0, FMath::FloorToInt32(Base * O.Demand * O.PriceMultiplier)); return FMath::Clamp(Base + Demand + O.SpecialPriceDiff, 1, MCMenu_MaxStack(O.CostA)); }
+bool MCMenu_CostTest(const FMCRuleStack& Cost, const FMCRuleStack& S)
 {
 	if (S.Count <= 0 || S.ItemId != Cost.ItemId) return false; if (!Cost.Ext.Patch.Num() || Cost.Ext.Patch == S.Ext.Patch) return true;
 	FMenuPatch Want, Have; if (!Want.Read(Cost.Ext.Patch) || !Have.Read(S.Ext.Patch)) return false;
@@ -586,78 +614,7 @@ bool MCMenu_CostTest(const FMCRuleStack& Cost, const FMCRuleStack& S) // ItemCos
 
 void MCMenu_DoClick(int32 Slot, int32 Button, int32 Input, UMCConnection* Conn)
 {
-	FMCRuleStack& Carried = GMCScr.Carried; const int32 N = MCScreen_SlotCount(); if (Slot >= N) return;
-	for (int32 i = 0; i < 3; ++i) { const FMCRuleStack* S = MCScreen_GetSlot(i); GMenuIn[i] = S ? *S : FMCRuleStack(); }
-	FMCRuleStack* At = Slot >= 0 ? MCScreen_GetSlot(Slot) : nullptr;
-	if (Input == 5) // QUICK_CRAFT (:338-401); Button = getQuickcraftMask(header, type)
-	{
-		const int32 Was = GMCScr.QuickCraftMenuStatus, Header = Button & 3, Type = Button >> 2 & 3; GMCScr.QuickCraftMenuStatus = Header; TArray<int32>& Slots = GMCScr.QuickCraftMenuSlots; const auto Fits = [&](int32 i) { return MCScreen_CanItemQuickReplace(i, Carried, true) && MCMenu_MayPlace(i, Carried); };
-		if (((Was != 1 || Header != 2) && Was != Header) || Carried.Count <= 0) MCScreen_QuickCraftMenuReset();
-		else if (Header == 0) { if (Type < 2 || (Type == 2 && Conn->IsInstabuild())) { GMCScr.QuickCraftMenuStatus = 1; GMCScr.QuickCraftMenuType = Type; Slots.Reset(); } else MCScreen_QuickCraftMenuReset(); }
-		else if (Header == 1) { if (At && Fits(Slot) && (GMCScr.QuickCraftMenuType == 2 || Carried.Count > Slots.Num())) Slots.AddUnique(Slot); }
-		else if (Header == 2 && Slots.Num() == 1) { const int32 One = Slots[0]; MCScreen_QuickCraftMenuReset(); MCMenu_DoClick(One, GMCScr.QuickCraftMenuType, 0, Conn); }
-		else
-		{
-			if (Header == 2 && Slots.Num())
-			{
-				const FMCRuleStack Source = Carried; int32 Left = Source.Count;
-				for (const int32 i : Slots)
-				{
-					FMCRuleStack* T = MCScreen_GetSlot(i); if (!T || !Fits(i) || (GMCScr.QuickCraftMenuType != 2 && Carried.Count < Slots.Num())) continue;
-					const int32 Have = FMath::Max(0, T->Count), New = FMath::Min(MCScreen_QuickCraftPlaceCount(Slots.Num(), GMCScr.QuickCraftMenuType, Source) + Have, MCMenu_SlotMax(i, Source)); Left -= New - Have; *T = Source; T->Count = New;
-				}
-				Carried.Count = Left; MenuTidy(Carried);
-			}
-			MCScreen_QuickCraftMenuReset();
-		}
-	}
-	else if (GMCScr.QuickCraftMenuStatus != 0) MCScreen_QuickCraftMenuReset();
-	else if ((Input == 0 || Input == 1) && (Button == 0 || Button == 1))
-	{
-		const bool bPrimary = Button == 0;
-		if (Slot == -999) { if (Carried.Count > 0) MenuSplit(Carried, bPrimary ? Carried.Count : 1); } // player.drop
-		else if (!At) return;
-		else if (Input == 1) { if (MCMenu_MayPickup(Slot)) for (FMCRuleStack Clicked = MenuQuickMove(Slot); Clicked.Count > 0 && At->Count > 0 && At->ItemId == Clicked.ItemId;) Clicked = MenuQuickMove(Slot); }
-		else if (!MenuBundleClick(Slot, bPrimary, Conn))
-		{
-			const FMCRuleStack Clicked = *At;
-			if (Clicked.Count <= 0) { if (Carried.Count > 0) Carried = MenuSafeInsert(Slot, Carried, bPrimary ? Carried.Count : 1); }
-			else if (MCMenu_MayPickup(Slot))
-			{
-				if (Carried.Count <= 0) { FMCRuleStack Got; if (MenuTryRemove(Slot, bPrimary ? Clicked.Count : (Clicked.Count + 1) / 2, MAX_int32, Got)) { Carried = Got; MenuOnTake(Slot); } }
-				else if (MCMenu_MayPlace(Slot, Carried))
-				{
-					if (MCMenu_SameItem(Clicked, Carried)) Carried = MenuSafeInsert(Slot, Carried, bPrimary ? Carried.Count : 1);
-					else if (Carried.Count <= MCMenu_SlotMax(Slot, Carried)) { *At = Carried; Carried = Clicked; }
-				}
-				else if (MCMenu_SameItem(Clicked, Carried)) { FMCRuleStack Got; if (MenuTryRemove(Slot, Clicked.Count, MCMenu_MaxStack(Carried) - Carried.Count, Got)) { Carried.Count += Got.Count; MenuOnTake(Slot); } }
-			}
-		}
-	}
-	else if (Input == 2 && At && ((Button >= 0 && Button < 9) || Button == 40)) // SWAP (:471-508)
-	{
-		FMCRuleStack& Src = GMCHudState.Inventory[Button == 40 ? 45 : 36 + Button]; const FMCRuleStack Source = Src, Target = *At;
-		if (Source.Count <= 0) { if (Target.Count > 0 && MCMenu_MayPickup(Slot)) { Src = Target; *At = FMCRuleStack(); MenuOnTake(Slot); } }
-		else if ((Target.Count <= 0 || MCMenu_MayPickup(Slot)) && MCMenu_MayPlace(Slot, Source))
-		{
-			const int32 Max = MCMenu_SlotMax(Slot, Source);
-			if (Source.Count > Max) { *At = MenuSplit(Src, Max); if (Target.Count > 0) { MenuOnTake(Slot); MenuInvAdd(Target); } }
-			else { Src = Target; MenuTidy(Src); *At = Source; if (Target.Count > 0) MenuOnTake(Slot); }
-		}
-	}
-	else if (Input == 3 && At && Conn->IsInstabuild() && Carried.Count <= 0) { if (At->Count > 0) { Carried = *At; Carried.Count = MCMenu_MaxStack(*At); } } // CLONE: safeClone
-	else if (Input == 4 && At && Carried.Count <= 0) // THROW (:516-535)
-	{
-		const int32 Amount = Button == 0 ? 1 : At->Count; FMCRuleStack Got = MenuSafeTake(Slot, Amount, MAX_int32); if (Button == 1) while (Got.Count > 0 && At->Count > 0 && At->ItemId == Got.ItemId) Got = MenuSafeTake(Slot, Amount, MAX_int32);
-	}
-	else if (Input == 6 && At && Carried.Count > 0 && (At->Count <= 0 || !MCMenu_MayPickup(Slot))) // PICKUP_ALL (:536-556)
-	{
-		const int32 Max = MCMenu_MaxStack(Carried);
-		for (int32 Pass = 0; Pass < 2; ++Pass) for (int32 i = Button == 0 ? 0 : N - 1; i >= 0 && i < N && Carried.Count < Max; i += Button == 0 ? 1 : -1)
-		{
-			const FMCRuleStack* T = MCScreen_GetSlot(i); if (!MenuFilled(T) || !MCScreen_CanItemQuickReplace(i, Carried, true) || !MCMenu_MayPickup(i) || !MCMenu_CanTakeForPickAll(i) || (Pass == 0 && T->Count == Max)) continue;
-			Carried.Count += MenuSafeTake(i, T->Count, Max - Carried.Count).Count;
-		}
-	}
-	MCMenu_SlotsChanged();
+	if (Slot >= MCScreen_SlotCount()) return; for (int32 I = 0; I < 3; ++I) { const FMCRuleStack* S = MCScreen_GetSlot(I); GMenuIn[I] = S ? *S : FMCRuleStack(); }
+	static void (* const Kinds[])(const FClick&) = { ClickPlain, ClickShift, ClickNumber, ClickCopy, ClickThrow, ClickDrag, ClickGather }; const FClick K{ Slot, Button, Conn, Slot >= 0 ? MCScreen_GetSlot(Slot) : nullptr, GMCScr.Carried };
+	if (Input != 5 && GMCScr.QuickCraftMenuStatus) MCScreen_QuickCraftMenuReset(); else if (Input >= 0 && Input < UE_ARRAY_COUNT(Kinds)) Kinds[Input](K); MCMenu_SlotsChanged();
 }

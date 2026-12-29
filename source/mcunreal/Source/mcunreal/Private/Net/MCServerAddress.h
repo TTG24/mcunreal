@@ -1,4 +1,3 @@
-// Server addresses as the player types them: ServerAddress.java (SA) and resolver/ServerNameResolver.java with the DNS SRV redirect.
 #pragma once
 #include "CoreMinimal.h"
 

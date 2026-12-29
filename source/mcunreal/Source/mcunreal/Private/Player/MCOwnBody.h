@@ -1,10 +1,9 @@
+// The player's own body, seen from behind and in the inventory.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "World/MCItemModels.h"
 
-// Q66: own body for third person (F5) — one FMCLivingVisual ("minecraft:player") ticked from Conn.Self + GMCPlayer,
-// drawn into one actor with a bare UProceduralMeshComponent. State lives in MCOwnBody.cpp.
 class UMCConnection;
 class UWorld;
 

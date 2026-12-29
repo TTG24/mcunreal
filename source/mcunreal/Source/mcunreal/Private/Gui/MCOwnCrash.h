@@ -1,5 +1,4 @@
-// The server of the own world has crashed. In Java it runs inside the game: Minecraft writes a crash report, saves what it can and ends (IntegratedServer.onServerCrash, Minecraft.emergencySaveAndCrash).
-// Here the server is a program of its own, so the game lives on: the page of a lost connection says what happened, offers the folder with the report as Java's page does (DisconnectedScreen.java:53-55), and leads to the title.
+// Looks after the server of the own world: when it stops by itself, the player is told why.
 #pragma once
 #include "CoreMinimal.h"
 

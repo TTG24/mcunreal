@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Packs the vanilla sky images into Content/MCUnreal/Textures/mcskyenv.png (256x192, RGBA, top-down) and checks clouds.png.
-Layout: end_sky 128x128 at (0,0); end_flash 64x64 at (128,0); sun 32x32 at (0,128); moon phases 32x32 at (32+32*(p%7), 128+32*(p//7))."""
+"""Packs the vanilla sky images into Content/MCUnreal/Textures/mcskyenv.png (256x192, RGBA, top-down) and checks clouds.png."""
 import io, os, sys, zipfile
 from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

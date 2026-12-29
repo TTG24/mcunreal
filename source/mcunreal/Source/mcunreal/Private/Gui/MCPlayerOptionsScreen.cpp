@@ -1,5 +1,3 @@
-// MCPlayerOptionsScreen.cpp, see the header. PlayerOptionsScreen.java and FriendOptionsScreen.java are one class and its child, so the page of the friends list
-// (FMCFriendOptionsPage) is this screen too: the friend buttons, muting, reporting, the avatar.
 #include "Gui/MCPlayerOptionsScreen.h"
 #include "Gui/MCFriendsExtra.h"
 #include "Gui/MCReportScreens.h"

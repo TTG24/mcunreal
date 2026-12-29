@@ -10,7 +10,7 @@ for p, _, F in os.walk(G):
         if not skip.search(r): files.append((a, 'game/' + r))
 for p, _, F in os.walk(O + 'setup'):
     for f in F: a = os.path.join(p, f).replace('\\', '/'); files.append((a, 'setup/' + a[len(O + 'setup/'):]))
-for f in ('mcownserver.jar', 'mcserverdebug.jar'): files.append((R + 'mcunreal/Content/MCUnreal/Data/' + f, 'setup/own/' + f))
+for f in ('mcownserver.jar', 'mcserverdebug.jar'): files.append((R + 'dev/mcunreal/Content/MCUnreal/Data/' + f, 'setup/own/' + f)) # the tested ones
 open(O + 'needed_files.txt', 'w', newline='\n').write(open(R + 'launcher/setup/needed_files.txt').read().rstrip() + '\nData/blockstatedump.tsv\n'); files.append((O + 'needed_files.txt', 'setup/needed_files.txt')); files.append((O + 'NOTICES.txt', 'game/NOTICES.txt'))
 files.append((R + 'dev/mcunreal/Plugins/NVIDIA/DLSS/Source/ThirdParty/NGX/LICENSE.txt', 'game/Licences/NVIDIA DLSS/LICENSE.txt'))
 for a in glob.glob(R + 'dev/pub/mcunreal/Plugins/XeSS/**/*', recursive=True):

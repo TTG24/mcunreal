@@ -1,220 +1,85 @@
-// Painting and item frames: c264 PaintingRenderer.java / ItemFrameRenderer.java on top of the finished parts
-// MCFlatEntities (painting quads + centre) and MCItemFrames (frame wall pose, item and map pose).
 #include "Entity/MCHangingVisual.h"
-#include "World/MCPackItems.h"
-
+#include "Engine/World.h"
 #include "Entity/MCEntityKeys.generated.h"
-#include "Entity/MCFlatEntities.h"
-#include "Entity/MCItemFrames.h"
-#include "Engine/Engine.h" // GWorld (MCMobStateF.cpp:73 precedent)
-#include "Engine/World.h" // UWorld::GetSubsystem
-#include "Player/MCHand.h" // MCMap_Content: map pixels, decorations and name text (MCHand.cpp, shared with the held map)
-#include "World/MCEnvironment.h" // FMCEnvironment::Get().HasSkyLight
+#include "Net/MCRegistryData.h"
+#include "World/MCEnvironment.h"
 #include "World/MCItemModels.h"
-#include "World/MCMapStore.h" // Q81: FMCMap, MCMap_Find, MCMap_Pixels (GMCMaps store, fed by the 0x35 packet)
-#include "World/MCModels.h" // FMCModelStore, FMCRenderState (the LightCoordsUtil.getLightCoords port inputs, MCParticles.cpp:227-231)
-#include "World/MCWorldManager.h" // UMCWorldManager::GetStateId/GetBlockLight/GetSkyLight
+#include "World/MCMapStore.h"
+#include "World/MCModels.h"
+#include "World/MCPackItems.h"
+#include "World/MCWorldManager.h"
 
-FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id); // MCConnection.cpp:3469: names in the order the server synced them
+FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id);
 
 namespace
 {
-	// 3D direction steps, m264 Direction.java:32-37: 0 DOWN, 1 UP, 2 NORTH, 3 SOUTH, 4 WEST, 5 EAST (same table as MCItemFrames.cpp:10).
-	const FVector DirStep[6] = { { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } };
-	// 2D data value per 3D direction, Direction.java:311-313 (toYRot = data2d * 90); 0 SOUTH, 1 WEST, 2 NORTH, 3 EAST (MCFlatEntities.h:32).
-	const int32 Dir2DOf[6] = { -1, -1, 2, 0, 1, 3 };
+constexpr double OffWall = 0.46875; // from the middle of its block towards the wall
+const FVector Ways[6] = { { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } };
+FVector RightOf(const FVector& Way) { return FVector(Way.Z, 0, -Way.X); } // for whoever looks at it
+FString PaintingOf(const FMCEntityRecord& R) { const FMCMetaValue* V = R.Metadata.Find(MCKey::Painting::DATA_PAINTING_VARIANT_ID); FString N = MCEntity_RegistryName(TEXT("minecraft:painting_variant"), V ? V->IntVal : 0); N.RemoveFromStart(TEXT("minecraft:")); return N; }
+int32 WayOf(const FMCEntityRecord& R) { const FMCMetaValue* V = R.Metadata.Find(MCKey::HangingEntity::DATA_DIRECTION); return V ? V->IntVal : R.ObjectData; }
+FIntVector BlockOf(const FVector& P) { return FIntVector(FMath::FloorToInt32(P.X), FMath::FloorToInt32(P.Y), FMath::FloorToInt32(P.Z)); }
 
-	// Frame block-model elements from mc264-data/client-assets/models/block/template_item_frame.json (plain) and
-	// template_item_frame_map.json (framed map). Coordinates in 1/16 block units; uv rectangles in 1/16 pixels of
-	// the 16x16 block textures. Face: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east. Tex: 0 wood = block/birch_planks,
-	// 1 back = block/item_frame (normal) or block/glow_item_frame (glow), per item_frame*.json "textures" blocks.
-	struct FMCFrameFace { uint8 Face, Tex; double U0, V0, U1, V1; };
-	struct FMCFrameElem { double Mn[3], Mx[3]; FMCFrameFace Faces[6]; uint8 NFaces; };
-
-	const FMCFrameElem GFrameElemPlain[5] = {
-		// template_item_frame.json:3-9 inner plate, north and south faces #back.
-		{ { 3, 3, 15.5 }, { 13, 13, 16 }, { { 2, 1, 3, 3, 13, 13 }, { 3, 1, 3, 3, 13, 13 } }, 2 },
-		// :10-20 bottom bar.
-		{ { 2, 2, 15 }, { 14, 3, 16 }, { { 0, 0, 2, 0, 14, 1 }, { 1, 0, 2, 15, 14, 16 }, { 2, 0, 2, 13, 14, 14 }, { 3, 0, 2, 13, 14, 14 }, { 4, 0, 15, 13, 16, 14 }, { 5, 0, 0, 13, 1, 14 } }, 6 },
-		// :21-31 top bar.
-		{ { 2, 13, 15 }, { 14, 14, 16 }, { { 0, 0, 2, 0, 14, 1 }, { 1, 0, 2, 15, 14, 16 }, { 2, 0, 2, 2, 14, 3 }, { 3, 0, 2, 2, 14, 3 }, { 4, 0, 15, 2, 16, 3 }, { 5, 0, 0, 2, 1, 3 } }, 6 },
-		// :32-40 left bar.
-		{ { 2, 3, 15 }, { 3, 13, 16 }, { { 2, 0, 13, 3, 14, 13 }, { 3, 0, 2, 3, 3, 13 }, { 4, 0, 15, 3, 16, 13 }, { 5, 0, 0, 3, 1, 13 } }, 4 },
-		// :41-49 right bar.
-		{ { 13, 3, 15 }, { 14, 13, 16 }, { { 2, 0, 2, 3, 3, 13 }, { 3, 0, 13, 3, 14, 13 }, { 4, 0, 15, 3, 16, 13 }, { 5, 0, 0, 3, 1, 13 } }, 4 },
-	};
-
-	const FMCFrameElem GFrameElemMap[5] = {
-		// template_item_frame_map.json:3-9 inner plate (full block behind the map), north and south faces #back.
-		{ { 1, 1, 15.001 }, { 15, 15, 16 }, { { 2, 1, 1, 1, 15, 15 }, { 3, 1, 1, 1, 15, 15 } }, 2 },
-		// :10-20 bottom bar.
-		{ { 0, 0, 15.001 }, { 16, 1, 16 }, { { 0, 0, 0, 0, 16, 1 }, { 1, 0, 0, 15, 16, 16 }, { 2, 0, 0, 15, 16, 16 }, { 3, 0, 0, 15, 16, 16 }, { 4, 0, 15, 15, 16, 16 }, { 5, 0, 0, 15, 1, 16 } }, 6 },
-		// :21-31 top bar.
-		{ { 0, 15, 15.001 }, { 16, 16, 16 }, { { 0, 0, 0, 0, 16, 1 }, { 1, 0, 0, 15, 16, 16 }, { 2, 0, 0, 0, 16, 1 }, { 3, 0, 0, 0, 16, 1 }, { 4, 0, 15, 0, 16, 1 }, { 5, 0, 0, 0, 1, 1 } }, 6 },
-		// :32-40 left bar.
-		{ { 0, 1, 15.001 }, { 1, 15, 16 }, { { 2, 0, 15, 1, 16, 15 }, { 3, 0, 0, 1, 1, 15 }, { 4, 0, 15, 1, 16, 15 }, { 5, 0, 0, 1, 1, 15 } }, 4 },
-		// :41-49 right bar.
-		{ { 15, 1, 15.001 }, { 16, 15, 16 }, { { 2, 0, 0, 1, 1, 15 }, { 3, 0, 15, 1, 16, 15 }, { 4, 0, 15, 1, 16, 15 }, { 5, 0, 0, 1, 1, 15 } }, 4 },
-	};
-
-	// One face of an element box through the pose; vertex order and uv corners as the vanilla block model faces.
-	void MCHanging_FrameFace(FMCModelMesh& M, const FMCPose& P, const FMCFrameElem& E, const FMCFrameFace& F, const FVector2D& Light)
-	{
-		const double X0 = E.Mn[0] / 16.0, X1 = E.Mx[0] / 16.0, Y0 = E.Mn[1] / 16.0, Y1 = E.Mx[1] / 16.0, Z0 = E.Mn[2] / 16.0, Z1 = E.Mx[2] / 16.0;
-		const double U0 = F.U0 / 16.0, V0 = F.V0 / 16.0, U1 = F.U1 / 16.0, V1 = F.V1 / 16.0; // 16x16 block texture
-		FVector Pos[4]; FVector2D UV[4]; FVector N;
-		switch (F.Face)
-		{
-		case 0: // down, y = min, normal (0,-1,0)
-			N = FVector(0, -1, 0); Pos[0] = P.Point(X0, Y0, Z1); Pos[1] = P.Point(X1, Y0, Z1); Pos[2] = P.Point(X1, Y0, Z0); Pos[3] = P.Point(X0, Y0, Z0);
-			UV[0] = FVector2D(U0, V0); UV[1] = FVector2D(U1, V0); UV[2] = FVector2D(U1, V1); UV[3] = FVector2D(U0, V1); break; // FaceInfo.java DOWN: max z is v0
-		case 1: // up, y = max, normal (0,1,0)
-			N = FVector(0, 1, 0); Pos[0] = P.Point(X0, Y1, Z0); Pos[1] = P.Point(X1, Y1, Z0); Pos[2] = P.Point(X1, Y1, Z1); Pos[3] = P.Point(X0, Y1, Z1);
-			UV[0] = FVector2D(U0, V0); UV[1] = FVector2D(U1, V0); UV[2] = FVector2D(U1, V1); UV[3] = FVector2D(U0, V1); break;
-		case 2: // north, z = min, normal (0,0,-1)
-			N = FVector(0, 0, -1); Pos[0] = P.Point(X1, Y0, Z0); Pos[1] = P.Point(X0, Y0, Z0); Pos[2] = P.Point(X0, Y1, Z0); Pos[3] = P.Point(X1, Y1, Z0);
-			UV[0] = FVector2D(U0, V1); UV[1] = FVector2D(U1, V1); UV[2] = FVector2D(U1, V0); UV[3] = FVector2D(U0, V0); break;
-		case 3: // south, z = max, normal (0,0,1)
-			N = FVector(0, 0, 1); Pos[0] = P.Point(X0, Y0, Z1); Pos[1] = P.Point(X1, Y0, Z1); Pos[2] = P.Point(X1, Y1, Z1); Pos[3] = P.Point(X0, Y1, Z1);
-			UV[0] = FVector2D(U0, V1); UV[1] = FVector2D(U1, V1); UV[2] = FVector2D(U1, V0); UV[3] = FVector2D(U0, V0); break;
-		case 4: // west, x = min, normal (-1,0,0)
-			N = FVector(-1, 0, 0); Pos[0] = P.Point(X0, Y0, Z0); Pos[1] = P.Point(X0, Y0, Z1); Pos[2] = P.Point(X0, Y1, Z1); Pos[3] = P.Point(X0, Y1, Z0);
-			UV[0] = FVector2D(U0, V1); UV[1] = FVector2D(U1, V1); UV[2] = FVector2D(U1, V0); UV[3] = FVector2D(U0, V0); break;
-		default: // east, x = max, normal (1,0,0)
-			N = FVector(1, 0, 0); Pos[0] = P.Point(X1, Y0, Z1); Pos[1] = P.Point(X1, Y0, Z0); Pos[2] = P.Point(X1, Y1, Z0); Pos[3] = P.Point(X1, Y1, Z1);
-			UV[0] = FVector2D(U0, V1); UV[1] = FVector2D(U1, V1); UV[2] = FVector2D(U1, V0); UV[3] = FVector2D(U0, V0); break;
-		}
-		MCVis_Quad(M, Pos, UV, P.Normal(N.X, N.Y, N.Z), FColor::White, Light, true); // opaque block model, shaded
-	}
-
-	// Mesh key = the png path below Textures without extension (MCItemModels.h:12; MCModelDraw.cpp:37 appends ".png").
-	FString MCHanging_QuadTextureKey(const FString& Tex)
-	{
-		FString Key = Tex;
-		FString Ns; if (Key.Split(TEXT(":"), &Ns, &Key)) { Key.RemoveFromStart(TEXT("textures/")); Key = Ns + TEXT(":") + Key; } else Key.RemoveFromStart(TEXT("textures/")); // "ns:painting/x": MCPackWorldTexture
-		Key.RemoveFromEnd(TEXT(".png"));
-		return Key;
-	}
-
-	// The framed map picture: ItemFrameRenderer.java:77-86 map branch -> MapRenderer.submit (MapRenderer.java:39-82).
-	// MapId is the framed stack's MAP_ID component (m264 ItemFrame.java:253-255 getFramedMapId, captured in
-	// MCEntityStore.cpp case 7); the pixels come from the GMCMaps store fed by the 0x35 packet (MCMapStore.cpp).
-	void EmitMap(int32 MapId, int32 Direction, int32 Rotation, bool bInvisible, bool bGlow, const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
-	{
-		const FMCMap* Map = MapId >= 0 ? MCMap_Find(MapId) : nullptr;
-		if (!Map) return; // ItemFrameRenderer.java:126-132: mapId is set only when level().getMapData(mapId) != null
-		// Wall pose, same steps as MCItemFrame_Emit (MCItemFrames.cpp:53-86).
-		const FVector Step = DirStep[Direction];
-		FMCPose P;
-		P.Translate(Step.X * 0.46875, Step.Y * 0.46875, Step.Z * 0.46875); // ItemFrameRenderer.java:50-51 offs = 0.46875 toward the wall
-		const bool bHorizontal = Direction >= 2 && Direction <= 5;
-		double XRot = 0.0, YRot = 0.0;
-		if (bHorizontal) { XRot = 0.0; YRot = 180.0 - Dir2DOf[Direction] * 90.0; } // :54-56 horizontal: xRot 0, yRot 180 - toYRot
-		else { XRot = Direction == 0 ? 90.0 : -90.0; YRot = 180.0; } // :57-60 vertical: xRot = -90 * axis step, yRot 180
-		P.Deg(XP, XRot); // :62 rotateDegrees(Axis.XP, xRot)
-		P.Deg(YP, YRot); // :63 rotateDegrees(Axis.YP, yRot)
-		P.Translate(0.0, 0.0, bInvisible ? 0.5 : 0.4375); // :71-75 item depth off the frame
-		MCItemFrame_MapPose(P, Rotation); // :78-84 rotation % 4 * 2 ZP turn, 1/128 scale, translate(-64, -64, 0), z -1
-		// Map light (ItemFrameRenderer.java:85, 97-99): glow frame -> 15728850 = block 13, sky 15; else the entity light.
-		const FVector2D Light = bGlow ? FVector2D(13.0 * 16.0, 15.0 * 16.0) : Ctx.Light;
-		MCMap_Content(*Map, P, Light, true, Out); // MapRenderer.java:39-82; item frames pass showOnlyFrame = true (ItemFrameRenderer.java:86)
-	}
-}
-
-bool FMCHangingVisual::Handles(const FString& Type)
+FVector2D LightIn(const FIntVector& B, const FVector2D& Otherwise)
 {
-	return Type == TEXT("painting") || Type == TEXT("item_frame") || Type == TEXT("glow_item_frame");
+	const UWorld* W = GWorld.GetReference(); const UMCWorldManager* WM = W ? W->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM) return Otherwise; const FMCRenderState& S = FMCModelStore::Get().State(WM->GetStateId(B.X, B.Y, B.Z)); if (S.Flags & FMCRenderState::Emissive) return FVector2D(240, 240);
+	return FVector2D(FMath::Max<int32>(WM->GetBlockLight(B.X, B.Y, B.Z), S.LightEmission) * 16, FMCEnvironment::Get().HasSkyLight() ? WM->GetSkyLight(B.X, B.Y, B.Z) * 16 : 0);
 }
 
+// A painting is cut into one piece per block, so that each piece has the light of its own place.
+void Painting(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
+{
+	const int32 Way = WayOf(*Ctx.R); const FString Name = PaintingOf(*Ctx.R); const FIntPoint Size = MCPainting_Size(Name); if (Way < 2 || Way > 5 || Size.X <= 0) return; const FVector Front = Ways[Way], Right = RightOf(Front), Up(0, 1, 0); constexpr double Deep = 0.03125, Rim = 0.0625;
+	FString Asset = MCReg_Str(MCReg_Find(TEXT("painting_variant"), Name), TEXT("asset_id")), Space, Path; if (Asset.IsEmpty()) Asset = Name; if (!Asset.Split(TEXT(":"), &Space, &Path)) Path = Asset; FMCModelMesh& Picture = Out.FindOrAdd((Space.IsEmpty() || Space == TEXT("minecraft") ? FString() : Space + TEXT(":")) + TEXT("painting/") + Path);
+	FMCModelMesh Wood; for (int32 X = 0; X < Size.X; ++X) for (int32 Y = 0; Y < Size.Y; ++Y)
+	{
+		const FVector Mid = Right * (X + 0.5 - Size.X / 2.0) + Up * (Y + 0.5 - Size.Y / 2.0); const FVector2D Light = LightIn(BlockOf(Ctx.At + Mid), Ctx.Light); auto At = [&](int32 R, int32 U, int32 F) { return Mid + Right * (R * 0.5) + Up * (U * 0.5) + Front * (F * Deep); };
+		auto Side = [&](FMCModelMesh& M, const FVector& Normal, FVector2D Lo, FVector2D Hi, const FVector& A, const FVector& B, const FVector& C, const FVector& D) { const FVector P[4] = { A, B, C, D }; const FVector2D Uv[4] = { Lo, { Hi.X, Lo.Y }, Hi, { Lo.X, Hi.Y } }; MCVis_Quad(M, P, Uv, Normal, FColor::White, Light, true); }; // Lo belongs to A, Hi to C
+		Side(Picture, Front, FVector2D((double)X / Size.X, 1 - (double)Y / Size.Y), FVector2D((X + 1.0) / Size.X, 1 - (Y + 1.0) / Size.Y), At(-1, -1, 1), At(1, -1, 1), At(1, 1, 1), At(-1, 1, 1)); Side(Wood, -Front, FVector2D(1, 0), FVector2D(0, 1), At(-1, 1, -1), At(1, 1, -1), At(1, -1, -1), At(-1, -1, -1));
+		if (Y == Size.Y - 1) Side(Wood, Up, FVector2D(0, 0), FVector2D(1, Rim), At(-1, 1, 1), At(1, 1, 1), At(1, 1, -1), At(-1, 1, -1)); if (Y == 0) Side(Wood, -Up, FVector2D(0, 0), FVector2D(1, Rim), At(-1, -1, -1), At(1, -1, -1), At(1, -1, 1), At(-1, -1, 1));
+		if (X == 0) Side(Wood, Right, FVector2D(0, 0), FVector2D(Rim, 1), At(-1, 1, 1), At(-1, 1, -1), At(-1, -1, -1), At(-1, -1, 1)); if (X == Size.X - 1) Side(Wood, -Right, FVector2D(0, 0), FVector2D(Rim, 1), At(1, 1, -1), At(1, 1, 1), At(1, -1, 1), At(1, -1, -1));
+	}
+	Out.Add(TEXT("painting/back"), MoveTemp(Wood));
+}
+
+// A box of a frame, in sixteenths of a block. Its pictures lie on it as they would on a whole block.
+void FrameBox(FMCModelMesh& M, const FMCPose& P, const FVector& Lo, const FVector& Hi, uint32 Sides, const FVector2D& Light)
+{
+	static const FVector Turned[6][3] = { { { 0, -1, 0 }, { 1, 0, 0 }, { 0, 0, -1 } }, { { 0, 1, 0 }, { 1, 0, 0 }, { 0, 0, 1 } }, { { 0, 0, -1 }, { -1, 0, 0 }, { 0, 1, 0 } }, { { 0, 0, 1 }, { 1, 0, 0 }, { 0, 1, 0 } }, { { -1, 0, 0 }, { 0, 0, 1 }, { 0, 1, 0 } }, { { 1, 0, 0 }, { 0, 0, -1 }, { 0, 1, 0 } } }; // out, right, up
+	const FVector Mid = (Lo + Hi) / 2, Half = (Hi - Lo) / 2; for (int32 S = 0; S < 6; ++S) if (Sides >> S & 1)
+	{
+		const FVector& N = Turned[S][0]; FVector Q[4]; FVector2D Uv[4]; static const FVector2D Corner[4] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+		for (int32 I = 0; I < 4; ++I) { const FVector V = Mid + (N + Turned[S][1] * Corner[I].X + Turned[S][2] * Corner[I].Y) * Half; Q[I] = P.Point(V.X / 16, V.Y / 16, V.Z / 16); Uv[I] = FVector2D(S == 2 ? 16 - V.X : S == 4 ? V.Z : S == 5 ? 16 - V.Z : V.X, S == 0 ? 16 - V.Z : S == 1 ? V.Z : 16 - V.Y) / 16; }
+		MCVis_Quad(M, Q, Uv, P.Normal(N.X, N.Y, N.Z), FColor::White, Light, true);
+	}
+}
+void ItemFrame(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
+{
+	const int32 Way = Ctx.Int(MCKey::HangingEntity::DATA_DIRECTION, 3); if (Way < 0 || Way > 5) return; const bool bGlows = Ctx.Type == TEXT("glow_item_frame"), bUnseen = (Ctx.Int(MCKey::Entity::DATA_SHARED_FLAGS_ID) & 32) != 0; const FMCMetaValue* In = Ctx.R->Metadata.Find(MCKey::ItemFrame::DATA_ITEM); if (In && In->ItemCount <= 0) In = nullptr; const FMCMap* Map = In && In->MapId >= 0 ? MCMap_Find(In->MapId) : nullptr;
+	static const float Turned[6][2] = { { 90, 180 }, { -90, 180 }, { 0, 0 }, { 0, 180 }, { 0, 90 }, { 0, -90 } }; FMCPose P; const FVector Back = Ways[Way] * OffWall; P.Translate(Back.X, Back.Y, Back.Z); P.Deg(XP, Turned[Way][0]); P.Deg(YP, Turned[Way][1]);
+	if (!bUnseen) // four bars around a leather; with a map they are as wide as the block
+	{
+		const FVector2D Light(bGlows ? FMath::Max(80.0, Ctx.Light.X) : Ctx.Light.X, Ctx.Light.Y); const double A = Map ? 0 : 2, B = 16 - A, Z = Map ? 15.001 : 15; FMCPose F = P; F.Translate(-0.5, -0.5, -0.5); FMCModelMesh& Wood = Out.FindOrAdd(TEXT("block/birch_planks")); constexpr uint32 All = 63, Upright = 60, Flat = 12;
+		FrameBox(Wood, F, FVector(A, A, Z), FVector(B, A + 1, 16), All, Light); FrameBox(Wood, F, FVector(A, B - 1, Z), FVector(B, B, 16), All, Light); FrameBox(Wood, F, FVector(A, A + 1, Z), FVector(A + 1, B - 1, 16), Upright, Light); FrameBox(Wood, F, FVector(B - 1, A + 1, Z), FVector(B, B - 1, 16), Upright, Light);
+		FrameBox(Out.FindOrAdd(bGlows ? TEXT("block/glow_item_frame") : TEXT("block/item_frame")), F, FVector(A + 1, A + 1, Map ? Z : 15.5), FVector(B - 1, B - 1, 16), Flat, Light);
+	}
+	if (!In || In->ItemId < 0) return; const int32 Eighths = Ctx.Int(MCKey::ItemFrame::DATA_ROTATION); P.Translate(0, 0, bUnseen ? 0.5 : 0.4375);
+	if (Map) { P.Deg(ZP, 180 + 90 * (Eighths % 4)); P.Scale(1 / 128.0, 1 / 128.0, 1 / 128.0); P.Translate(-64, -64, -1); MCMap_Content(*Map, P, bGlows ? FVector2D(208, 240) : Ctx.Light, true, Out); return; } // maps turn by quarters
+	P.Deg(ZP, 45 * Eighths); P.Scale(0.5, 0.5, 0.5); const FMCItemTints Tint = MCPackItem_Tints(*In); MCItemModels::Emit(In->ItemId, EMCItemContext::Fixed, P, MCVis_Light(Ctx.Light, bGlows), Out, FVector::ZeroVector, 255, &Tint);
+}
+}
+
+FIntPoint MCPainting_Size(const FString& Name)
+{
+	if (const FNbtTag* D = MCReg_Find(TEXT("painting_variant"), Name)) return FIntPoint(FMath::Clamp((int32)MCReg_Num(D, TEXT("width"), 1), 1, 16), FMath::Clamp((int32)MCReg_Num(D, TEXT("height"), 1), 1, 16)); // the server says which ones there are
+	struct FRow { FIntPoint Size; const TCHAR* Names; }; static const FRow Rows[] = { { FIntPoint(1, 1), TEXT("kebab aztec alban aztec2 bomb plant wasteland meditative") }, { FIntPoint(2, 1), TEXT("pool courbet sea sunset creebet") }, { FIntPoint(1, 2), TEXT("wanderer graham prairie_ride") }, { FIntPoint(2, 2), TEXT("match bust stage void skull_and_roses wither earth wind water fire baroque humble") },
+		{ FIntPoint(3, 3), TEXT("bouquet cavebird cotan endboss fern owlemons sunflowers tides dennis") }, { FIntPoint(3, 4), TEXT("backyard pond") }, { FIntPoint(4, 2), TEXT("fighters changing finding lowmist passage") }, { FIntPoint(4, 3), TEXT("skeleton donkey_kong") }, { FIntPoint(4, 4), TEXT("pointer pigscene burning_skull unpacked orb") } };
+	static const TMap<FString, FIntPoint> Usual = [] { TMap<FString, FIntPoint> M; for (const FRow& R : Rows) { TArray<FString> L; FString(R.Names).ParseIntoArray(L, TEXT(" ")); for (const FString& N : L) M.Add(N, R.Size); } return M; }(); // for a server that says nothing
+	const FIntPoint* Z = Usual.Find(Name); return Z ? *Z : FIntPoint::ZeroValue;
+}
+bool FMCHangingVisual::Handles(const FString& Type) { return Type == TEXT("painting") || Type == TEXT("item_frame") || Type == TEXT("glow_item_frame"); }
 FVector FMCHangingVisual::Position(const FMCEntityRecord& R) const
 {
-	// The server sends the block the thing hangs in (HangingEntity.getAddEntityPacket :91-93: getPos()); the client works the place out (setDirection -> recalculateBoundingBox).
-	const FMCMetaValue* D = R.Metadata.Find(MCKey::HangingEntity::DATA_DIRECTION); const int32 Dir = D ? D->IntVal : R.ObjectData; if (Dir < 0 || Dir > 5) return R.Pos;
-	const FIntVector Block(FMath::FloorToInt(R.Pos.X), FMath::FloorToInt(R.Pos.Y), FMath::FloorToInt(R.Pos.Z)); const FVector Centre = FVector(Block) + 0.5;
-	if (!R.TypeName.EndsWith(TEXT("painting"))) return Centre - DirStep[Dir] * 0.46875; // ItemFrame.createBoundingBox (ItemFrame.java:104-114)
-	const FMCMetaValue* V = R.Metadata.Find(MCKey::Painting::DATA_PAINTING_VARIANT_ID); int32 W = 1, H = 1;
-	if (const FMCFlatPaintingVariant* Row = MCPainting_FindVariant(MCEntity_RegistryName(TEXT("minecraft:painting_variant"), V ? V->IntVal : 0).Replace(TEXT("minecraft:"), TEXT("")))) { W = Row->Width; H = Row->Height; }
-	const FVector S = DirStep[Dir], Left(S.Z, 0, -S.X); // getCounterClockWise: SOUTH -> EAST, WEST -> SOUTH
-	return Centre - S * 0.46875 + Left * (W % 2 ? 0.0 : 0.5) + FVector(0, H % 2 ? 0.0 : 0.5, 0); // Painting.java:149-166
+	const int32 Way = WayOf(R); if (Way < 0 || Way > 5) return R.Pos; const FVector At = FVector(BlockOf(R.Pos)) + FVector(0.5) - Ways[Way] * OffWall; if (!R.TypeName.EndsWith(TEXT("painting"))) return At; const FIntPoint S = MCPainting_Size(PaintingOf(R)); return At + RightOf(Ways[Way]) * (S.X % 2 || !S.X ? 0 : 0.5) + FVector(0, S.Y % 2 || !S.Y ? 0 : 0.5, 0); // even sizes hang half a block off
 }
-
-void FMCHangingVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
-{
-	if (Ctx.Type == TEXT("painting"))
-	{
-		// Variant holder id -> registry name (Painting.java:37-39, DATA_PAINTING_VARIANT_ID key 9, PAINTING_VARIANT serializer).
-		const FString Variant = MCEntity_RegistryName(TEXT("minecraft:painting_variant"), Ctx.Int(MCKey::Painting::DATA_PAINTING_VARIANT_ID)).Replace(TEXT("minecraft:"), TEXT(""));
-		const int32 Dir3D = Ctx.Int(MCKey::HangingEntity::DATA_DIRECTION, 3); // HangingEntity.java:30-31 default SOUTH, DIRECTION serializer = 3D data value
-		if (Dir3D < 2 || Dir3D > 5) return; // paintings hang on walls only (HangingEntity.setDirection validates the axis, :64-66)
-		const int32 Data2D = Dir2DOf[Dir3D]; // PaintingRenderer.java:37,61 uses get2DDataValue
-		if (!Ctx.R) return; const FIntVector Attached(FMath::FloorToInt(Ctx.R->Pos.X), FMath::FloorToInt(Ctx.R->Pos.Y), FMath::FloorToInt(Ctx.R->Pos.Z)); // the server sends the block itself
-		TArray<FMCFlatQuad> Quads;
-		MCPainting_Build(Variant, Data2D, Attached, Quads); // PaintingRenderer.java:59-179; absolute MC coordinates, guarded on the variant
-		for (const FMCFlatQuad& Q : Quads)
-		{
-			// Vertices relative to the entity position (MCVisualCtx.h:2-3); color -1 = opaque white (PaintingRenderer.java:194).
-			FVector Pos[4];
-			for (int32 I = 0; I < 4; ++I) Pos[I] = Q.P[I] - Ctx.At;
-			// Per-segment light from the segment's own sample block (PaintingRenderer.java:96 getLightCoords(level, pos),
-			// kept in Q.LightX/Y/Z); the pack/lightEmission rules as ported at MCParticles.cpp:227-231 (LightCoordsUtil.java:105-120).
-			FVector2D QuadLight = Ctx.Light;
-			if (const UWorld* W = GWorld.GetReference()) if (const UMCWorldManager* WM = W->GetSubsystem<UMCWorldManager>())
-			{
-				const int32 IX = Q.LightX, IY = Q.LightY, IZ = Q.LightZ;
-				const FMCRenderState& RS = FMCModelStore::Get().State(WM->GetStateId(IX, IY, IZ));
-				if (RS.Flags & FMCRenderState::Emissive) QuadLight = FVector2D(240, 240); // FULL_BRIGHT = pack(15,15) (LightCoordsUtil.java:112-113)
-				else QuadLight = FVector2D(FMath::Max<int32>((int32)WM->GetBlockLight(IX, IY, IZ), RS.LightEmission) * 16, (FMCEnvironment::Get().HasSkyLight() ? (int32)WM->GetSkyLight(IX, IY, IZ) : 0) * 16);
-			}
-			MCVis_Quad(Out.FindOrAdd(MCHanging_QuadTextureKey(Q.Texture)), Pos, Q.UV, Q.N, FColor::White, QuadLight, true); // entitySolidZOffsetForward (:43), opaque
-		}
-		return;
-	}
-	// item_frame / glow_item_frame (ItemFrameRenderer.java).
-	const bool bGlow = Ctx.Type == TEXT("glow_item_frame"); // state.isGlowFrame (:123)
-	const int32 Direction = Ctx.Int(MCKey::HangingEntity::DATA_DIRECTION, 3); // HangingEntity.java:30-31; frames may face up/down too (ItemFrame.java:78-92)
-	if (Direction < 0 || Direction > 5) return;
-	// Item stack (ItemFrame.java:42 DATA_ITEM key 9, default EMPTY :73); an empty stack submits no item (:87,125).
-	int32 ItemId = -1, MapId = -1; // MapId = the stack's MAP_ID component (m264 ItemFrame.java:253-255 getFramedMapId), captured at MCEntityStore.cpp case 7
-	FMCItemTints Tint; bool bHaveTint = false; // the framed stack's tint inputs (Dye.java:19, Potion.java:25-26, Firework.java:26-48)
-	if (const FMCMetaValue* ItemV = Ctx.R ? Ctx.R->Metadata.Find(MCKey::ItemFrame::DATA_ITEM) : nullptr)
-	{
-		if (ItemV->ItemCount > 0) { ItemId = ItemV->ItemId; MapId = ItemV->MapId; Tint = MCPackItem_With(MCItemModels::TintsOf(ItemV->Dye, ItemV->bHasPotion, ItemV->PotionColor, ItemV->FireworkExplosion, ItemV->bFoil, ItemV->BannerPatterns, ItemV->BaseColor), *ItemV); bHaveTint = true; } // bFoil the enchantment glint (FMCMetaValue, MCEntityStore.h:37, captured MCEntityStore.cpp:560); Q337 the framed stack's own banner layers + base colour
-	}
-	const int32 Rotation = Ctx.Int(MCKey::ItemFrame::DATA_ROTATION); // INT key 10, default 0 (ItemFrame.java:43,74); state.rotation = getRotation() (:122)
-	const bool bInvisible = (Ctx.Int(MCKey::Entity::DATA_SHARED_FLAGS_ID) & 32) != 0; // Entity INVISIBLE 0x20 (MCEntityRender.cpp:168); state.isInvisible (:136)
-	// A framed map switches the frame model to the *_map templates (BlockModelResolver.updateForItemFrame,
-	// BlockModelResolver.java:24-27) and the submit to the map branch; the condition is state.mapId != null
-	// (ItemFrameRenderer.java:126-137): the stack carries MAP_ID (m264 ItemFrame.java:253-255) AND the map
-	// data is synced (level().getMapData, MCMapStore.cpp). An empty "map" item has no MAP_ID and renders as
-	// the plain frame + the map item model (:87-91), like a filled_map whose data has not arrived yet.
-	const bool bHasMap = MapId >= 0 && MCMap_Find(MapId) != nullptr;
-	if (!bInvisible)
-	{
-		// Wall pose, ItemFrameRenderer.java:46-63 (same steps as MCItemFrame_Emit, MCItemFrames.cpp:53-75).
-		const FVector Step = DirStep[Direction];
-		FMCPose P;
-		P.Translate(Step.X * 0.46875, Step.Y * 0.46875, Step.Z * 0.46875); // offs = 0.46875 toward the wall (:50-51)
-		const bool bHorizontal = Direction >= 2 && Direction <= 5;
-		double XRot = 0.0, YRot = 0.0;
-		if (bHorizontal) { XRot = 0.0; YRot = 180.0 - Dir2DOf[Direction] * 90.0; } // :54-56 xRot 0, yRot 180 - toYRot
-		else { XRot = Direction == 0 ? 90.0 : -90.0; YRot = 180.0; }  // :57-60 xRot = -90 * axisDirection.getStep(), yRot 180
-		P.Deg(XP, XRot);                                              // :62 rotateDegrees(Axis.XP, xRot)
-		P.Deg(YP, YRot);                                              // :63 rotateDegrees(Axis.YP, yRot)
-		P.Translate(-0.5, -0.5, -0.5);                                // :65-66 pushPose + translate(-0.5F, -0.5F, -0.5F) before the model
-		// The frame block model (:64-69, state.frameModel): item_frame / item_frame_map / glow_item_frame /
-		// glow_item_frame_map, wood = block/birch_planks and back = block/item_frame or block/glow_item_frame
-		// (mc264-data/client-assets/models/block/item_frame*.json).
-		FMCModelMesh& Wood = Out.FindOrAdd(TEXT("block/birch_planks"));
-		FMCModelMesh& Back = Out.FindOrAdd(bGlow ? TEXT("block/glow_item_frame") : TEXT("block/item_frame"));
-		// Frame light = state.lightCoords (:67); glow frames raise the block light to at least 5 (:40-42); levels x16.
-		const FVector2D FrameLight = bGlow ? FVector2D(FMath::Max(80.0, Ctx.Light.X), Ctx.Light.Y) : Ctx.Light;
-		const FMCFrameElem* Elements = bHasMap ? GFrameElemMap : GFrameElemPlain;
-		for (int32 E = 0; E < 5; ++E)
-			for (int32 F = 0; F < Elements[E].NFaces; ++F)
-				MCHanging_FrameFace(Elements[E].Faces[F].Tex ? Back : Wood, P, Elements[E], Elements[E].Faces[F], FrameLight);
-	}
-	if (bHasMap) EmitMap(MapId, Direction, Rotation, bInvisible, bGlow, Ctx, Out); // the map picture (ItemFrameRenderer.java:77-86); EmitMap bails when the map id has no synced data
-	// Item depth offset (:71-75), map rotation pose (:77-86) or the rotated FIXED item (:87-91) with the glow light
-	// (:89,97-99): all inside MCItemFrame_Emit, which applies the same wall pose from the identity.
-	MCItemFrame_Emit(bGlow, Direction, ItemId, MapId, Rotation, bInvisible, Ctx.Light, Out, bHaveTint ? &Tint : nullptr);
-}
+void FMCHangingVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out) { if (!Ctx.R) return; if (Ctx.Type == TEXT("painting")) Painting(Ctx, Out); else ItemFrame(Ctx, Out); }

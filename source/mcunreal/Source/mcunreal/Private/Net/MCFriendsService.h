@@ -1,19 +1,11 @@
-// MCFriendsService.h: the friends list, the presence and the account's properties: PlayerSocialManager.java (PSM), RemoteFriendListUpdateHandler.java (RFL),
-// PresenceHandler.java (PH), FriendsListActions.java (FLA) and the services behind them in authlib 13.0.85 (MinecraftServicesDiscoveryService,
-// MinecraftServicesFriendsService, MinecraftServicesUserApiService). Everything runs on the game thread, only the web requests wait elsewhere.
-//
-// The addresses are not in the client: authlib asks https://discovery.minecraftservices.com/minecraft/client for them. Nothing is sent while nobody is signed
-// in; every call then answers as the service does for a token it does not know (401). -mcdiscoveryhost=http://127.0.0.1:<port> replaces the discovery address
-// and then only addresses on this computer are accepted, so a test can never send the token away; -mcdiscoveryhost=off turns the service off; that is
-// also what a run with -mcnoinput, -mcserviceshost or -mcsessionhost gets when it does not name a discovery host.
-// The live connection over which the service reports changes at once is Net/MCSignaling.cpp; the polling runs beside it, as in Java.
+// Friends, requests and blocked people, as the service of the account keeps them.
 #pragma once
 
 #include "CoreMinimal.h"
 
 enum class EMCFriendsResult : uint8 { Success, TooManyRequests, UnknownProfile, Unauthorized, ServiceNotAvailable, Forbidden, Error }; // the FriendsService.ResultCode values the service gives
 enum class EMCFriendListState : uint8 { Loading, UpgradeNeeded, ConnectionIssue, UserMayLackActiveProfile, Unauthorized, TemporaryUnavailable, GenericError, Success }; // RFL.State
-enum class EMCPresence : uint8 { PlayingHostedServer, PlayingServer, PlayingRealms, PlayingOffline, Online, Offline }; // PresenceStatus, in FriendEntry.presenceStatusSortOrder
+enum class EMCPresence : uint8 { PlayingHostedServer, PlayingServer, PlayingRealms, PlayingOffline, Online, Offline };
 enum class EMCFriendState : uint8 { Friends, NotFriends, RequestSent, RequestReceived }; // PSM.FriendState
 enum class EMCFriendVisibility : uint8 { Normal, Muted, Blocked };                       // PSM.Visibility
 enum class EMCFriendAction : uint8 { None, AddFriend, RemoveFriend, AcceptIncoming, DeclineIncoming, RevokeOutgoing }; // FLA.Action
@@ -31,12 +23,12 @@ struct FMCUserFlags // UserApiService.UserProperties; the defaults are OFFLINE_P
 
 struct FMCSocialManager
 {
-	void Start();                       // the Minecraft constructor (:433, :619-624): reads the account's properties and starts the list; runs once
-	void Exit();                        // Minecraft.close (:1150): the last presence is OFFLINE
+	void Start();
+	void Exit();
 
-	FMCUserFlags Flags;                 // Minecraft.userProperties
+	FMCUserFlags Flags;
 	bool bFlagsKnown = false;           // the answer is here (Java waits for it, here the defaults hold until then)
-	bool ExtraTelemetryAvailable() const { return Flags.bTelemetry && Flags.bOptionalTelemetry; } // Minecraft.extraTelemetryAvailable (:2400)
+	bool ExtraTelemetryAvailable() const { return Flags.bTelemetry && Flags.bOptionalTelemetry; }
 
 	bool IsFriendListEnabled() const { return bListEnabled; }
 	void SetFriendListEnabled(bool b);  // PSM.setFriendListEnabled: also starts or stops the updates
@@ -54,7 +46,7 @@ struct FMCSocialManager
 	using FDone = TFunction<void(EMCFriendsResult)>;
 	void SendRequest(const FString& Name, FDone Done);                 // sendFriendRequest(String)
 	void UpdateSettings(bool bFriendsList, bool bAllowInvites, FDone Done); // updateFriendSettings
-	void ApplySettings(bool bFriendsList, bool bAllowInvites, TFunction<void(bool)> OnResult); // OnlineOptionsScreen.applyFriendSettings (:68-81)
+	void ApplySettings(bool bFriendsList, bool bAllowInvites, TFunction<void(bool)> OnResult);
 
 	// FriendsListActions: one action per player at a time
 	EMCFriendAction Pending(const FGuid& Id) const { const EMCFriendAction* A = PendingActions.Find(Id); return A ? *A : EMCFriendAction::None; }
@@ -64,7 +56,7 @@ struct FMCSocialManager
 	// PresenceHandler
 	const TArray<FMCPresenceDto>& Presence() const { return LatestPresence; }
 	EMCPresence PublicPresence() const; // getPublicPresenceStatus: options.sharePresence
-	bool bOnRealm = false;              // ServerData.isRealm of the current server: the Realms code sets it before it joins; cleared when the game is left
+	bool bOnRealm = false;
 
 	// what the signalling service would call
 	void ApplyFriendUpdate(EMCFriendUpdate Type, const FMCFriendDto& Friend);
@@ -96,7 +88,6 @@ private:
 };
 extern FMCSocialManager GMCSocial;
 
-// For Net/MCSignaling.cpp: an address of the discovery answer (MinecraftServicesDiscoveryService.getUrl, "service/endpoint"); empty when nobody is signed in, the service is switched off or does not name it
 void MCFriends_ServiceUrl(const FString& Key, TFunction<void(const FString&)> Done);
 bool MCFriends_SocketUrlOk(const FString& Url); // wss only; with a test host only ws:// to this computer
 

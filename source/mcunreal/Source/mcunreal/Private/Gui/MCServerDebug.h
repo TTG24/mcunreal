@@ -1,5 +1,4 @@
-// MCServerDebug.h: what Java's F3 reads straight from its built-in server. The own server sends it (tools/ownserver F3Values.java; with -mcpaper the plugin in tools/serverdebug)
-// that sends these four times a second while F3 is open. Remote servers never send them, as in Java.
+// What a server may say about itself for the pictures of F3.
 #pragma once
 
 #include "CoreMinimal.h"

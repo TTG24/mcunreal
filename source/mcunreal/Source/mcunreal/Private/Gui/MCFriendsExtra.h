@@ -8,9 +8,9 @@
 #include "Gui/MCWidgets.h"
 #include "Gui/MCFocusNav.h"
 
-namespace MCLinks // CommonLinks.java
+namespace MCLinks
 {
-#if MC_PUBLIC // what is wrong with MCUnreal is not Mojang's business
+#if MC_PUBLIC
 	inline const TCHAR* const SnapshotBugs = TEXT("https://mcunreal.sommnas.org/feedback#bug");
 	inline const TCHAR* const ReleaseFeedback = TEXT("https://mcunreal.sommnas.org/feedback#idea");
 #else
@@ -37,11 +37,10 @@ struct FMCSpriteButton
 	int32 SW = 16, SH = 16; bool bIcon = true, bText = false, bLoading = false;
 	void Set(int32 Id, int32 X, int32 Y, int32 W, const TCHAR* InSprite, const TCHAR* InHighlighted, int32 InSW, int32 InSH, const TCHAR* Tooltip);
 	void Draw(FMCGuiList& L, int32 Mx, int32 My, double NowMs) const;
-	bool Hit(double Mx, double My) const { return !bLoading && B.Hit(Mx, My); }        // LB.isActive (:58-61)
+	bool Hit(double Mx, double My) const { return !bLoading && B.Hit(Mx, My); }
 	void Tooltip(FMCGuiList& L, int32 Mx, int32 My, double NowMs, int32 W, int32 H) const; // LB: gui.loading while loading
 };
 
-// ConfirmLinkScreen.confirmLinkNow(parent, uri) and PrivacyConfirmLinkScreen.confirmLinkNow: yes opens the address, every button goes back
 struct FMCLinkPage
 {
 	bool bOpen = false, bPrivacy = false, bKeyboard = false; FString Url; FMCFocusNav Nav; TFunction<void()> OnClose; // setScreen(parentScreen)
@@ -53,11 +52,10 @@ private:
 	void Press(int32 Button);
 };
 
-// PopupScreen without a screen behind it (components/PopupScreen.java): 250 wide with 18 of border, texts and one row of buttons 12 apart
 struct FMCPopupPage
 {
 	struct FChoice { FMCRichText Text; TFunction<void()> Press; };
-	bool bOpen = false, bKeyboard = false; FMCRichText Title; TArray<FMCRichText> Messages; TArray<FChoice> Choices; TFunction<void()> OnClose; FMCFocusNav Nav; // OnClose: setScreen(null)
+	bool bOpen = false, bKeyboard = false, bOver = false; FMCRichText Title; TArray<FMCRichText> Messages; TArray<FChoice> Choices; TFunction<void()> OnClose; FMCFocusNav Nav; // OnClose: setScreen(null)
 	void Draw(FMCGuiList& L, int32 W, int32 H, int32 Mx, int32 My, double NowMs);
 	bool Click(int32 Mx, int32 My);
 	bool Key(int32 Vk, bool bShift); // as FMCLinkPage::Key
@@ -65,7 +63,6 @@ private:
 	void Press(int32 I); // -1 = onClose
 };
 
-// FriendsListConfirmScreen as OnlineOptionsScreen builds it (:44-66, :118-130)
 struct FMCFriendsConfirmPage
 {
 	bool bOpen = false, bBusy = false, bKeyboard = false; FMCFocusNav Nav; FMCLinkPage Link;

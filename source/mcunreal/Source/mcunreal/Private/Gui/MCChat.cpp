@@ -1,15 +1,12 @@
-// MCChat.cpp — P6M boot-state globals + chat ring buffer implementation.
 #include "Gui/MCChat.h"
 
-EMCBootState GMCBootState = EMCBootState::Menu; // JOB 1: default launch lands in MENU
+EMCBootState GMCBootState = EMCBootState::Menu;
 FString GMCBootStatus;
 FMCChatStore GMCChatStore;
 
 void FMCChatStore::Add(const FMCChatLine& Line)
 {
 	Lines.Add(Line);
-	// Vanilla keeps MAX_CHAT_HISTORY = 100 (ChatComponent.java:45). The HUD trims display to
-	// the mc.chat.spam cvar (default 10); the store itself only drops the oldest past 100.
 	while (Lines.Num() > 100)
 		Lines.RemoveAt(0);
 }
@@ -36,8 +33,6 @@ bool GMCF3Open = false;
 
 void MCChat_SplitLegacy(const FString& In, TArray<FMCLegacySegment>& Out)
 {
-	// Vanilla palette (ChatFormatting.java color codes): 0-9/a-f map to the 16 ARGB values;
-	// 'r' resets to white. Unknown codes after § are skipped verbatim.
 	static const FColor Palette[16] = {
 		FColor(0x00, 0x00, 0x00), FColor(0x00, 0x00, 0xAA), FColor(0x00, 0xAA, 0x00), FColor(0x00, 0xAA, 0xAA),
 		FColor(0xAA, 0x00, 0x00), FColor(0xAA, 0x00, 0xAA), FColor(0xFF, 0xAA, 0x00), FColor(0xAA, 0xAA, 0xAA),
@@ -58,11 +53,6 @@ void MCChat_SplitLegacy(const FString& In, TArray<FMCLegacySegment>& Out)
 		const TCHAR C = In[i];
 		if (C == TEXT('\xA7') && i + 1 < In.Len()) // §
 		{
-			// Flush the pending segment with the OLD color first: the code applies to the text
-			// AFTER it (ChatFormatting.java: codes are state for subsequent chars), so flushing
-			// after the Cur update painted every pre-reset segment in the new color (§cRED§r
-			// rendered white). Measured GL4_chat: GOLD/BETA (trailing) colored, RED/GREEN/BLUE
-			// (pre-reset) white.
 			if (!CurSeg.IsEmpty()) { Out.Add({ CurSeg, Cur }); CurSeg.Empty(); }
 			const TCHAR Code = In[i + 1];
 			const int32 V = HexVal(Code);

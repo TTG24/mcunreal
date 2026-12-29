@@ -346,7 +346,6 @@ def resolve_block_state(name, props):
         all_elems, translucent, is_cross = elems, tr, cr
     return all_elems, translucent, is_cross
 
-# ---------------------------------------------------------------- tint table (from c264 BlockColors.createDefault, 26.4)
 # block short name -> list of layers; layer -> ("grass"|"foliage"|"water"|"dry"|(r,g,b) constant|None blank)
 GRASS = ("grass",)
 FOLIAGE = ("foliage",)

@@ -1,4 +1,4 @@
-// What the game was doing, attached to every crash report (GameData in CrashContext.runtime-xml) and collected by G:/minecraftunreal/crashlog.py.
+// Notes what the game was doing, for the report after a crash.
 #pragma once
 
 #include "CoreMinimal.h"

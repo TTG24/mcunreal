@@ -1,16 +1,10 @@
+// MCChunkMesher.h: builds the mesh of a column: which faces show, their light and their colour.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "MCBlockRegistry.h"
 #include "Net/MCChunk.h"
 #include "World/MCSpecialBlocks.h"
-
-// Chunk meshing: walks every block of a parsed FMCChunk, resolves its baked model from the
-// registry, culls hidden faces (Block.shouldRenderFace semantics via the generated per-state
-// flags), bakes per-vertex color = tint * vanilla lightmap (lightmap.fsh / Lightmap.java) *
-// face-shade * AO, and emits normalized atlas UVs. Geometry stays in MC block-local units
-// (0..16 per block); the chunk actor scales to UE units (x100, Y-flip) when building the
-// procedural mesh.
 
 struct FMCVertex
 {
@@ -38,8 +32,6 @@ struct FMCChunkMeshData
 	TArray<int32> SemiTris;
 	TArray<FMCSpecialBlock> Specials; // drawn by World/MCSpecialBlocks
 
-	// P2-gate light instrumentation (G2): stats over every sky/block light sample taken for an
-	// emitted face, plus how many emitted quads ended up with zero combined light (black).
 	int32 LightSampleCount = 0;
 	int32 LightSkyMin = 255;
 	int32 LightSkyMax = 0;

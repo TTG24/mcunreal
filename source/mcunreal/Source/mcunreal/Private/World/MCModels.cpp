@@ -1,4 +1,5 @@
 #include "World/MCModels.h"
+#include "Util/MCDice.h"
 #include "MCMem.h"
 #include "Render/MCAtlasLayout.h"
 #include "MCUnreal.h"
@@ -21,7 +22,7 @@
 
 namespace
 {
-	uint8 MCModels_LayerOf(int32 Transparency) { return Transparency == 2 ? 2 : Transparency; } // ChunkSectionLayer.byTransparency
+	uint8 MCModels_LayerOf(int32 Transparency) { return Transparency == 2 ? 2 : Transparency; }
 	bool MCModels_ForcedClear(const FString& Name) { return Name.Contains(TEXT("glass")) || Name.StartsWith(TEXT("block/redstone_dust")); } // force_translucent of the vanilla models
 	TSharedPtr<FJsonObject> MCModels_MissingVariant() { TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>(); O->SetStringField(TEXT("model"), TEXT("minecraft:builtin/missing")); return O; }
 	void MCPackModel_Missing(FMCPackModel& M) // MissingCuboidModel: a full block
@@ -35,32 +36,13 @@ namespace
 		uint8 U8() { return B[P++]; } int8 I8() { return (int8)U8(); } uint16 U16() { const uint16 V = B[P] | B[P + 1] << 8; P += 2; return V; }
 		int32 I32() { int32 V; FMemory::Memcpy(&V, &B[P], 4); P += 4; return V; } float F() { float V; FMemory::Memcpy(&V, &B[P], 4); P += 4; return V; }
 	};
-	struct FJavaRandom // LegacyRandomSource
-	{
-		uint64 S; explicit FJavaRandom(int64 Seed) { SetSeed(Seed); }
-		void SetSeed(int64 Seed) { S = ((uint64)Seed ^ 0x5DEECE66DULL) & ((1ULL << 48) - 1); }
-		int32 Next(int32 Bits) { S = (S * 0x5DEECE66DULL + 0xBULL) & ((1ULL << 48) - 1); return (int32)(uint32)(S >> (48 - Bits)); }
-		int64 NextLong() { const int64 Hi = Next(32); const int64 Lo = Next(32); return (int64)((uint64)Hi << 32) + Lo; }
-		int32 NextInt(int32 N) { if ((N & (N - 1)) == 0) return (int32)(((int64)N * Next(31)) >> 31); int32 B, V; do { B = Next(31); V = B % N; } while ((int32)((uint32)B - (uint32)V + (uint32)(N - 1)) < 0); return V; }
-		double NextDouble() { const int64 Hi = Next(26); const int64 Lo = Next(27); return (double)((Hi << 27) + Lo) * 1.1102230246251565e-16; }
-	};
-	int64 PosSeed(int32 X, int32 Y, int32 Z) // Mth.getSeed
+	int64 PosSeed(int32 X, int32 Y, int32 Z)
 	{
 		uint64 S = (uint64)(int64)(int32)((uint32)X * 3129871u) ^ ((uint64)(int64)Z * 116129781ULL) ^ (uint64)(int64)Y;
 		S = S * S * 42317861ULL + S * 11ULL;
 		return (int64)S >> 16;
 	}
 
-	// FluidRenderer.java:296-303: a water side face draws the block/water_overlay sprite only when the
-	// neighbour block's class chain contains HalfTransparentBlock or LeavesBlock. This list is every
-	// block whose 26.4 registration uses HalfTransparentBlock or a subclass (Blocks.java: glass
-	//
-	//
-	//
-	//
-	// :3554-3568 extend the IceBlock chain). packed_ice registers with properties only = plain
-	// Blocks.java:2980-2983, :4557-4559
-	// NOT in the list. Names verified against mc264-data/blockstatedump.tsv.
 	bool IsWaterOverlayBlock(const FString& Name)
 	{
 		static const TArray<FString> HalfTransparent = {
@@ -84,7 +66,7 @@ namespace
 	struct FSimplex
 	{
 		int32 P[512]; double XO, YO;
-		FSimplex() { FJavaRandom R(2345); XO = R.NextDouble() * 256.0; YO = R.NextDouble() * 256.0; R.NextDouble(); for (int32 i = 0; i < 256; ++i) P[i] = i; for (int32 i = 0; i < 256; ++i) { const int32 O = R.NextInt(256 - i); Swap(P[i], P[O + i]); } }
+		FSimplex() { FMCDice R(2345); XO = R.Fine() * 256.0; YO = R.Fine() * 256.0; R.Fine(); for (int32 i = 0; i < 256; ++i) P[i] = i; for (int32 i = 0; i < 256; ++i) { const int32 O = R.Below(256 - i); Swap(P[i], P[O + i]); } }
 		double Get(double X, double Y) const
 		{
 			static const int32 G[16][3] = { {1,1,0},{-1,1,0},{1,-1,0},{-1,-1,0},{1,0,1},{-1,0,1},{1,0,-1},{-1,0,-1},{0,1,1},{0,-1,1},{0,1,-1},{0,-1,-1},{1,1,0},{0,-1,1},{-1,1,0},{0,-1,-1} };
@@ -170,11 +152,6 @@ void FMCModelStore::Load()
 		for (auto& T : S.Tint) { T.Kind = R.U8(); T.R = R.U8(); T.G = R.U8(); T.B = R.U8(); }
 		S.Fluid = R.U8(); S.Amount = R.U8(); S.Falling = R.U8(); for (uint8& C : S.Cover) C = R.U8();
 	}
-	// FMCRenderState::WaterOverlay (bit 64, MCModels.h:26) — read at MCChunkMesher.cpp side-face sprite
-	// choice. Set here from the registry, which is indexed by the same block-state id order as the
-	// mcmodels.bin rows (DumpModels.java:157 BLOCK_STATE_REGISTRY.getId): LeavesBlock = GCBStateSkip
-	// bit 6 (MCBlockRegistry.h:77), HalfTransparentBlock = IsWaterOverlayBlock name list above
-	// (FluidRenderer.java:299 `faceState.getBlock() instanceof HalfTransparentBlock || ... LeavesBlock`).
 	for (int32 i = 0; i < States.Num(); ++i)
 	{
 		const FMCBlockState* B = GMCBlockRegistry.GetState((uint32)i);
@@ -187,7 +164,7 @@ bool FMCModelStore::ShouldRenderFace(const FMCRenderState& S, const FMCRenderSta
 {
 	const uint16 Occluder = N.Occlusion[Dir ^ 1];
 	if (Occluder == 1) return false;
-	switch (S.Skip) // Block.skipRendering overrides
+	switch (S.Skip)
 	{
 	case 1: if (N.Block == S.Block) return false; break;
 	case 2: if (N.Connect & 128) return false; break;
@@ -210,23 +187,20 @@ bool FMCModelStore::ShouldRenderFace(const FMCRenderState& S, const FMCRenderSta
 
 void FMCModelStore::Collect(const FMCStateModel& M, const FMCRenderState& S, int32 X, int32 Y, int32 Z, TArray<const FMCModelPart*, TInlineAllocator<8>>& Out) const
 {
-	FJavaRandom R(PosSeed(X + S.SeedOffset[0], Y + S.SeedOffset[1], Z + S.SeedOffset[2]));
-	const int64 Seed = M.bMultipart ? R.NextLong() : 0;
+	FMCDice R(PosSeed(X + S.SeedOffset[0], Y + S.SeedOffset[1], Z + S.SeedOffset[2]));
+	const int64 Seed = M.bMultipart ? R.Long() : 0;
 	for (const FMCStateModel::FGroup& G : M.Groups)
 	{
-		if (M.bMultipart) R.SetSeed(Seed);
+		if (M.bMultipart) R.Start(Seed);
 		int32 Pick = 0;
-		if (G.Entries.Num() > 1) { int32 V = R.NextInt(G.Total); while (V >= G.Entries[Pick].Weight) V -= G.Entries[Pick++].Weight; }
+		if (G.Entries.Num() > 1) { int32 V = R.Below(G.Total); while (V >= G.Entries[Pick].Weight) V -= G.Entries[Pick++].Weight; }
 		Out.Add(&Parts[G.Entries[Pick].Part]);
 	}
 }
 
-FVector3f FMCModelStore::Offset(const FMCRenderState& S, int32 X, int32 Z) // BlockBehaviour.Properties.offsetType
+FVector3f FMCModelStore::Offset(const FMCRenderState& S, int32 X, int32 Z) // flowers and grass do not stand in rows: every column has its own small shift, one of sixteen each way
 {
-	if (!S.OffsetType) return FVector3f::ZeroVector;
-	const int64 Seed = PosSeed(X, 0, Z);
-	const double DX = FMath::Clamp(((float)(Seed & 15) / 15.0f - 0.5) * 0.5, (double)-S.MaxH, (double)S.MaxH), DZ = FMath::Clamp(((float)(Seed >> 8 & 15) / 15.0f - 0.5) * 0.5, (double)-S.MaxH, (double)S.MaxH);
-	return FVector3f((float)DX, S.OffsetType == 2 ? (float)(((float)(Seed >> 4 & 15) / 15.0f - 1.0) * S.MaxV) : 0.0f, (float)DZ);
+	if (!S.OffsetType) return FVector3f::ZeroVector; const int64 Place = PosSeed(X, 0, Z); auto Part = [Place](int32 Bit) { return (float)(Place >> Bit & 15) / 15; }; auto Side = [&](int32 Bit) { return (float)FMath::Clamp((Part(Bit) - 0.5) / 2, (double)-S.MaxH, (double)S.MaxH); }; return FVector3f(Side(0), S.OffsetType == 2 ? (Part(4) - 1) * S.MaxV : 0, Side(8));
 }
 
 TSharedPtr<const FMCBiomeColors, ESPMode::ThreadSafe> MCBiomeColors() { FScopeLock L(&GBiomeLock); return GBiomeColors; }

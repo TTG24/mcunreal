@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""C5 — sound event table extractor (Track C, QWEN4 playbook §2.2).
-
-Source data:
-  G:/minecraftunreal/mc264-data/assets-36.json        asset index 36 (26.4): logical path -> {sha1, size}
-  asset object store (PrismLauncher cache, byte-identical to Mojang CDN for index 36):
-    %APPDATA%/PrismLauncher/assets/objects/<h[:2]>/<h>  — ALL 5404 index-36 objects cached locally
-    (override dir with env MC_ASSET_OBJECTS). sounds.json itself is object 47dd42d1... (656035 B).
-  m264/net/minecraft/sounds/SoundEvents.java           event registry: constants + register() ids + ranges
-  m264/net/minecraft/sounds/SoundEvent.java            fixedRange/getRange semantics
-  c264/net/minecraft/client/resources/sounds/SoundEventRegistrationSerializer.java
-                                                      sounds.json schema + defaults (vol/pitch 1.0,
-                                                      weight 1, stream false, attenuation_distance 16)
-
-Emits:
-  Source/mcunreal/Public/Generated/MCSounds.generated.h   namespace MCSounds: every sounds.json event
-  G:/minecraftunreal/mc264-data/soundfiles.tsv            event -> object sha1 list (downloader input)
-
-Re-runnable: PYTHONIOENCODING=utf-8 python Tools/build_sound_events.py
-Output is byte-identical across runs (no timestamps). Fails loud (sys.exit) on any miss.
-No ogg payloads are extracted into the repo — only hashes/sizes go into the header + tsv.
-"""
+"""C5 — sound event table extractor (Track C, QWEN4 playbook §2.2)."""
 import hashlib
 import json
 import os
@@ -111,7 +91,6 @@ L_serStream = find_line(ser_lines, '"stream", false', "Serializer.java")
 L_seFixedReg = find_line(se_lines, "final float range)", "SoundEvents.java")
 L_goat = find_line(se_lines, 'registerForHolder("item.goat_horn.sound."', "SoundEvents.java")
 
-# ---------------------------------------------------------------- parse SoundEvents.java
 const_re = re.compile(
     r'public static final (SoundEvent|Holder<SoundEvent>) (\w+) = (register|registerForHolder)\("([^"]+)"\);')
 constants = {}   # id -> (const name, line, kind)
@@ -136,7 +115,6 @@ for i, ln in enumerate(se_lines, 1):
         cid = m.group(2)
         literals.setdefault(cid, i)
 
-# goat horn loop: IntStream.range(0, 8) -> "item.goat_horn.sound." + i
 m = re.search(r'IntStream\.range\((\d+), (\d+)\)\.mapToObj\(i -> registerForHolder\("([^"]+)" \+ i\)\)',
               se_lines[L_goat - 1])
 if not m:
@@ -340,7 +318,6 @@ A("\treturn true;")
 A("}")
 A("")
 
-# ---------------------------------------------------------------- static asserts (G4)
 def find_event_index(eid):
     for i, (eid2, _, _) in enumerate(events):
         if eid2 == eid:
@@ -395,7 +372,6 @@ missing_from_sj = [eid for eid in constants if eid not in sounds_json]
 if missing_from_sj:
     die("constant ids missing from sounds.json: %r" % missing_from_sj[:10])
 
-# G3: sha1 spot-check of 5 object files (deterministic picks across the sorted file-entry list)
 file_entries = [(eid, r) for eid, r in entries if not r["ref"]]
 if len(file_entries) < 5:
     die("fewer than 5 file entries")

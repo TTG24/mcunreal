@@ -7,14 +7,12 @@
 
 namespace MCLight
 {
-	// Tools/java/DumpLight.java
 	struct FStates
 	{
 		TArray<uint8> Light; TArray<uint16> Shape; TArray<uint16> Rows; // Rows: shape * 6 faces * 16
 		int32 Emission(uint32 S) const { return Light.IsValidIndex((int32)S) ? Light[S] >> 4 : 0; }
 		int32 Dampening(uint32 S) const { return Light.IsValidIndex((int32)S) ? Light[S] & 15 : 0; }
-		bool EmptyShape(uint32 S) const { return !Shape.IsValidIndex((int32)S) || Shape[S] == 0; } // LightEngine.isEmptyShape (:67)
-		// LightEngine.shapeOccludes (:82) -> Shapes.faceShapeOccludes: both faces together cover the whole square
+		bool EmptyShape(uint32 S) const { return !Shape.IsValidIndex((int32)S) || Shape[S] == 0; }
 		bool Occludes(uint32 From, uint32 To, int32 Dir) const
 		{
 			const int32 A = EmptyShape(From) ? 0 : Shape[From], B = EmptyShape(To) ? 0 : Shape[To];
@@ -23,7 +21,7 @@ namespace MCLight
 			for (int32 i = 0; i < 16; ++i) if ((uint16)(Ra[i] | Rb[i]) != 0xFFFF) return false;
 			return true;
 		}
-		bool EdgeOccluded(uint32 Top, uint32 Bottom) const { return Dampening(Bottom) != 0 || Occludes(Top, Bottom, 0); } // ChunkSkyLightSources.java isEdgeOccluded
+		bool EdgeOccluded(uint32 Top, uint32 Bottom) const { return Dampening(Bottom) != 0 || Occludes(Top, Bottom, 0); }
 	};
 	const FStates& Get()
 	{
@@ -84,20 +82,17 @@ void FMCLightEngine::SetLevel(int32 X, int32 Y, int32 Z, int32 Value)
 	const int32 I = (Y & 15) << 8 | (Z & 15) << 4 | (X & 15); uint8& B = L->Data[I >> 1]; const int32 Shift = (I & 1) * 4;
 	B = (uint8)((B & ~(15 << Shift)) | (Value << Shift));
 	Written.Add(FIntVector(X >> 4, Index, Z >> 4));
-	// SectionPos.aroundAndAtBlockPos: the sections of all blocks next to this one are drawn again (a mesh here is a whole chunk)
 	const int32 Lx = X & 15, Lz = Z & 15; const int64 K = Key(X >> 4, Z >> 4);
 	if (Lx > 0 && Lx < 15 && Lz > 0 && Lz < 15) { if (K != LastDirty) { Keys->Add(K); LastDirty = K; } return; }
 	for (int32 Cz = (Z - 1) >> 4; Cz <= (Z + 1) >> 4; ++Cz) for (int32 Cx = (X - 1) >> 4; Cx <= (X + 1) >> 4; ++Cx) Keys->Add(Key(Cx, Cz));
 }
 
-// LightEngine.getState (:71): a chunk that is not there counts as bedrock
 uint32 FMCLightEngine::State(int32 X, int32 Y, int32 Z, bool& bOutside)
 {
 	const FMCChunk* C = Chunk(X >> 4, Z >> 4); bOutside = C == nullptr;
 	return C ? C->GetBlockStateId(X & 15, Y, Z & 15) : 0;
 }
 
-// ChunkSkyLightSources.findLowestSourceY for one column; MIN_int32 = extendSourcesBelowWorld
 static int32 MCLight_LowestSourceY(const FMCChunk& C, int32 X, int32 Z)
 {
 	const FStates& D = Get(); uint32 Top = 0;
@@ -133,7 +128,7 @@ void FMCLightEngine::BlockChanged(TMap<int64, FMCChunk>& Chunks, int32 X, int32 
 {
 	if (Old == New) return;
 	const FStates& D = Get();
-	if (Old == 0 && New != 0) // LayerLightSectionStorage.updateSectionStatus: a section with blocks and its 26 neighbours store light
+	if (Old == 0 && New != 0)
 	{
 		for (int32 Ox = -1; Ox <= 1; ++Ox) for (int32 Oz = -1; Oz <= 1; ++Oz)
 		{
@@ -143,7 +138,6 @@ void FMCLightEngine::BlockChanged(TMap<int64, FMCChunk>& Chunks, int32 X, int32 
 				const int32 I = (Y >> 4) + Oy - C->MinSectionY + 1;
 				if (C->BlockLight.IsValidIndex(I) && !Has(C->BlockLight[I])) C->BlockLight[I].bPresent = true;
 				if (!bSkyLight || !C->SkyLight.IsValidIndex(I) || Has(C->SkyLight[I])) continue;
-				// SkyLightSectionStorage.createDataLayer: the bottom row of the next layer above, or full light above all of them
 				FMCSectionLight& L = C->SkyLight[I]; L.Data.SetNumUninitialized(2048); int32 A = I + 1;
 				while (A < C->SkyLight.Num() && !Has(C->SkyLight[A])) ++A;
 				if (A >= C->SkyLight.Num()) FMemory::Memset(L.Data.GetData(), 0xFF, 2048);
@@ -154,13 +148,11 @@ void FMCLightEngine::BlockChanged(TMap<int64, FMCChunk>& Chunks, int32 X, int32 
 			}
 		}
 	}
-	// LightEngine.hasDifferentLightProperties (:41)
 	if (D.Dampening(Old) == D.Dampening(New) && D.Emission(Old) == D.Emission(New) && D.EmptyShape(Old) && D.EmptyShape(New)) return;
 	if (TArray<int32>* A = Sources.Find(Key(X >> 4, Z >> 4))) if (const FMCChunk* C = Chunks.Find(Key(X >> 4, Z >> 4))) (*A)[(X & 15) + (Z & 15) * 16] = MCLight_LowestSourceY(*C, X & 15, Z & 15);
 	ToCheck.Add(FIntVector(X, Y, Z));
 }
 
-// BlockLightEngine.checkNode
 void FMCLightEngine::CheckBlockLight(int32 X, int32 Y, int32 Z)
 {
 	if (!Storing(X, Y, Z)) return;
@@ -170,7 +162,6 @@ void FMCLightEngine::CheckBlockLight(int32 X, int32 Y, int32 Z)
 	if (E > 0) Up.Add({ X, Y, Z, (uint16)(AllDirs | FromEmission | (D.EmptyShape(S) ? FromEmpty : 0) | E) });
 }
 
-// SkyLightEngine.checkNode with updateSourcesInColumn
 void FMCLightEngine::CheckSky(int32 X, int32 Y, int32 Z)
 {
 	const FMCChunk* C = Chunk(X >> 4, Z >> 4); if (!C) return;
@@ -200,7 +191,6 @@ void FMCLightEngine::CheckSky(int32 X, int32 Y, int32 Z)
 	else Down.Add({ X, Y, Z, DownAll(1) });
 }
 
-// SkyLightEngine.countEmptySectionsBelowIfAtBorder
 int32 FMCLightEngine::EmptySectionsBelow(int32 X, int32 Y, int32 Z)
 {
 	const int32 Lx = X & 15, Lz = Z & 15; if (!bSky || (Y & 15) != 0 || (Lx != 0 && Lx != 15 && Lz != 0 && Lz != 15)) return 0;
@@ -210,7 +200,6 @@ int32 FMCLightEngine::EmptySectionsBelow(int32 X, int32 Y, int32 Z)
 	return N;
 }
 
-// SkyLightEngine.propagateFromEmptySections: sections without light below the source let the light into the next chunk's column
 void FMCLightEngine::FromEmptySections(int32 X, int32 Y, int32 Z, int32 Dir, int32 ToLevel, bool bIncrease, int32 Below)
 {
 	if (Below == 0) return;
@@ -266,7 +255,7 @@ void FMCLightEngine::Decrease(const FNode& N)
 
 void FMCLightEngine::Propagate()
 {
-	for (int32 i = 0; i < Down.Num(); ++i) { const FNode N = Down[i]; Decrease(N); } // all decreases first, then the increases (LightEngine.java:147-148)
+	for (int32 i = 0; i < Down.Num(); ++i) { const FNode N = Down[i]; Decrease(N); }
 	Down.Reset();
 	for (int32 i = 0; i < Up.Num(); ++i) { const FNode N = Up[i]; Increase(N); }
 	Up.Reset();
@@ -275,7 +264,7 @@ void FMCLightEngine::Propagate()
 void FMCLightEngine::Run(TMap<int64, FMCChunk>& Chunks, bool bSkyLight, TSet<int64>& OutKeys, TArray<FChanged>& OutSections)
 {
 	Map = &Chunks; Keys = &OutKeys; LastKey = LastDirty = MIN_int64; LastChunk = nullptr;
-	for (int32 Pass = 0; Pass < (bSkyLight ? 2 : 1); ++Pass) // block light, then sky light (LevelLightEngine.runLightUpdates)
+	for (int32 Pass = 0; Pass < (bSkyLight ? 2 : 1); ++Pass)
 	{
 		bSky = Pass == 1; Written.Reset();
 		for (const FIntVector& P : ToCheck) if (bSky) CheckSky(P.X, P.Y, P.Z); else CheckBlockLight(P.X, P.Y, P.Z);

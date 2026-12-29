@@ -76,7 +76,6 @@ static bool MCSig_Uuid(const FJsonObject& O, const TCHAR* Key, FGuid& Out) // SM
 	return true;
 }
 
-// SM.parse of the two methods the service calls, and what Minecraft.java:764-765 does with them. False: the parameters are not understood.
 static bool MCSig_Update(const TSharedPtr<FJsonValue>& Id, const TSharedPtr<FJsonValue>& Params, bool bPresence)
 {
 	const TArray<TSharedPtr<FJsonValue>>* A = nullptr; TSharedPtr<FJsonValue> V = Params; if (V && V->TryGetArray(A) && A->Num()) V = (*A)[0]; // the first of a list, or the object itself
@@ -130,7 +129,7 @@ static void MCSig_Open(int32 C, const FString& Url) // SIG.connectSocket
 	W->Connect();
 }
 
-static int32 MCSig_SecondOfDay(const FString& T) // LocalTime.parse(...).toSecondOfDay(): HH:mm[:ss[.fraction]], -1 = not a time
+static int32 MCSig_SecondOfDay(const FString& T)
 {
 	TArray<FString> P; T.ParseIntoArray(P, TEXT(":"), false); if (P.Num() != 2 && P.Num() != 3) return -1; int32 V[3] = { 0, 0, 0 };
 	for (int32 i = 0; i < P.Num(); ++i) { FString N = P[i], Rest; if (i == 2 && P[i].Split(TEXT("."), &N, &Rest) && !Rest.IsNumeric() && !Rest.IsEmpty()) return -1; if (N.Len() != 2 || !FChar::IsDigit(N[0]) || !FChar::IsDigit(N[1])) return -1; V[i] = FCString::Atoi(*N); }

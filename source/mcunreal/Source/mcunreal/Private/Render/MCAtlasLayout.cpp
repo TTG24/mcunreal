@@ -28,7 +28,6 @@ namespace
 	}
 	std::atomic<const FMCAtlasLayout*> GNow{ nullptr }; // old layouts are kept: a mesh job may still read one
 
-	// AnimationMetadataSection + SpriteContents.createAnimatedTexture
 	void ReadAnim(const FString& Text, int32 W, int32 H, GMCAtlas::FCAtlasAnim& Out, TArray<GMCAtlas::FCAtlasAnimFrame>& Frames)
 	{
 		TSharedPtr<FJsonObject> Root; const TSharedPtr<FJsonObject>* A = nullptr; if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root || !Root->TryGetObjectField(TEXT("animation"), A)) return;

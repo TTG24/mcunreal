@@ -1,26 +1,4 @@
-// PERF JOB 2 (TASK-PERF) — section-mesh job pool: moves FMC_BuildChunkMesh (block walking +
-// VC/AO/anim bake = pure data, no RHI) off the game thread onto worker threads (a third of the processor's, 2 to 10).
-//
-// Threading scheme (documented per task card):
-//  - Copy-on-write versioned snapshots: UMCWorldManager keeps a parallel
-//    TMap<int64, TSharedPtr<const FMCChunk>> ChunkSnapshots + TMap<int64, int32> ChunkVersions.
-//    Every mutation (AddChunk / SetBlockState / ApplyLightUpdate) re-copies the chunk into an
-//    immutable snapshot and bumps its version stamp. Workers read ONLY the immutable snapshot
-//    the job carries (target + 8 neighbors), never the live Chunks map — no locks on chunk data.
-//  - Per-section atomic state lives in the version stamp: a job enqueued at version V builds
-//    snapshot V; when the result comes back, if ChunkVersions[Key] != V the result is STALE and
-//    dropped (a newer remesh is already queued). UNQUEUED->BUILDING happens implicitly at pop.
-//  - Priority: sphere order — nearest chunk to the player first. Priority = squared chunk
-//    distance to the player chunk; the heap is re-sorted (O(n) heapify) whenever the
-//    player crosses a chunk border (UMCWorldManager::SetPlayerChunk).
-//  - The queue has no limit (it was 512 jobs until 2026-12-26: from a distance of 12 chunks on, dropped jobs left holes)
-//  - Chunk unload (ForgetChunk): queued jobs for the key are pruned immediately; in-flight
-//    jobs finish (<=1 chunk of wasted work) and their results are dropped by the version check.
-//  - Game thread keeps ONLY enqueue/reprioritize + applying finished results to RHI, budgeted
-//    <=2 ms/frame (GMCMeshJobPoolDrainResults); overflow stays queued.
-//  - Memory: jobs hold shared_ptr snapshots (freed when the job finishes), results hold the
-//    FMCChunkMeshData (freed when applied/dropped). No per-job allocations are kept alive
-//    beyond queue + in-flight + completed-but-unapplied.
+// A few threads that build the meshes of the world.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -49,10 +27,6 @@ struct FMCMeshResult
 	bool bFromWorker = true;
 };
 
-// Worker-thread world access: exact replica of UMCWorldManager::GetStateId/GetSkyLight/
-// GetBlockLight (MCWorldManager.cpp :102-130) over the job's immutable 3x3 snapshots,
-// including the unknown-chunk rules: sky = 15 (vanilla no-data-column semantics,
-// SkyLightSectionStorage.java:38-51) and state/blocklight = 0.
 class FMCJobWorldAccess : public FMCWorldAccess
 {
 public:
@@ -87,7 +61,7 @@ public:
 		const int32 CX = X >> 4;
 		const int32 CZ = Z >> 4;
 		const int32 DI = CZ - BaseCZ + 1, DJ = CX - BaseCX + 1;
-		if (DI < 0 || DI > 2 || DJ < 0 || DJ > 2) return 0; // manager :124
+		if (DI < 0 || DI > 2 || DJ < 0 || DJ > 2) return 0;
 		const FMCChunk* C = Chunks9[DI * 3 + DJ].Get();
 		if (!C) return bEdge ? Chunks9[4]->GetBlockLight(FMath::Clamp(X - BaseCX * 16, 0, 15), Y, FMath::Clamp(Z - BaseCZ * 16, 0, 15)) : 0;
 		return C->GetBlockLight(X - CX * 16, Y, Z - CZ * 16);
@@ -135,17 +109,13 @@ void GMCMeshJobPoolSetPlayerCenter(int32 CX, int32 CZ);
 // Stats for the 5s census log (GP-3 queue-depth sampling).
 void GMCMeshJobPoolStats(int32& OutDepth, int32& OutRunning, int32& OutResults,
 	int32& OutDropped, int32& OutBuilds);
-void GMCMeshJobPoolScheduled(TSet<int64>& Out, int32& OutFreeWorkers); // chunks waiting, being built or not applied yet (hasCompileTaskScheduled); workers without a job (SectionBufferBuilderPool.getFreeBufferCount: Java has one buffer pack for each builder)
+void GMCMeshJobPoolScheduled(TSet<int64>& Out, int32& OutFreeWorkers);
 
 // Game thread, per frame: apply up to BudgetMs ms worth of finished results (at least one).
 // Apply(Key, Version, Mesh) — Mesh is moved out and freed by the caller after apply.
 void GMCMeshJobPoolDrainResults(double BudgetMs,
 	TFunctionRef<void(int64 Key, int32 Version, FMCChunkMeshData&& Mesh)> Apply);
 
-// GP-2: FNV-1a (64) over the raw vertex-buffer bytes (Pos floats, UV floats, Color bytes,
-// Tile) + index buffers of a built mesh. Same chunk state -> same hash, thread-independent.
-// Solid covers opaque + cutout (leaves/cross-grass bake into SolidVerts); Liquid the water;
-// Semi the VIS2 JOB D ChunkSectionLayer.TRANSLUCENT second pass (glass/ice/slime/honey/...).
 uint64 FMC_HashSolidMesh(const FMCChunkMeshData& M);
 uint64 FMC_HashLiquidMesh(const FMCChunkMeshData& M);
 uint64 FMC_HashSemiMesh(const FMCChunkMeshData& M);

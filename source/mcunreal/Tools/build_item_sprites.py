@@ -7,7 +7,7 @@ b = open(R + 'Data/mcitemmodels.bin', 'rb').read(); assert b[:4] == b'MCI1'; n =
 for _ in range(n): k = b[o]; names.append(b[o + 1:o + 1 + k].decode()); o += 1 + k
 ims = []; names_in = set(J.namelist()); missing = []
 def pic(n): return Image.open(io.BytesIO(J.read(f'assets/minecraft/{n}.png'))).convert('RGBA')
-trims = {}  # PalettedPermutations.java: the trim pictures of atlases/items.json, <texture>_<palette>
+trims = {}
 for s in json.loads(J.read('assets/minecraft/atlases/items.json'))['sources']:
     if s['type'].endswith('paletted_permutations'):
         for t in s['textures']:

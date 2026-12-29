@@ -1,6 +1,4 @@
-// MCWorldRepair.h - opening, backing up, upgrading, optimizing and recovering the player's worlds: WorldOpenFlows.java, OptimizeWorldScreen.java, RecoverWorldDataScreen.java,
-// FileFixerProgressScreen.java, FileFixerAbortedScreen.java and the backup of EditWorldScreen.java. The bundled server refuses --forceUpgrade in this version, so the work is done by Java's own
-// classes out of the server's jar in a helper process (the Java source is in the .cpp). It takes the world's session lock, so it never works on an open world; nothing here deletes a world.
+// Pages for worlds that can not be opened as they are: from another version, broken, with changed rules.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -22,8 +20,8 @@ void MCWorldRepair_Create(const FString& Folder, const TArray<FString>& Values, 
 
 void MCWorldRepair_Confirm(const FMCRichText& Title, const FMCRichText& Text, const TCHAR* Yes, const TCHAR* No, TFunction<void(bool)> Done); // a ConfirmScreen over the menu
 void MCWorldRepair_Notice(const FMCRichText& Title, const FMCRichText& Text, const TCHAR* Ok, TFunction<void()> Done); // an AlertScreen over the menu
-void MCWorldRepair_AccessFailure(const FString& Folder); // SystemToast.onWorldAccessFailure
-void MCWorldRepair_DeleteFailure(const FString& Folder); // SystemToast.onWorldDeleteFailure
+void MCWorldRepair_AccessFailure(const FString& Folder);
+void MCWorldRepair_DeleteFailure(const FString& Folder);
 
 bool MCWorldRepair_IsOpen();
 bool MCWorldRepair_Busy(); // the helper works on a world: no other change may start
@@ -33,5 +31,5 @@ void MCWorldRepair_Key(int32 Vk, bool bShift, bool bCtrl); // Vk as MCMenu_Vk
 void MCWorldRepair_Tick();
 void MCWorldRepair_Shutdown(); // the game ends: a running upgrade is cancelled the clean way
 
-FMCRichText MCRichArgs(const TCHAR* Key, const TArray<FMCRichText>& Args, const FMCTextRun& Style = FMCTextRun()); // Component.translatable(key, args) with styled arguments
+FMCRichText MCRichArgs(const TCHAR* Key, const TArray<FMCRichText>& Args, const FMCTextRun& Style = FMCTextRun());
 void MCGui_TitleBackground(FMCGuiList& L, int32 From); // the shared screens drawn before a world is open

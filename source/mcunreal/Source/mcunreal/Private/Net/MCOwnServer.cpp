@@ -30,7 +30,7 @@ namespace
 	TSharedPtr<FOwnLink, ESPMode::ThreadSafe> GOwnLink;
 	int32 GOwnSentPause = -1; FString GOwnSentOptions; int32 GOwnMode = -1; int32 GOwnSerial = 0, GOwnFar = 0, GOwnSentFar = -1; double GOwnSaidAt = 0.0; // GOwnSent*: what this connection was told; a new server knows nothing of what the one before was told
 
-	bool OwnLinkSend(SOCKET S, int32 Type, const FString& Text) // RconClient.java: length, id, type, text, two zeros
+	bool OwnLinkSend(SOCKET S, int32 Type, const FString& Text)
 	{
 		const FTCHARToUTF8 U(*Text); const int32 Head[3] = { U.Length() + 10, 1, Type }; TArray<uint8> B; B.Append((const uint8*)Head, 12); B.Append((const uint8*)U.Get(), U.Length()); B.AddZeroed(2);
 		return send(S, (const char*)B.GetData(), B.Num(), 0) == B.Num();
@@ -78,7 +78,7 @@ namespace
 		if (!GOwnLink) return; GOwnLink->bStop = true; { FScopeLock K(&GOwnLink->Lock); if (GOwnLink->Sock != INVALID_SOCKET) shutdown(GOwnLink->Sock, SD_BOTH); }
 		GOwnLink.Reset(); GOwnSentPause = -1; GOwnSentOptions.Empty(); GOwnMode = -1; GOwnSerial = 0; GOwnSentFar = -1; GMCLanShare.bIsOpen = false; GMCLanShare.Port = -1;
 	}
-	void OwnChunkToast(const FString& Line) // SystemToast.onChunkLoadFailure / onChunkSaveFailure (:177-193)
+	void OwnChunkToast(const FString& Line)
 	{
 		TArray<FString> W; Line.ParseIntoArrayWS(W); if (W.Num() < 3) return; const bool bLoad = W[0] == TEXT("@chunkload");
 		FMCRichText Title = MCPlainText(MCLang(bLoad ? TEXT("chunk.toast.loadFailure") : TEXT("chunk.toast.saveFailure")).Replace(TEXT("%s"), *FString::Printf(TEXT("[%s, %s]"), *W[1], *W[2]))); for (FMCTextRun& R : Title) { R.bHasColor = true; R.Color = 0xFF5555; }
@@ -101,8 +101,8 @@ void MCOwnServer::Frame(bool bInOwnWorld, bool bPause)
 	if (!GOwnLink) { GOwnLink = MakeShared<FOwnLink, ESPMode::ThreadSafe>(); Async(EAsyncExecution::Thread, [L = GOwnLink.ToSharedRef(), Port = MCOwnWorldPort() + 1] { OwnLinkRun(L, Port); }); }
 	if (!GOwnLink->bHave) { GOwnSentPause = -1; GOwnSentOptions.Empty(); GOwnSentFar = -1; return; } // said again after a new connection
 	if (const int32 Serial = GOwnLink->Serial; Serial != GOwnSerial) { GOwnSerial = Serial; GOwnSentPause = -1; GOwnSentOptions.Empty(); GOwnSentFar = -1; }
-	if (GOwnSentPause != (bPause ? 1 : 0) && OwnLinkSay(bPause ? TEXT("@pause 1") : TEXT("@pause 0"))) GOwnSentPause = bPause ? 1 : 0; // IntegratedServer.tickServer asks Minecraft.isPaused()
-	const FString Options = FString::Printf(TEXT("@options %d %d %.3f %d"), MCRenderDistanceOption(), (int32)GMCOptions.Get(TEXT("simulationDistance")), GMCOptions.Get(TEXT("entityDistanceScaling")), GMCOptions.Get(TEXT("syncChunkWrites")) != 0.0 ? 1 : 0); // :164-175, :460-466
+	if (GOwnSentPause != (bPause ? 1 : 0) && OwnLinkSay(bPause ? TEXT("@pause 1") : TEXT("@pause 0"))) GOwnSentPause = bPause ? 1 : 0;
+	const FString Options = FString::Printf(TEXT("@options %d %d %.3f %d"), MCRenderDistanceOption(), (int32)GMCOptions.Get(TEXT("simulationDistance")), GMCOptions.Get(TEXT("entityDistanceScaling")), GMCOptions.Get(TEXT("syncChunkWrites")) != 0.0 ? 1 : 0);
 	const double Now = FPlatformTime::Seconds(); if (Options != GOwnSentOptions && OwnLinkSay(Options)) { GOwnSentOptions = Options; GOwnSaidAt = Now; }
 	if (GOwnFar != GOwnSentFar && OwnLinkSay(FString::Printf(TEXT("@far %d"), GOwnFar))) { GOwnSentFar = GOwnFar; GOwnSaidAt = Now; }
 	const FState S = State();
@@ -112,6 +112,6 @@ void MCOwnServer::Frame(bool bInOwnWorld, bool bPause)
 		GOwnSentOptions.Empty(); GOwnSentFar = -1; GOwnSaidAt = Now;
 	}
  GMCLanShare.bIsOpen = S.bLan; GMCLanShare.Port = S.Port; // also after /publish and /unpublish
-	if (GOwnMode >= 0 && GOwnMode != S.Mode && GMCGameScreens.Kind == FMCGameScreens::EKind::WorldOptions) GMCGameScreens.WorldOptions.DefaultGameModeChanged(S.Mode); GOwnMode = S.Mode; // IntegratedServer.setDefaultGameType (:431-436)
+	if (GOwnMode >= 0 && GOwnMode != S.Mode && GMCGameScreens.Kind == FMCGameScreens::EKind::WorldOptions) GMCGameScreens.WorldOptions.ModeChanged(S.Mode); GOwnMode = S.Mode;
 	TArray<FString> News; { FScopeLock K(&GOwnLink->Lock); News = MoveTemp(GOwnLink->News); GOwnLink->News.Reset(); } for (const FString& N : News) OwnChunkToast(N);
 }

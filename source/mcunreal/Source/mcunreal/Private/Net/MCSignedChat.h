@@ -1,4 +1,3 @@
-// MCSignedChat.h: signed player chat (m264 network/chat): the own chat session and message chain, the last 20 messages seen, and the check of what others send.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -14,14 +13,14 @@ struct FMCChatKey // RemoteChatSession of a player (ClientboundPlayerInfoUpdateP
 
 struct FMCSignedChat
 {
-	bool bEnforced = false;                                       // ClientPacketListener.enforcesSecureChat
+	bool bEnforced = false;
 	mutable TSharedPtr<struct FMCLoggedMessage> Checked;          // the message Verify accepted last, for the chat log (Net/MCReport.h)
 	void Login(UMCConnection& C, bool bOnline, bool bServerEnforces); // handleLogin
 	void Tick(UMCConnection& C);                                  // a new key when the old one is due
 	void Processed(const TArray<uint8>& Sig, bool bShown);        // markMessageAsProcessed
 	void WriteChat(FMCWriter& W, const FString& Text);            // the body of ServerboundChatPacket
 	void WriteCommand(FMCWriter& W, const FString& Command, const TArray<TPair<FString, FString>>& Args); // ServerboundChatCommandSignedPacket
-	bool Accept(FMCChatKey& K, const FGuid& Player) const;        // chatSessionData.validate: is the key signed by Mojang for this player
+	bool Accept(FMCChatKey& K, const FGuid& Player) const;
 	bool Verify(FMCChatKey& K, const FGuid& Sender, int32 Index, int64 Salt, int64 TimeMs, const FString& Text, const TArray<TArray<uint8>>& Seen, const TArray<uint8>& Sig) const; // updateAndValidate
 private:
 	struct FSeen { TArray<uint8> Sig; bool bUsed = false; };

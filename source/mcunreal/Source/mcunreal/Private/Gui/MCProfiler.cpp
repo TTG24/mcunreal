@@ -10,7 +10,7 @@ namespace
 	constexpr TCHAR Sep = 0x1E;
 	struct FEntry { FString Path; double Time = 0; };
 	TArray<FEntry> GRun, GShown; bool GOn = false; int32 GAt = -1; double GStart = 0; FString GPath = TEXT("root");
-	struct FPieField { FString Name; double Pct = 0, Global = 0; int32 Color() const { int32 H = 0; for (const TCHAR C : Name) H = (int32)((uint32)H * 31u + (uint32)(uint16)C); return (H & 11184810) + -12303292; } }; // String.hashCode
+	struct FPieField { FString Name; double Pct = 0, Global = 0; int32 Color() const { int32 H = 0; for (const TCHAR C : Name) H = (int32)((uint32)H * 31u + (uint32)(uint16)C); return (H & 11184810) + -12303292; } };
 
 	int32 IndexOf(const FString& P) { for (int32 i = 0; i < GRun.Num(); ++i) if (GRun[i].Path == P) return i; FEntry E; E.Path = P; return GRun.Add(E); }
 	double TimeOf(const FString& P) { for (const FEntry& E : GShown) if (E.Path == P) return E.Time; return 0; }

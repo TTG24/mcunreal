@@ -1,192 +1,67 @@
-// MCRealmsScrCreate.cpp: ports of com/mojang/realmsclient/gui/screens: RealmsCreateRealmScreen.java (RCR),
-// AbstractRealmsCodeScreen.java (ACS) and RealmsJoinRealmWithCodeScreen.java (RJC).
-#include "Gui/MCRealmsScreens.h"
-#include "MCUnreal.h" // LogMCUnreal, for the LOGGER.error of RJC:80
+// Pages where something is typed in: a new Realm, joining one with a code, inviting a player. And the invites that one has got.
+#include "Gui/MCRealmsPage.h"
 
-// StringUtil.isBlank (StringUtil.java:92-93): blank when null/empty or every character is whitespace.
-static bool RlmX_Create_IsBlank(const FString& S) { return S.TrimStartAndEnd().IsEmpty(); }
-
-// CommonLayouts.labeledElement (CommonLayouts.java:18-23): vertical LinearLayout spacing 4, StringWidget label above the element.
-static TSharedRef<FRlmLinear> RlmX_Create_Labeled(const FMCRichText& Label, const TSharedRef<FRlmWidget>& Element)
+namespace RlmEnter
 {
-	TSharedRef<FRlmLinear> L = Rlm_Column(4); // CommonLayouts.java:19
-	L->Add(MakeShared<FRlmString>(Label));    // CommonLayouts.java:20
-	L->Add(Element);                          // CommonLayouts.java:21
-	return L;
-}
-
-// ---- RealmsCreateRealmScreen (RCR) ----
-struct FRlmX_Create_Screen : FRlmScreen
+struct FCreate final : FRlmPage
 {
-	FRlmScreenPtr Main; FMCRealmsServerRef Server; bool bSnapshot; FRlmFrameLayout Layout; // RCR:28-29 lastScreen, layout
-	TSharedPtr<FRlmBox> NameBox, DescBox;                                                    // RCR:30-31
-	FRlmX_Create_Screen(FRlmScreenPtr InMain, FMCRealmsServerRef InServer, bool bInSnapshot)
-		: FRlmScreen(Rlm_T(TEXT("mco.selectServer.create"))), Main(MoveTemp(InMain)), Server(MoveTemp(InServer)), bSnapshot(bInSnapshot), Layout(this) {} // RCR:23,34-38
-	virtual void Init() override;
-	virtual void SetInitialFocus() override { if (NameBox.IsValid()) InitialFocus(NameBox); } // RCR:59-61
-	virtual void Reposition() override { Layout.Arrange(); }                                  // RCR:64-66
-	virtual void OnClose() override { Rlm_SetScreen(Main); }                                  // RCR:117-119
-	void CreateWorld();                                                                       // RCR:68-95
-	void ShowResetWorldScreen(FMCRealmsServerRef ServerParam);                                // RCR:107-114
-};
-
-void FRlmX_Create_Screen::Init()
-{
-	Layout.TitleHeader(Title);                                                                                              // RCR:42 addTitleHeader
-	TSharedRef<FRlmLinear> Content = Rlm_Column(10);                                                                       // RCR:43 LinearLayout.vertical().spacing(10)
-	Layout.Contents->Add(Content);                                                                                         // RCR:43 addToContents
-	const FMCRichText NameLabel = Rlm_T(TEXT("mco.configure.world.name")), DescLabel = Rlm_T(TEXT("mco.configure.world.description")); // RCR:24-25
-	TSharedRef<FRlmButton> Create = Rlm_Button(Rlm_T(TEXT("gui.continue")), [this] { CreateWorld(); });                    // RCR:44 GUI_CONTINUE, default width 150
-	Create->bActive = false;                                                                                               // RCR:45
-	NameBox = MakeShared<FRlmBox>(210, 20, NameLabel);                                                                     // RCR:46 EditBox(font, 210, 20, NAME_LABEL)
-	NameBox->Responder = [Create](const FString& V) { Create->bActive = !RlmX_Create_IsBlank(V); };                        // RCR:47 setResponder
-	DescBox = MakeShared<FRlmBox>(210, 20, DescLabel);                                                                     // RCR:48 EditBox(font, 210, 20, DESCRIPTION_LABEL)
-	Content->Add(RlmX_Create_Labeled(NameLabel, NameBox.ToSharedRef()));                                                  // RCR:49
-	Content->Add(RlmX_Create_Labeled(DescLabel, DescBox.ToSharedRef()));                                                  // RCR:50
-	TSharedRef<FRlmLinear> Row = Rlm_Row(10);                                                                              // RCR:51 LinearLayout.horizontal().spacing(10)
-	Layout.Footer->Add(Row);                                                                                               // RCR:51 addToFooter
-	Row->Add(Create);                                                                                                      // RCR:52
-	Row->Add(Rlm_Button(Rlm_T(TEXT("gui.back")), [this] { OnClose(); }));                                                 // RCR:53 GUI_BACK
-	AddAll(Layout);                                                                                                        // RCR:54 layout.visitWidgets(addRenderableWidget)
-	Reposition();                                                                                                          // RCR:55
-}
-
-void FRlmX_Create_Screen::CreateWorld()
-{
-	if (!Server->IsSnapshot() && bSnapshot) // RCR:69 !server.isSnapshotRealm() && initializeSnapshotRealm
+	FMCRealmsServerRef Server; bool bSnapshot; TSharedPtr<FRlmBox> Name, About; FCreate(FRlmScreenPtr Main, FMCRealmsServerRef S, bool b) : FRlmPage(Rlm_T(TEXT("mco.selectServer.create")), Main), Server(S), bSnapshot(b) {}
+	void Build() override
 	{
-		const TSharedPtr<bool> Canceled = MakeShared<bool>(false); // RCR:70 AtomicBoolean
-		const FRlmScreenPtr Last = Main, Me = Self();              // RCR:73 lastScreen; Me keeps this alive like the CompletableFuture holds it
-		Rlm_SetScreen(MakeShared<FRlmAlert>([Last, Canceled] { *Canceled = true; RlmMain_ResetScreen(Last); Rlm_SetScreen(Last); }, Rlm_T(TEXT("mco.upload.preparing")), Rlm_Lit(TEXT("")))); // RCR:71-75 AlertScreen, message empty
-		// RCR:76-91: supplyAsync + thenAcceptAsync/exceptionallyAsync run on the Minecraft thread with no screen() == this check (only Canceled guards),
-		// so this is MCRealms_Call directly, not Ask: the alert screen is the open one while the request runs.
-		MCRealms_Call<FMCRealmsServerRef>([Server = Server](FMCRealmsClient& C, FMCRealmsFail& F) { return C.CreateSnapshotRealm(Server->Id, F); }, // RCR:97-105 createSnapshotRealm
-			[this, Me, Last, Canceled](FMCRealmsServerRef& Snapshot, FMCRealmsFail& F)
-			{
-				if (F) // RCR:82-90 exceptionallyAsync: RealmsServiceException -> errorMessage(), anything else -> initialize.failed
-				{
-					RlmMain_ResetScreen(Last);                                                        // RCR:83
-					// RCR:84-87 RCR:84-87:
-					const FMCRichText Msg = F.Error.ErrorMessage().IsEmpty() ? Rlm_T(TEXT("mco.errorMessage.initialize.failed")) : Rlm_Lit(F.Error.ErrorMessage());
-					Rlm_SetScreen(RlmScr_Error(Msg, Last));                                           // RCR:89 RealmsGenericErrorScreen(errorMessage, lastScreen)
-					return;
-				}
-				if (!*Canceled) ShowResetWorldScreen(Snapshot);                                       // RCR:77-79 thenAcceptAsync
-			});
+		TSharedRef<FRlmLinear> C = Rlm_Column(10), F = Foot(10); Layout.Contents->Add(C); TSharedRef<FRlmButton> Go = F->Add(Rlm_Button(Rlm_T(TEXT("gui.continue")), [this] { Create(); })); Go->bActive = false; F->Add(BackButton()); auto Box = [&C](const TCHAR* Key) { const FMCRichText T = Rlm_T(Key); TSharedRef<FRlmBox> B = MakeShared<FRlmBox>(210, 20, T); C->Add(Named(T, B)); return B; }; Name = Box(TEXT("mco.configure.world.name")); About = Box(TEXT("mco.configure.world.description")); Name->Responder = [Go](const FString& V) { Go->bActive = !Blank(V); };
 	}
-	else ShowResetWorldScreen(Server); // RCR:93
-}
-
-void FRlmX_Create_Screen::ShowResetWorldScreen(FMCRealmsServerRef ServerParam)
-{
-	FRlmTaskRef Task = RlmTask_Create(ServerParam->Id, NameBox->Value().TrimStartAndEnd(), DescBox->Value().TrimStartAndEnd()); // RCR:108 RealmCreationTask(id, name.trim(), motd.trim())
-	const FRlmScreenPtr Me = Self(), Last = Main;                                                    // RCR:109 forNewRealm(this, server, task, ...)
-	// RCR:110-112: the callback's minecraft.execute is the game thread the task callback already runs on.
-	Rlm_SetScreen(RlmScr_ResetForNewRealm(Me, ServerParam, Task, [Last] { RlmMain_RefreshServerList(); Rlm_SetScreen(Last); })); // RCR:111,113
-}
-
-FRlmScreenPtr RlmScr_CreateRealm(FRlmScreenPtr Main, FMCRealmsServerRef Server, bool bSnapshot)
-{
-	return MakeShared<FRlmX_Create_Screen>(MoveTemp(Main), MoveTemp(Server), bSnapshot);
-}
-
-// ---- AbstractRealmsCodeScreen (ACS) ----
-struct FRlmX_Create_CodeScreen : FRlmScreen
-{
-	FRlmFrameLayout Layout; // ACS:13 protected final layout
-	FRlmX_Create_CodeScreen(const FMCRichText& InTitle) : FRlmScreen(InTitle), Layout(this) {} // ACS:15-17
-	virtual void Reposition() override { Layout.Arrange(); }                                  // ACS:20-22
-	virtual bool ShouldRenderListBackgroundAndSeparators() { return true; }                   // ACS:41-43
-	virtual void Background(FRlmG& G) override                                                // ACS:25-30 extractMenuBackground
+	void SetInitialFocus() override { InitialFocus(Name); }
+	void Fill(FMCRealmsServerRef S) { Rlm_SetScreen(RlmScr_ResetForNewRealm(Self(), S, RlmTask_Create(S->Id, Name->Value().TrimStartAndEnd(), About->Value().TrimStartAndEnd()), [To = Back] { RlmMain_RefreshServerList(); Rlm_SetScreen(To); })); }
+	void Create() // one for snapshots comes out of an existing one first
 	{
-		FRlmScreen::Background(G);                                                            // ACS:26 super.extractMenuBackground(0, 0, width, height)
-		if (ShouldRenderListBackgroundAndSeparators()) G.L.Texture(TEXT("textures/gui/menu_list_background.png"), 0, Layout.HeaderH, 0, 0, W, Layout.ContentH(), 32, 32); // ACS:12,28
-	}
-	virtual void Render(FRlmG& G) override                                                    // ACS:33-39 extractRenderState
-	{
-		FRlmScreen::Render(G);                                                                // ACS:34 super.extractRenderState
-		if (ShouldRenderListBackgroundAndSeparators())
-		{
-			G.L.Texture(TEXT("textures/gui/header_separator.png"), 0, Layout.HeaderH - 2, 0, 0, W, 2, 32, 2);   // ACS:36 Screen.HEADER_SEPARATOR
-			G.L.Texture(TEXT("textures/gui/footer_separator.png"), 0, H - Layout.FooterH, 0, 0, W, 2, 32, 2);   // ACS:37 Screen.FOOTER_SEPARATOR
-		}
+		if (Server->IsSnapshot() || !bSnapshot) { Fill(Server); return; } const TSharedRef<bool> Off = MakeShared<bool>(false); Rlm_SetScreen(MakeShared<FRlmAlert>([To = Back, Off] { *Off = true; RlmMain_ResetScreen(To); Rlm_SetScreen(To); }, Rlm_T(TEXT("mco.upload.preparing")), FMCRichText()));
+		MCRealms_Call<FMCRealmsServerRef>([S = Server](FMCRealmsClient& C, FMCRealmsFail& F) { return C.CreateSnapshotRealm(S->Id, F); }, [this, Keep = Self(), Off](FMCRealmsServerRef& V, FMCRealmsFail& F) { if (F) { RlmMain_ResetScreen(Back); const FString Why = F.Error.ErrorMessage(); Rlm_SetScreen(RlmScr_Error(Why.IsEmpty() ? Rlm_T(TEXT("mco.errorMessage.initialize.failed")) : Rlm_Lit(Why), Back)); } else if (!*Off) Fill(V); });
 	}
 };
 
-// ---- RealmsJoinRealmWithCodeScreen (RJC) ----
-struct FRlmX_Create_JoinScreen : FRlmX_Create_CodeScreen
+struct FAskName : FRlmPage // one box, one button, and what came of it below
 {
-	FRlmScreenPtr Last; TFunction<void()> OnJoin;                                    // RJC:26-27
-	TSharedPtr<FRlmBox> JoinCode; TSharedPtr<FRlmButton> JoinButton;                 // RJC:28-29
-	FMCRichText Message; bool bHasMessage = false;                                   // RJC:30 @Nullable Component message
-	FRlmX_Create_JoinScreen(FRlmScreenPtr InLast, TFunction<void()> InOnJoin)
-		: FRlmX_Create_CodeScreen(Rlm_T(TEXT("mco.selectServer.joinCode.title"))), Last(MoveTemp(InLast)), OnJoin(MoveTemp(InOnJoin)) {} // RJC:20,32-36
-	virtual void Init() override;
-	virtual void SetInitialFocus() override { if (JoinCode.IsValid()) InitialFocus(JoinCode); } // RJC:57-61
-	virtual void Render(FRlmG& G) override;
-	virtual void OnClose() override { Rlm_SetScreen(Last); }                         // RJC:104-106
-	void JoinRealm();                                                                // RJC:63-77
-	void JoinFailure();                                                              // RJC:79-88
-	void ShowMessage(const FMCRichText& M);                                          // RJC:90-93
+	TSharedPtr<FRlmBox> Box; TSharedPtr<FRlmButton> Go; using FRlmPage::FRlmPage; virtual void Send() = 0; void SetInitialFocus() override { InitialFocus(Box); } void Wait(bool b) { Box->bEditable = !b; Go->bActive = !b; }
+	void Lay(const TCHAR* Label, const FMCRichText& Do) { TSharedRef<FRlmLinear> C = Rlm_Column(8); Layout.Contents->Add(C); const FMCRichText T = Rlm_Color(Rlm_T(Label), RlmInk::Grey); Box = MakeShared<FRlmBox>(200, 20, T); C->Add(Named(T, Box.ToSharedRef())); Go = C->Add(Rlm_Button(Do, [this] { Send(); }, 200)); Layout.Footer->Add(BackButton(200)); }
+};
+struct FJoin final : FAskName
+{
+	TFunction<void()> Joined; FJoin(FRlmScreenPtr InBack, TFunction<void()> Done) : FAskName(Rlm_T(TEXT("mco.selectServer.joinCode.title")), InBack), Joined(MoveTemp(Done)) { bBands = true; }
+	void Build() override { Lay(TEXT("mco.selectServer.joinCode"), Rlm_T(TEXT("mco.selectServer.joinCode.select"))); Box->SetHint(MCRealms_Text(TEXT("mco.selectServer.joinCode.hint"))); Go->bActive = false; Box->Responder = [this](const FString& V) { Go->bActive = !Blank(V); Hush(); }; }
+	void Send() override { const FString Code = Box->Value().TrimStartAndEnd(); if (Code.IsEmpty()) return; Wait(true); Say(TEXT("mco.selectServer.joinCode.validating"), -1, Go); AskVoid([Code](FMCRealmsClient& C, FMCRealmsFail& F) { C.RedeemInviteCode(Code, F); }, [this](FMCRealmsFail& F) { if (!Failed(F, TEXT("use an invite code"), nullptr)) { Joined(); return; } Wait(false); Say(TEXT("mco.selectServer.joinCode.invalid"), RlmInk::Red, Go); }); }
+};
+struct FInvite final : FAskName
+{
+	FRlmConfigureRef Configure; FMCRealmsServerRef Server; FInvite(FRlmConfigureRef C, FMCRealmsServerRef S) : FAskName(Rlm_T(TEXT("mco.configure.world.buttons.invite")), C), Configure(C), Server(S) {} void Build() override { Lay(TEXT("mco.configure.world.invite.profile.name"), Title); }
+	void Send() override
+	{
+		const FString Who = Box->Value().TrimStartAndEnd(); if (Who.IsEmpty()) { Say(TEXT("mco.configure.world.players.error"), RlmInk::Red, Go); return; } if (Server->Players.ContainsByPredicate([&Who](const FMCRealmsPlayer& P) { return P.Name.Equals(Who, ESearchCase::IgnoreCase); })) { Say(TEXT("mco.configure.world.players.invite.duplicate"), RlmInk::Red, Go); return; }
+		Wait(true); Say(TEXT("mco.configure.world.players.inviting"), RlmInk::Grey, Go); Ask<bool>([C = Configure, Id = Server->Id, Who](FMCRealmsClient&, FMCRealmsFail&) { return C->InvitePlayer(Id, Who); }, [this](bool& bOk, FMCRealmsFail&) { Wait(false); if (bOk) OnClose(); else Say(TEXT("mco.configure.world.players.error"), RlmInk::Red, Go); });
+	}
 };
 
-void FRlmX_Create_JoinScreen::Init()
+struct FAnswer final : FRlmIconButton { using FRlmIconButton::FRlmIconButton; void Contents(FRlmG& G) override { DefaultSprite(G); G.L.Sprite(Highlighted() ? Sprite + TEXT("_highlighted") : Sprite, X + W - IconW - 2, Y + (H - IconH) / 2, IconW, IconH); } };
+struct FInviteRow final : FRlmEntry
 {
-	Layout.TitleHeader(Title);                                                                                     // RJC:40 addTitleHeader(TITLE)
-	const FMCRichText Label = Rlm_Color(Rlm_T(TEXT("mco.selectServer.joinCode")), -6250336);                      // RJC:21 withColor(-6250336)
-	TSharedRef<FRlmLinear> Content = Rlm_Column(8);                                                                // RJC:41 LinearLayout.vertical().spacing(8)
-	Layout.Contents->Add(Content);                                                                                  // RJC:41 addToContents
-	JoinCode = MakeShared<FRlmBox>(200, 20, Label);                                                                // RJC:42 EditBox(font, 200, 20, JOIN_CODE_LABEL)
-	JoinCode->SetHint(MCTextString(Rlm_T(TEXT("mco.selectServer.joinCode.hint"))));                               // RJC:22,43 setHint(JOIN_CODE_HINT)
-	Content->Add(RlmX_Create_Labeled(Label, JoinCode.ToSharedRef()));                                             // RJC:44
-	JoinButton = Content->Add(Rlm_Button(Rlm_T(TEXT("mco.selectServer.joinCode.select")), [this] { JoinRealm(); }, 200)); // RJC:23,45 width(200)
-	JoinButton->bActive = false;                                                                                    // RJC:46
-	JoinCode->Responder = [this](const FString& V) { if (JoinButton.IsValid()) JoinButton->bActive = !RlmX_Create_IsBlank(V); bHasMessage = false; }; // RJC:47-50
-	Layout.Footer->Add(Rlm_Button(Rlm_T(TEXT("gui.back")), [this] { OnClose(); }, 200));                          // RJC:51 GUI_BACK width(200)
-	AddAll(Layout);                                                                                                 // RJC:52
-	Reposition();                                                                                                   // RJC:53
-}
-
-void FRlmX_Create_JoinScreen::JoinRealm()
-{
-	if (JoinCode.IsValid() && JoinButton.IsValid()) // RJC:64
+	FMCRealmsPendingInvite Of; TSharedPtr<FRlmButton> Yes, No; TArray<TSharedPtr<FRlmString>> Lines;
+	FInviteRow(const FMCRealmsPendingInvite& I, TFunction<void(FInviteRow&, bool)> Answer) : Of(I)
 	{
-		const FString Code = JoinCode->Value().TrimStartAndEnd(); // RJC:65 getValue().trim()
-		if (!RlmX_Create_IsBlank(Code))                           // RJC:66
-		{
-			JoinCode->bEditable = false;                          // RJC:67 setEditable(false)
-			JoinButton->bActive = false;                          // RJC:68
-			ShowMessage(Rlm_Color(Rlm_T(TEXT("mco.selectServer.joinCode.validating")), -1)); // RJC:24,69 withColor(-1)
-			// RJC:70-74: runAsync then thenRunAsync/exceptionally on the screenExecutor; AskVoid runs Done only while this screen is open, the screen() == this check of RJC:71,82.
-			AskVoid([Code](FMCRealmsClient& C, FMCRealmsFail& F) { C.RedeemInviteCode(Code, F); }, [this](FMCRealmsFail& F) { if (F) JoinFailure(); else OnJoin(); });
-		}
+		bContainer = true; const FString Age = MCTextString(Rlm_AgeFrom(I.DateMs)); for (const FMCRichText& T : { Rlm_Lit(I.RealmName), Rlm_Color(Rlm_Lit(I.OwnerName), RlmInk::Grey), Rlm_Color(Rlm_Lit(Age), RlmInk::Grey) }) Lines.Add_GetRef(MakeShared<FRlmString>(T))->MaxW = 174;
+		for (const bool b : { true, false }) { const FMCRichText T = Rlm_T(b ? TEXT("mco.invites.button.accept") : TEXT("mco.invites.button.reject")); TSharedPtr<FRlmButton>& B = b ? Yes : No; B = MakeShared<FAnswer>(T, [this, Answer, b] { Answer(*this, b); }, FRlmIconButton::EShow::TextAndOffsetIcon, b ? TEXT("pending_invite/accept") : TEXT("pending_invite/reject"), 18, 18, 21, 21); B->Tooltip = T; B->Narration = MCNarrate_Text(TEXT("narrator.select"), { FString::Join(TArray<FString>{ MCNarrate_Text(TEXT("gui.narrate.button"), { MCTextString(T) }), I.RealmName, I.OwnerName, Age }, TEXT(". ")) }); }
 	}
-}
-
-void FRlmX_Create_JoinScreen::JoinFailure()
+	TArray<FRlmPtr> Kids() override { return { Yes, No }; }
+	void Draw(FRlmG& G, bool) override { Rlm_PlayerFace(G, CX(), CY(), 32, Of.OwnerId); static constexpr int32 At[] = { 1, 12, 24 }; for (int32 I = 0; I < 3; ++I) { Lines[I]->SetPos(CX() + 38, CY() + At[I]); Lines[I]->Render(G); } Yes->SetPos(CRight() - 58, CYMid() - 10); Yes->Render(G); No->SetPos(CRight() - 29, CYMid() - 10); No->Render(G); }
+};
+struct FInviteRows final : FRlmList { FInviteRows(int32 InW, const FRlmFrameLayout& F) : FRlmList(false, InW, F.ContentH(), F.HeaderH, 36) {} int32 RowW() const override { return 280; } };
+struct FPending final : FRlmPage
 {
-	UE_LOG(LogMCUnreal, Error, TEXT("Couldn't redeem invite code")); // RJC:80 LOGGER.error("Couldn't redeem invite code", exception)
-	if (JoinCode.IsValid() && JoinButton.IsValid())                  // RJC:82 screen() == this && joinCode != null && joinButton != null
-	{
-		JoinCode->bEditable = true;                                                                                   // RJC:83 setEditable(true)
-		JoinButton->bActive = !RlmX_Create_IsBlank(JoinCode->Value());                                               // RJC:84
-		ShowMessage(Rlm_Color(Rlm_T(TEXT("mco.selectServer.joinCode.invalid")), -65536));                            // RJC:25,85 withColor(-65536)
-	}
+	bool bKnown = false; using FRlmPage::FRlmPage; void Build() override { RlmMain_RefreshPendingInvites(); Use(MakeShared<FInviteRows>(W, Layout)); Layout.Footer->Add(BackButton(200, TEXT("gui.done"))); }
+	void Ready() override { Ask<TArray<FMCRealmsPendingInvite>>([](FMCRealmsClient& C, FMCRealmsFail& F) { return C.PendingInvites(F); }, [this](TArray<FMCRealmsPendingInvite>& V, FMCRealmsFail& F) { bKnown = true; Failed(F, TEXT("list the invites"), nullptr); Rows->ClearEntries(); for (const FMCRealmsPendingInvite& I : V) Rows->AddEntry(MakeShared<FInviteRow>(I, [this](FInviteRow& R, bool b) { Answer(R, b); })); if (!V.Num()) GMCNarrator.SaySystemQueued(MCRealms_Text(TEXT("mco.invites.nopending"))); }); }
+	void Answer(FInviteRow& R, bool bYes) { AskVoid([Id = R.Of.Id, bYes](FMCRealmsClient& C, FMCRealmsFail& F) { if (bYes) C.AcceptInvitation(Id, F); else C.RejectInvitation(Id, F); }, [this, Row = StaticCastSharedRef<FRlmEntry>(R.AsShared()), bYes](FMCRealmsFail& F) { if (Failed(F, TEXT("answer an invite"), nullptr)) return; Rows->RemoveEntry(Row); if (bYes) RlmMain_RefreshServerList(); RlmMain_RefreshPendingInvites(); }); }
+	void Render(FRlmG& G) override { FRlmPage::Render(G); if (bKnown && Rows && !Rows->Items.Num()) G.L.Centered(Rlm_T(TEXT("mco.invites.nopending")), W / 2, H / 2 - 20, -1); }
+};
 }
-
-void FRlmX_Create_JoinScreen::ShowMessage(const FMCRichText& M)
-{
-	Message = M; bHasMessage = true;            // RJC:91
-	GMCNarrator.SaySystemNow(MCTextString(M));  // RJC:92 minecraft.getNarrator().saySystemNow(message)
-}
-
-void FRlmX_Create_JoinScreen::Render(FRlmG& G)
-{
-	FRlmX_Create_CodeScreen::Render(G); // RJC:97 super.extractRenderState
-	if (bHasMessage && JoinButton.IsValid()) G.L.Centered(Message, W / 2, JoinButton->GetY() + JoinButton->GetH() + 8, -1); // RJC:98-99 centeredText
-}
-
-FRlmScreenPtr RlmScr_JoinWithCode(FRlmScreenPtr Last, TFunction<void()> OnJoin)
-{
-	return MakeShared<FRlmX_Create_JoinScreen>(MoveTemp(Last), MoveTemp(OnJoin));
-}
+FRlmScreenPtr RlmScr_CreateRealm(FRlmScreenPtr Main, FMCRealmsServerRef Server, bool bSnapshot) { return MakeShared<RlmEnter::FCreate>(MoveTemp(Main), MoveTemp(Server), bSnapshot); }
+FRlmScreenPtr RlmScr_JoinWithCode(FRlmScreenPtr Last, TFunction<void()> OnJoin) { return MakeShared<RlmEnter::FJoin>(MoveTemp(Last), MoveTemp(OnJoin)); }
+FRlmScreenPtr RlmScr_Invite(FRlmConfigureRef Configure, FMCRealmsServerRef Server) { return MakeShared<RlmEnter::FInvite>(MoveTemp(Configure), MoveTemp(Server)); }
+FRlmScreenPtr RlmScr_PendingInvites(FRlmScreenPtr Last, const FMCRichText& Title) { return MakeShared<RlmEnter::FPending>(Title, MoveTemp(Last)); }

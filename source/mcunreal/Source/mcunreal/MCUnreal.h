@@ -1,3 +1,4 @@
+// What every file of the game may use: the log, the version, the title of the window.
 #pragma once
 
 #include "CoreMinimal.h"

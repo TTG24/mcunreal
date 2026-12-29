@@ -1,7 +1,3 @@
-// Vanilla 26.4 sky (SkyRenderer.java, CloudRenderer.java, core/sky*.fsh, stars.fsh, clouds.*) for the local player.
-// One camera-centred shell far outside the world computes the finished sky colour per pixel, in vanilla's order and in raw sRGB values:
-// fog clear colour -> sky disc -> sunrise fan (alpha) -> sun, moon, stars (additive) -> horizon occluder; or the End sky; or plain fog colour.
-// All inputs come from MCEnvTexture, so nothing is rebuilt when time, weather or dimension change.
 #include "Render/MCSkyRenderer.h"
 #include "MCMat.h"
 #include "MCUnreal.h"
@@ -30,112 +26,17 @@
 #include "Render/MCTextureUtil.h"
 #include "Net/MCPackAtlas.h" // MCPackRes_Clouds
 #include "TextureResource.h"   // FTexture2DMipMap definition (Engine/Texture2D.h only forward-declares it) for the Mips[0].BulkData upload
-#include "UObject/Package.h"   // UPackage complete type: GetTransientPackage() -> UObject* conversion for NewObject (MCChunkActor.cpp:30 precedent)
+#include "UObject/Package.h"
+#include "Util/MCDice.h"   // UPackage complete type: GetTransientPackage() -> UObject* conversion for NewObject (MCChunkActor.cpp:30 precedent)
 #include "World/MCEnvironment.h"
 #include "Generated/MCSkySprites.generated.h"
 
-static TAutoConsoleVariable<int32> CVarClouds(TEXT("mc.env.clouds"), 2, TEXT("0 = off, 1 = fast, 2 = fancy (vanilla default; Options.java:190-197)."));
-static TAutoConsoleVariable<int32> CVarCloudRange(TEXT("mc.env.cloudrange"), 128, TEXT("cloud range in chunks, clamped 2..128 (Options.java:200-205)."));
-
-namespace SkyMath
-{
-	struct FJavaRandom
-	{
-		uint64 Seed;
-		FJavaRandom(uint64 S) { Seed = (S ^ 25214903917ULL) & 0xFFFFFFFFFFFFULL; }
-		uint32 Next(int32 Bits)
-		{
-			Seed = (Seed * 25214903917ULL + 11ULL) & 0xFFFFFFFFFFFFULL;
-			return (uint32)(Seed >> (48 - Bits));
-		}
-		float NextFloat() { return (float)((float)Next(24) * 5.9604645e-8f); }
-		float NextDouble()
-		{
-			const uint64 hi = Next(26), lo = Next(27);
-			const double combined = (double)(hi << 27) + (double)lo;
-			return (float)(combined * (double)(float)1.1102230246251565e-16);
-		}
-	};
-
-	// ---- 3x3 matrix helpers (joml Matrix3f semantics: row-major, column vectors).
-	struct FMat3 { float M[3][3]; };
-	static FMat3 MatIdentity() { FMat3 R = { { 1, 0, 0, 0, 1, 0, 0, 0, 1 } }; return R; }
-	static FMat3 MatMul(const FMat3& A, const FMat3& B) // (A*B)v = A*(B*v)
-	{
-		FMat3 R;
-		for (int r = 0; r < 3; ++r)
-			for (int c = 0; c < 3; ++c)
-				R.M[r][c] = A.M[r][0] * B.M[0][c] + A.M[r][1] * B.M[1][c] + A.M[r][2] * B.M[2][c];
-		return R;
-	}
-	static FMat3 RotZ(float phi)
-	{
-		FMat3 R = MatIdentity();
-		const float cp = cosf(phi), sp = sinf(phi);
-		R.M[0][0] = cp; R.M[0][1] = -sp;
-		R.M[1][0] = sp; R.M[1][1] = cp;
-		return R;
-	}
-	// Matrix3f.rotateTowards(dir, +Y) of JOML: a turn that takes +Z onto dir and keeps +Y up; its columns are left = up x dir, dir x left and dir. (Until 2026-12-27 this turned dir onto +Y instead: the stars did not face
-	// the eye, many were seen from the edge, a pixel wide, and flickered with every turn.)
-	static FMat3 RotateTowards(const float To[3])
-	{
-		const float Dl = 1.0f / sqrtf(To[0] * To[0] + To[1] * To[1] + To[2] * To[2]), D[3] = { To[0] * Dl, To[1] * Dl, To[2] * Dl }; float L[3] = { D[2], 0.0f, -D[0] }; const float Ll = 1.0f / FMath::Max(sqrtf(L[0] * L[0] + L[2] * L[2]), 1e-12f); L[0] *= Ll; L[2] *= Ll;
-		const float U[3] = { D[1] * L[2] - D[2] * L[1], D[2] * L[0] - D[0] * L[2], D[0] * L[1] - D[1] * L[0] }; FMat3 R; for (int r = 0; r < 3; ++r) { R.M[r][0] = L[r]; R.M[r][1] = U[r]; R.M[r][2] = D[r]; } return R;
-	}
-
-	// ---- buildStars (skyrenderer.javap.txt:1523-1702; skyref.py:264-277). 1500 iterations,
-	// keep 0.010000001 < lsq < 1.0 -> 764 quads. Per KEPT star: zRot = f32((nextDouble*PI)*2)
-	// consumed AFTER the keep check (bytecode :158-171; skyref omits zRot — vanilla order used).
-	// SkyRenderer.java:453: M3 = rotateTowards(-dir, +Y) * Rz(-zRot).
-	// Quad verts (s,-s,0),(s,s,0),(-s,s,0),(-s,-s,0) (:220-312); L_j = M3*vq_j + dir.
-	struct FStarQuad { float L[4][3]; };
-	static TArray<FStarQuad> GStarQuads;
-	static bool bStarsBuilt = false;
-
-	void BuildStars()
-	{
-		GStarQuads.Reset();
-		FJavaRandom R(10842ULL);
-		for (int32 Iter = 0; Iter < 1500; ++Iter)
-		{
-			const float x = R.NextFloat() * 2.0f - 1.0f;
-			const float y = R.NextFloat() * 2.0f - 1.0f;
-			const float z = R.NextFloat() * 2.0f - 1.0f;
-			const float size = 0.15f + (float)((double)R.NextFloat() * 0.1); // skyref double path
-			const float lsq = (x * x + y * y) + z * z; // Mth.lengthSquared, float
-			if (lsq > 0.010000001f && lsq < 1.0f)
-			{
-				const float L = (float)sqrt((double)lsq);
-				const float dir[3] = {
-					(float)((double)x / (double)L * 100.0),
-					(float)((double)y / (double)L * 100.0),
-					(float)((double)z / (double)L * 100.0)
-				};
-				const double nd = R.NextDouble();
-				const float zRot = (float)((double)nd * 3.1415927410125732 * 2.0);
-				const float negDir[3] = { -dir[0], -dir[1], -dir[2] };
-				const FMat3 M3 = MatMul(RotateTowards(negDir), RotZ(-zRot));
-				const float vq[4][3] = {
-					{ size, -size, 0.0f }, { size, size, 0.0f },
-					{ -size, size, 0.0f }, { -size, -size, 0.0f }
-				};
-				FStarQuad Q;
-				for (int j = 0; j < 4; ++j)
-					for (int r = 0; r < 3; ++r)
-						Q.L[j][r] = (M3.M[r][0] * vq[j][0] + M3.M[r][1] * vq[j][1])
-							+ M3.M[r][2] * vq[j][2] + dir[r];
-				GStarQuads.Add(Q);
-			}
-		}
-		UE_LOG(LogMCUnreal, Log, TEXT("SKY: baked %d star quads (buildStars seed 10842; skyref expects 764)"),
-			GStarQuads.Num());
-	}
-}
+static TAutoConsoleVariable<int32> CVarClouds(TEXT("mc.env.clouds"), 2, TEXT("0 = off, 1 = fast, 2 = fancy."));
+static TAutoConsoleVariable<int32> CVarCloudRange(TEXT("mc.env.cloudrange"), 128, TEXT("cloud range in chunks, clamped 2..128."));
 
 namespace
 {
-	constexpr double ShellHalf = 2.0e6, StarScale = 1.6e4; // uu; stars sit inside the shell, both far outside any render distance
+	constexpr double ShellHalf = 2.0e6; // uu; stars sit inside the shell, both far outside any render distance
 
 	const TCHAR* SkyBody = TEXT( // the sky colour C (raw sRGB values) in the direction D; Star.x > 0.5 = a star's pixel. The terrain shader uses it too (MCSkyHlsl)
 		"float4 R0 = EnvTex.Load(int3(0,16,0)), R2 = EnvTex.Load(int3(2,16,0)), R3 = EnvTex.Load(int3(3,16,0)), R4 = EnvTex.Load(int3(4,16,0)), R5 = EnvTex.Load(int3(5,16,0)), R6 = EnvTex.Load(int3(6,16,0)), R7 = EnvTex.Load(int3(7,16,0));\n"
@@ -162,7 +63,7 @@ namespace
 		"    float w = length(H) * cos(Ang - Mid) / (512.0 * cos(Seg * 0.5));\n"
 		"    if (w <= 1.0) C = lerp(R3.rgb, R0.rgb, saturate((16.0 + w * (512.25 - 16.0)) / max(R2.x, 1e-4)));\n"
 		"  }\n"
-		"  if (R4.a > 0.001) {\n" // sunrise fan: apex (0,100,0), 16 rim points, RX(90) RZ(90 or 270), z scaled by alpha
+		"  if (R4.a > 0.001) {\n"
 		"    float3 q = sin(R5.x) < 0 ? float3(-D.z, D.x, -D.y) : float3(D.z, -D.x, -D.y);\n"
 		"    [loop] for (int i = 0; i < 16; ++i) {\n"
 		"      float a0 = i * 0.39269908, a1 = (i + 1) * 0.39269908;\n"
@@ -229,7 +130,7 @@ namespace
 	UMaterial* MakeCloudMaterial()
 	{
 		UMaterial* M = NewObject<UMaterial>(GetTransientPackage(), FName(TEXT("MC_CloudMat")));
-		M->MaterialDomain = MD_Surface; M->SetShadingModel(MSM_Unlit); M->BlendMode = BLEND_Translucent; M->TwoSided = true; M->bUseTranslucencyVertexFog = false; M->AllowTranslucentCustomDepthWrites = true; // two-sided: fast flat quads show from both sides, interior faces from inside a cloud (CloudRenderer.java:306-311)
+		M->MaterialDomain = MD_Surface; M->SetShadingModel(MSM_Unlit); M->BlendMode = BLEND_Translucent; M->TwoSided = true; M->bUseTranslucencyVertexFog = false; M->AllowTranslucentCustomDepthWrites = true;
 		auto* C = Add<UMaterialExpressionCustom>(M); C->Code = CloudCode; C->OutputType = CMOT_Float4; C->Inputs.Reset();
 		auto* WP = Add<UMaterialExpressionWorldPosition>(M); WP->WorldPositionShaderOffset = WPT_CameraRelative;
 		auto* ST = Add<UMaterialExpressionSceneTexture>(M); ST->SceneTextureId = PPI_CustomDepth;
@@ -250,64 +151,36 @@ namespace
 	UMaterialInterface* StarMaterialOnce() { static UMaterialInterface* M = nullptr; if (!M) M = SkyKept(MakeSkyMaterial(true)); return M; }
 	UMaterialInterface* CloudMaterialOnce() { static UMaterialInterface* M = nullptr; if (!M) M = SkyKept(MakeCloudMaterial()); return M; }
 
-	struct FMeshData
+	struct FSheet // four-cornered pieces with one shade each
 	{
 		TArray<FVector> P; TArray<int32> T; TArray<FColor> C;
-		// Corners counter-clockwise seen from the visible side in Minecraft axes; blocks -> uu.
-		void Quad(const FVector& A, const FVector& B, const FVector& Cc, const FVector& D, uint8 Shade)
-		{
-			const int32 V = P.Num();
-			for (const FVector& X : { A, B, Cc, D }) { P.Add(FVector(X.X, X.Z, X.Y) * 100.0); C.Add(FColor(Shade, Shade, Shade, 255)); }
-			T.Append({ V, V + 1, V + 2, V, V + 2, V + 3 });
-		}
-		void Commit(UProceduralMeshComponent* M, int32 Section, UMaterialInterface* Mat) const
-		{
-			TArray<FVector> N; N.Init(FVector::UpVector, P.Num()); TArray<FVector2D> UV; UV.SetNumZeroed(P.Num()); TArray<FProcMeshTangent> Tan;
-			M->CreateMeshSection(Section, P, T, N, UV, C, Tan, false); M->SetMaterial(Section, Mat);
-		}
+		void Add(const FVector (&Corner)[4], uint8 Shade) { const int32 V = P.Num(); P.Append(Corner, 4); C.Append({ FColor(Shade, Shade, Shade), FColor(Shade, Shade, Shade), FColor(Shade, Shade, Shade), FColor(Shade, Shade, Shade) }); T.Append({ V, V + 1, V + 2, V, V + 2, V + 3 }); }
+		void Show(UProceduralMeshComponent* M, UMaterialInterface* Mat) const { TArray<FVector> N; N.Init(FVector::UpVector, P.Num()); TArray<FVector2D> UV; UV.SetNumZeroed(P.Num()); M->CreateMeshSection(0, P, T, N, UV, C, TArray<FProcMeshTangent>(), false); M->SetMaterial(0, Mat); }
 	};
-	int32 CloudW = 256, CloudH = 256; TArray<bool> CloudCells; // clouds.png is 256 x 256 cells of 12 x 4 x 12 blocks; CloudCells: the picture of a pack
-	bool CloudReload() { static int32 Of = -1; if (Of == MCPacks_Version()) return false; Of = MCPacks_Version(); const bool bHad = CloudCells.Num() > 0; if (!MCPackRes_Clouds(CloudW, CloudH, CloudCells)) { CloudW = CloudH = 256; CloudCells.Reset(); } return bHad || CloudCells.Num() > 0; }
-	bool CloudAt(int32 X, int32 Z) { if (CloudCells.Num()) return CloudCells[((Z % CloudH + CloudH) % CloudH) * CloudW + (X % CloudW + CloudW) % CloudW]; const int32 B = (Z & 255) * CloudW + (X & 255); return (GMCAtlasSky::GCloudBits[B >> 5] >> (B & 31)) & 1u; }
-
-	// CloudRenderer.java:330-333 RelativeCameraPos; cell box is 12 x 4 x 12 blocks (:33, :189).
-	enum { CloudAbove = 0, CloudInside = 1, CloudBelow = 2 };
-
-	// buildMesh (:218-244) + tryBuildCell (:246-268) + buildExtrudedCell (:281-312) + buildFlatCell (:270-272),
-	// in camera-cell-relative coordinates; (0,0) is the cell the camera is in, texture wraps via CloudAt's &255.
-	FMeshData BuildCloudMesh(int32 CenterX, int32 CenterZ, int32 RelPos, bool bExtrude, int32 RadiusCells)
+	FSheet Stars() // 1500 throws; what falls into the ball between 0.1 and 1 becomes a small square that looks at the middle
 	{
-		FMeshData M; constexpr double S = 12.0, H = 4.0;
-		const uint8 Bottom = 179, Top = 255, NS = 204, WE = 230; // clouds.vsh faceColors .7 1 .8 .9
-		auto Cell = [&](int32 rx, int32 rz) { return CloudAt(CenterX + rx, CenterZ + rz); };
-		auto BuildCell = [&](int32 rx, int32 rz) {
-			const double X = rx * S, Z = rz * S, X1 = X + S, Z1 = Z + S;
-			if (!bExtrude) { M.Quad(FVector(X, 0, Z), FVector(X1, 0, Z), FVector(X1, 0, Z1), FVector(X, 0, Z1), Top); return; } // :270-272 flat DOWN quad, flag 32 = top colour
-			if (RelPos != CloudBelow) M.Quad(FVector(X, H, Z), FVector(X, H, Z1), FVector(X1, H, Z1), FVector(X1, H, Z), Top); // :282-284 UP unless below
-			if (RelPos != CloudAbove) M.Quad(FVector(X, 0, Z), FVector(X1, 0, Z), FVector(X1, 0, Z1), FVector(X, 0, Z1), Bottom); // :286-288 DOWN unless above
-			const bool bNorth = !Cell(rx, rz - 1), bSouth = !Cell(rx, rz + 1), bWest = !Cell(rx - 1, rz), bEast = !Cell(rx + 1, rz); // :290-304 neighbour emptiness from the packed cell
-			if (bNorth && rz > 0) M.Quad(FVector(X, 0, Z), FVector(X, H, Z), FVector(X1, H, Z), FVector(X1, 0, Z), NS);
-			if (bSouth && rz < 0) M.Quad(FVector(X, 0, Z1), FVector(X1, 0, Z1), FVector(X1, H, Z1), FVector(X, H, Z1), NS);
-			if (bWest && rx > 0) M.Quad(FVector(X, 0, Z), FVector(X, 0, Z1), FVector(X, H, Z1), FVector(X, H, Z), WE);
-			if (bEast && rx < 0) M.Quad(FVector(X1, 0, Z), FVector(X1, H, Z), FVector(X1, H, Z1), FVector(X1, 0, Z1), WE);
-			if (FMath::Abs(rx) <= 1 && FMath::Abs(rz) <= 1) { // :306-311 flag 16: all six faces of the 3x3 cells around the camera cell
-				M.Quad(FVector(X, H, Z), FVector(X, H, Z1), FVector(X1, H, Z1), FVector(X1, H, Z), Top);
-				M.Quad(FVector(X, 0, Z), FVector(X1, 0, Z), FVector(X1, 0, Z1), FVector(X, 0, Z1), Bottom);
-				M.Quad(FVector(X, 0, Z), FVector(X, H, Z), FVector(X1, H, Z), FVector(X1, 0, Z), NS);
-				M.Quad(FVector(X, 0, Z1), FVector(X1, 0, Z1), FVector(X1, H, Z1), FVector(X, H, Z1), NS);
-				M.Quad(FVector(X, 0, Z), FVector(X, 0, Z1), FVector(X, H, Z1), FVector(X, H, Z), WE);
-				M.Quad(FVector(X1, 0, Z), FVector(X1, H, Z), FVector(X1, H, Z1), FVector(X1, 0, Z1), WE);
+		constexpr double Far = 100, Grow = 1.6e4; FSheet S; FMCDice Dice(10842); for (int32 I = 0; I < 1500; ++I)
+		{
+			FVector At; for (double* V : { &At.X, &At.Y, &At.Z }) *V = Dice.Unit() * 2 - 1; const double Size = 0.15 + Dice.Unit() * 0.1, R = At.SizeSquared(); if (R <= 0.01 || R >= 1) continue; const double Turn = Dice.Fine() * UE_DOUBLE_TWO_PI; At /= FMath::Sqrt(R); const FVector In = -At, Side = FVector(In.Z, 0, -In.X).GetSafeNormal(), Up = In ^ Side; FVector Corner[4];
+			for (int32 K = 0; K < 4; ++K) { const double A = Turn + UE_DOUBLE_HALF_PI * K, X = Size * (FMath::Cos(A) - FMath::Sin(A)), Y = -Size * (FMath::Cos(A) + FMath::Sin(A)); const FVector Q = At * Far + Side * X + Up * Y; Corner[K] = FVector(-Q.Z, Q.X, Q.Y) * Grow; } S.Add(Corner, 255); // from Minecraft's axes to those of this actor, which turns with the time
+		}
+		return S;
+	}
+
+	constexpr int32 CloudCell = 12, CloudHigh = 4; int32 CloudW = 256, CloudH = 256; TArray<bool> CloudCells; // a cell is so many blocks wide; clouds.png of the packs, empty: the game's own
+	bool CloudReload() { static int32 Of = -1; if (Of == MCPacks_Version()) return false; Of = MCPacks_Version(); const bool bHad = CloudCells.Num() > 0; if (!MCPackRes_Clouds(CloudW, CloudH, CloudCells)) { CloudW = CloudH = 256; CloudCells.Reset(); } return bHad || CloudCells.Num() > 0; }
+	bool CloudAt(int32 X, int32 Z) { auto Wrap = [](int32 V, int32 N) { return (V % N + N) % N; }; const int32 I = Wrap(Z, CloudH) * CloudW + Wrap(X, CloudW); return CloudCells.Num() ? CloudCells[I] : (GMCAtlasSky::GCloudBits[I >> 5] >> (I & 31) & 1) != 0; }
+	FSheet Clouds(FIntPoint Mid, int32 Height, bool bThick, int32 Reach) // around the cell over the player; Height: 1 the clouds are above, -1 below, 0 one is in them
+	{
+		struct FFace { int32 Axis, Way; uint8 Shade; }; static const FFace Faces[] = { { 1, 1, 255 }, { 1, -1, 179 }, { 2, -1, 204 }, { 2, 1, 204 }, { 0, -1, 230 }, { 0, 1, 230 } }; FSheet S; for (int32 Z = -Reach; Z <= Reach; ++Z) for (int32 X = -Reach; X <= Reach; ++X)
+		{
+			if (X * X + Z * Z > Reach * Reach || !CloudAt(Mid.X + X, Mid.Y + Z)) continue; const bool bNear = FMath::Max(FMath::Abs(X), FMath::Abs(Z)) <= 1; for (const FFace& F : Faces)
+			{
+				if (!bThick && (F.Axis != 1 || F.Way < 0)) continue; const int32 Here = F.Axis == 0 ? X : Z; if (bThick && !bNear && (F.Axis == 1 ? F.Way == Height : CloudAt(Mid.X + X + (F.Axis == 0) * F.Way, Mid.Y + Z + (F.Axis == 2) * F.Way) || Here * F.Way >= 0)) continue; // only what can be seen from here; close by all of it, one may be inside
+				const int32 U = (F.Axis + 1) % 3, V = (F.Axis + 2) % 3; FVector Corner[4]; for (int32 K = 0; K < 4; ++K) { FVector C(0); C[F.Axis] = bThick && F.Way > 0; C[U] = K == 1 || K == 2; C[V] = K > 1; Corner[K] = FVector((X + C.X) * CloudCell, (Z + C.Z) * CloudCell, C.Y * CloudHigh) * 100; } S.Add(Corner, F.Shade);
 			}
-		};
-		for (int32 Ring = 0; Ring <= 2 * RadiusCells; ++Ring) // :231-242, disc of radiusCells around the camera cell
-			for (int32 RX = -Ring; RX <= Ring; ++RX) {
-				const int32 RZ = Ring - FMath::Abs(RX);
-				if (RZ >= 0 && RZ <= RadiusCells && RX * RX + RZ * RZ <= RadiusCells * RadiusCells) {
-					if (RZ != 0 && Cell(RX, -RZ)) BuildCell(RX, -RZ); // :235-239, -z half first
-					if (Cell(RX, RZ)) BuildCell(RX, RZ);
-				}
-			}
-		return M;
+		}
+		return S;
 	}
 }
 
@@ -322,73 +195,24 @@ AMCSkyActor::AMCSkyActor()
 
 void AMCSkyActor::BuildMeshes()
 {
-	SkyMatRefs = { SkyMaterialOnce(), CloudMaterialOnce(), StarMaterialOnce() };
-	const double H = ShellHalf; TArray<FVector> P, N; TArray<FColor> C; TArray<FVector2D> UV; TArray<FProcMeshTangent> Tan;
-	for (int32 i = 0; i < 8; ++i) { P.Add(FVector(i & 1 ? H : -H, i & 2 ? H : -H, i & 4 ? H : -H)); C.Add(FColor::Black); }
-	N.Init(FVector::UpVector, 8); UV.SetNumZeroed(8);
-	SkyPMC->CreateMeshSection(0, P, { 0,1,3, 0,3,2, 4,6,7, 4,7,5, 0,4,5, 0,5,1, 2,3,7, 2,7,6, 0,2,6, 0,6,4, 1,5,7, 1,7,3 }, N, UV, C, Tan, false);
-	SkyPMC->SetMaterial(0, SkyMatRefs[0]);
-
-	SkyMath::BuildStars();
-	P.Reset(); C.Reset(); TArray<int32> T;
-	for (const SkyMath::FStarQuad& Q : SkyMath::GStarQuads)
-	{
-		const int32 V = P.Num(); T.Append({ V, V + 1, V + 2, V, V + 2, V + 3 });
-		for (int32 j = 0; j < 4; ++j) { P.Add(FVector(-Q.L[j][2], Q.L[j][0], Q.L[j][1]) * (StarScale / 1.0)); C.Add(FColor::White); } // RY(-90) at angle 0, then UE axes
-	}
-	N.Init(FVector::UpVector, P.Num()); UV.SetNumZeroed(P.Num());
-	StarPMC->CreateMeshSection(0, P, T, N, UV, C, Tan, false); StarPMC->SetMaterial(0, SkyMatRefs[2]);
-
-	// The cloud mesh is built in Tick on the first frame clouds are on (CloudRenderer.java:166-181 rebuild triggers).
-	UE_LOG(LogMCUnreal, Log, TEXT("SKY: shell, %d stars"), SkyMath::GStarQuads.Num());
-	bBuilt = true;
+	SkyMatRefs = { SkyMaterialOnce(), CloudMaterialOnce(), StarMaterialOnce() }; FSheet Shell; for (int32 Axis = 0; Axis < 3; ++Axis) for (const double Way : { -ShellHalf, ShellHalf }) { FVector Corner[4]; for (int32 K = 0; K < 4; ++K) { Corner[K][Axis] = Way; Corner[K][(Axis + 1) % 3] = K == 1 || K == 2 ? ShellHalf : -ShellHalf; Corner[K][(Axis + 2) % 3] = K > 1 ? ShellHalf : -ShellHalf; } Shell.Add(Corner, 0); }
+	Shell.Show(SkyPMC, SkyMatRefs[0]); const FSheet S = Stars(); S.Show(StarPMC, SkyMatRefs[2]); UE_LOG(LogMCUnreal, Log, TEXT("SKY: %d stars"), S.P.Num() / 4); bBuilt = true;
 }
-
-extern int32 GMCCameraFog; // MCUnrealPlayerController.cpp: the fog goes by the camera (Camera.java getFluidInCamera), not by the eye of the player
+extern int32 GMCCameraFog;
 void AMCSkyActor::Tick(float DeltaSeconds)
 {
-	Super::Tick(DeltaSeconds);
-	APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-	if (!PC || !PC->PlayerCameraManager) return;
-	if (!bBuilt) BuildMeshes();
-	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation(), Fwd = PC->PlayerCameraManager->GetCameraRotation().Vector();
-	const FVector Eye(Cam.X / 100.0, Cam.Z / 100.0, Cam.Y / 100.0);
-	FMCEnvironment& Env = FMCEnvironment::Get();
-	MCEnvTexture_Update(FVector3f(Fwd.X, Fwd.Z, Fwd.Y), Eye, GMCCameraFog >= 0 ? GMCCameraFog == 1 : GMCPlayer.bEyeInWater, GMCCameraFog >= 0 ? GMCCameraFog == 0 : GMCPlayer.bEyeInLava, bEyeInPowderSnow, EyeSkyLight, DeltaSeconds * 20.0f);
-	MCLook_Tick(GetWorld(), Cam, bEyeInPowderSnow, DeltaSeconds * 20.0f); if (SkyPMC->GetVisibleFlag() == MCLook_On()) SkyPMC->SetVisibility(!MCLook_On()); // the realistic look has a sky of its own
-
-	SkyPMC->SetWorldLocation(Cam); StarPMC->SetWorldLocationAndRotation(Cam, FRotator(Env.Float(TEXT("star_angle")), 0.0, 0.0));
-	StarPMC->SetVisibility(!MCLook_On() && Env.Skybox() == TEXT("overworld") && Env.Float(TEXT("star_brightness")) > 0.0f);
-
-	// CloudRenderer.prepare (:143-175): classify the camera against the cloud layer, pick the centre cell, rebuild on the triggers.
-	const FVector4f CloudColor = Env.Argb(TEXT("cloud_color"));
-	const int32 CloudStatus = CVarClouds.GetValueOnGameThread(); // 0 off, 1 fast, 2 fancy
-	const int32 CloudRange = FMath::Clamp(CVarCloudRange.GetValueOnGameThread(), 2, 128); // Options.java:204 IntRange(2, 128)
-	const bool bClouds = !MCLook_On() && !MCPlain_On() && CloudStatus != 0 && CloudColor.W > 0.0f; // LevelRenderer.java:395-397 shouldRenderClouds
-	CloudPMC->SetVisibility(bClouds); if (!bClouds) GMCCloudFog.Kind = 0;
-	if (bClouds)
-	{
-		const bool bNewClouds = CloudReload(); const double Drift = ((double)(Env.GetGameTime() % (CloudW * 400LL)) + Env.PartialTick) * (double)0.030000001f; // :154-155 drift 0.03 per tick
-		const double CloudX = Eye.X + Drift, CloudZ = Eye.Z + (double)3.96f; // :155-156 (Eye.X = MC x, Eye.Y = MC height, Eye.Z = MC z)
-		const double TexW = CloudW * 12.0, TexH = CloudH * 12.0; // :157 textureWidthBlocks
-		const double WX = CloudX - FMath::FloorToDouble(CloudX / TexW) * TexW, WZ = CloudZ - FMath::FloorToDouble(CloudZ / TexH) * TexH; // :159-160 wrap into the texture
-		const int32 CellX = FMath::FloorToInt(WX / 12.0), CellZ = FMath::FloorToInt(WZ / 12.0); // :161-162 camera cell in texture space
-		const double XInCell = WX - CellX * 12.0, ZInCell = WZ - CellZ * 12.0; // :163-164
-		const double CloudY = Env.Float(TEXT("cloud_height"));
-		const double RelBottomY = CloudY - Eye.Y, RelTopY = RelBottomY + 4.0; // :143-144
-		const int32 RelPos = RelTopY < 0.0 ? CloudAbove : (RelBottomY > 0.0 ? CloudBelow : CloudInside); // :145-152
-		const int32 RadiusCells = (int32)FMath::CeilToFloat((float)(CloudRange * 16) / 12.0f); // :132-133 radiusBlocks = range * 16, Mth.ceil(/12)
-		const bool bExtrude = CloudStatus == 2; // :165 fancyClouds
-		GMCCloudFog.Kind = CloudW == 256 && CloudH == 256 ? CloudStatus : 0; GMCCloudFog.Bottom = (float)RelBottomY; GMCCloudFog.X = (float)WX; GMCCloudFog.Z = (float)WZ; GMCCloudFog.Reach = CloudRange * 16.0f;
-		if (bNewClouds || GMCCloudFog.Bits.Num() != 2048) { GMCCloudFog.Bits.SetNumZeroed(2048); if (GMCCloudFog.Kind) for (int32 z = 0; z < 256; ++z) for (int32 x = 0; x < 256; ++x) { const int32 B = z * 256 + x; if (CloudAt(x, z)) GMCCloudFog.Bits[B >> 5] |= 1u << (B & 31); else GMCCloudFog.Bits[B >> 5] &= ~(1u << (B & 31)); } }
-		if (bNewClouds || CellX != PrevCloudCellX || CellZ != PrevCloudCellZ || RelPos != PrevCloudRelPos || bExtrude != bPrevCloudExtrude || RadiusCells != PrevCloudRadiusCells) // :166-170, plus the range resize :134-141
-		{
-			PrevCloudCellX = CellX; PrevCloudCellZ = CellZ; PrevCloudRelPos = RelPos; bPrevCloudExtrude = bExtrude; PrevCloudRadiusCells = RadiusCells;
-			const FMeshData CloudMesh = BuildCloudMesh(CellX, CellZ, RelPos, bExtrude, RadiusCells);
-			CloudMesh.Commit(CloudPMC, 0, SkyMatRefs[1]); CloudPMC->SetRenderCustomDepth(true);
-		}
-		CloudPMC->SetWorldLocation(FVector((Eye.X - XInCell) * 100.0, (Eye.Z - ZInCell) * 100.0, CloudY * 100.0)); // mesh origin = camera cell (:189 cloudOffset -xInCell, -zInCell)
-	}
+	Super::Tick(DeltaSeconds); const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr; const APlayerCameraManager* View = PC ? PC->PlayerCameraManager.Get() : nullptr; if (!View) return; if (!bBuilt) BuildMeshes();
+	const FVector Cam = View->GetCameraLocation(), Ahead = View->GetCameraRotation().Vector(), Eye(Cam.X / 100, Cam.Z / 100, Cam.Y / 100); const FMCEnvironment& Env = FMCEnvironment::Get(); const float Ticks = DeltaSeconds * 20; const bool bByCamera = GMCCameraFog >= 0;
+	MCEnvTexture_Update(FVector3f(Ahead.X, Ahead.Z, Ahead.Y), Eye, bByCamera ? GMCCameraFog == 1 : GMCPlayer.bEyeInWater, bByCamera ? GMCCameraFog == 0 : GMCPlayer.bEyeInLava, bEyeInPowderSnow, EyeSkyLight, Ticks); MCLook_Tick(GetWorld(), Cam, bEyeInPowderSnow, Ticks);
+	const bool bOwn = !MCLook_On(); if (SkyPMC->GetVisibleFlag() != bOwn) SkyPMC->SetVisibility(bOwn); SkyPMC->SetWorldLocation(Cam); StarPMC->SetWorldLocationAndRotation(Cam, FRotator(Env.Float(TEXT("star_angle")), 0, 0)); StarPMC->SetVisibility(bOwn && Env.Skybox() == TEXT("overworld") && Env.Float(TEXT("star_brightness")) > 0);
+	const int32 Kind = CVarClouds.GetValueOnGameThread(); const bool bClouds = bOwn && !MCPlain_On() && Kind && Env.Argb(TEXT("cloud_color")).W > 0; CloudPMC->SetVisibility(bClouds); if (bClouds) MoveClouds(Eye, Kind == 2); else GMCCloudFog.Kind = 0;
+}
+void AMCSkyActor::MoveClouds(const FVector& Eye, bool bThick) // they drift three hundredths of a block in a tick; the mesh is made anew when another cell is overhead
+{
+	const FMCEnvironment& Env = FMCEnvironment::Get(); const bool bNew = CloudReload(); const int32 Range = FMath::Clamp(CVarCloudRange.GetValueOnGameThread(), 2, 128) * 16; const double W = CloudW * CloudCell, H = CloudH * CloudCell, Drift = (Env.GetGameTime() % (CloudW * 400ll) + Env.PartialTick) * 0.03, Up = Env.Float(TEXT("cloud_height")); auto Wrap = [](double V, double N) { return V - FMath::FloorToDouble(V / N) * N; };
+	const FVector2D At(Wrap(Eye.X + Drift, W), Wrap(Eye.Z + 3.96, H)); const FIntPoint Over(FMath::FloorToInt32(At.X / CloudCell), FMath::FloorToInt32(At.Y / CloudCell)); const FVector2D In = At - FVector2D(Over) * CloudCell; const int32 Side = Up > Eye.Y ? 1 : Up + CloudHigh < Eye.Y ? -1 : 0, Reach = FMath::DivideAndRoundUp(Range, CloudCell);
+	FMCCloudFog& Fog = GMCCloudFog; Fog.Kind = CloudW == 256 && CloudH == 256 ? 1 + bThick : 0; Fog.Bottom = (float)(Up - Eye.Y); Fog.X = (float)At.X; Fog.Z = (float)At.Y; Fog.Reach = (float)Range; if (bNew || Fog.Bits.Num() != 2048) { Fog.Bits.Reset(); Fog.Bits.SetNumZeroed(2048); if (Fog.Kind) for (int32 I = 0; I < 256 * 256; ++I) if (CloudAt(I & 255, I >> 8)) Fog.Bits[I >> 5] |= 1u << (I & 31); } // the same clouds for the pictures in water
+	if (const FCloudsAre Now(Over.X, Over.Y, Side, bThick, Reach); bNew || Now != CloudsAre) { CloudsAre = Now; Clouds(Over, Side, bThick, Reach).Show(CloudPMC, SkyMatRefs[1]); CloudPMC->SetRenderCustomDepth(true); } CloudPMC->SetWorldLocation(FVector(Eye.X - In.X, Eye.Z - In.Y, Up) * 100);
 }
 
 void MCSky_Prepare() { SkyMaterialOnce(); StarMaterialOnce(); CloudMaterialOnce(); }

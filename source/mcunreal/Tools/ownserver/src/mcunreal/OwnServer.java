@@ -79,7 +79,7 @@ public final class OwnServer extends MinecraftServer {
 	private final RconConsoleSource console = new RconConsoleSource(this);
 	private final F3Values f3 = new F3Values(this);
 	private final FarChunks far = new FarChunks(this);
-	volatile boolean clientPaused = false; // Minecraft.isPaused()
+	volatile boolean clientPaused = false; // the client shows a page that stops the time
 	private boolean paused = true;
 	private int publishedPort = -1;
 	private @Nullable LanServerPinger lanPinger;
@@ -98,7 +98,7 @@ public final class OwnServer extends MinecraftServer {
 		this.setPlayerList(new OwnPlayerList(this));
 	}
 
-	/** IntegratedPlayerList. */
+	/** Who is in the world; the owner is remembered. */
 	private static final class OwnPlayerList extends PlayerList {
 		private final OwnServer server;
 
@@ -112,28 +112,17 @@ public final class OwnServer extends MinecraftServer {
 		@Override
 		public void placeNewPlayer(Connection connection, ServerPlayer player, CommonListenerCookie cookie) {
 			boolean owner = this.server.isSingleplayerOwner(player.nameAndId());
-			if (owner) { this.server.uuid = player.getUUID(); this.server.f3.attach(connection, player.getUUID()); } // ClientPacketListener.java:480-482 setUUID
+			if (owner) { this.server.uuid = player.getUUID(); this.server.f3.attach(connection, player.getUUID()); }
 			super.placeNewPlayer(connection, player, cookie);
 		}
 	}
 
 	@Override
 	protected boolean initServer() throws IOException {
-		LOGGER.info("Starting integrated minecraft server version {}", SharedConstants.getCurrentVersion().name());
-		this.setUsesAuthentication(this.settings.online); // Java: always true, for its guests; the owner is let in by his name before that is asked (ServerLoginPacketListenerImpl.handleHello)
-		long start = Util.getNanos();
-		if (this.settings.allowCommands != null && this.settings.allowCommands != this.getWorldData().isAllowCommands()) this.getWorldData().setAllowCommands(this.settings.allowCommands);
-		this.loadLevel();
-		GameProfile host = this.getSingleplayerProfile();
-		String levelName = this.getWorldData().getLevelName();
-		this.setMotd(host != null ? host.name() + " - " + levelName : levelName);
-		this.saveEverything(false, true, true);
-		this.setPort(this.settings.vanilla.serverPort);
-		try { this.listenForOwner(); } // Java's client comes over a memory channel, ours over this computer's own address
-		catch (Exception e) { LOGGER.warn("**** FAILED TO BIND TO PORT!"); LOGGER.warn("The exception was: {}", e.toString()); return false; }
-		this.link.ready(this);
-		LOGGER.info("Done ({})! For help, type \"help\"", String.format(Locale.ROOT, "%.3fs", (Util.getNanos() - start) / 1.0E9)); // the client waits for this line
-		return true;
+		long began = System.nanoTime(); WorldData world = this.getWorldData(); LOGGER.info("The server of the own world starts, for {}", SharedConstants.getCurrentVersion().name()); this.setUsesAuthentication(this.settings.online); // for guests; the owner is let in by name before that is asked
+		if (this.settings.allowCommands != null) world.setAllowCommands(this.settings.allowCommands); this.loadLevel(); this.setMotd(this.getSingleplayerProfile() == null ? world.getLevelName() : this.getSingleplayerProfile().name() + " - " + world.getLevelName()); this.saveEverything(false, true, true); this.setPort(this.settings.vanilla.serverPort);
+		try { this.listenForOwner(); } catch (Exception e) { LOGGER.warn("The port {} is taken: {}", this.settings.vanilla.serverPort, e.toString()); return false; }
+		this.link.ready(this); LOGGER.info("Done ({}s)! For help, type \"help\"", (System.nanoTime() - began) / 1_000_000 / 1000.0); return true; // the client waits for this line
 	}
 
 	private void listenForOwner() throws IOException { this.getConnection().startTcpServerListener(InetAddress.getByName("127.0.0.1"), this.settings.vanilla.serverPort); }
@@ -142,44 +131,23 @@ public final class OwnServer extends MinecraftServer {
 	public boolean isPaused() { return this.paused; }
 
 	@Override
-	protected void tickServer(BooleanSupplier haveTime) { // IntegratedServer.java:145-185
-		this.tickBegan = System.nanoTime();
-		boolean wasPaused = this.paused;
-		this.paused = this.clientPaused && !this.isPublished() || this.getPlayerList().getPlayers().isEmpty(); // Minecraft.isPaused is never true while the world is published (Minecraft.java:1304-1308)
-		ProfilerFiller profiler = Profiler.get();
-		if (!wasPaused && this.paused) {
-			profiler.push("autoSave");
-			LOGGER.info("Saving and pausing game...");
-			this.saveEverything(false, false, false);
-			profiler.pop();
-		}
-
-		if (this.paused) {
-			this.tickPaused();
-		} else {
-			if (wasPaused) this.forceGameTimeSynchronization();
-			long began = this.tickBegan; long[] late = {0L}; // chunks are put away only in the first 20 ms of a tick, or for 3 ms when the game itself took longer: Java goes on until the next tick is due, and with 128 chunks there is always something to put away
-			super.tickServer(() -> { long now = System.nanoTime(); if (now - began < 20_000_000L) return haveTime.getAsBoolean(); if (late[0] == 0L) late[0] = now + 3_000_000L; return now < late[0]; });
-			int viewDistance = Math.max(2, this.settings.viewDistance);
-			if (viewDistance != this.getPlayerList().getViewDistance()) {
-				LOGGER.info("Changing view distance to {}, from {}", viewDistance, this.getPlayerList().getViewDistance());
-				this.getPlayerList().setViewDistance(viewDistance);
-			}
-			int simulationDistance = Math.max(2, this.settings.simulationDistance);
-			if (simulationDistance != this.previousSimulationDistance) {
-				LOGGER.info("Changing simulation distance to {}, from {}", simulationDistance, this.previousSimulationDistance);
-				this.getPlayerList().setSimulationDistance(simulationDistance);
-				this.previousSimulationDistance = simulationDistance;
-			}
-		}
-		this.f3.tick();
-		this.far.tick(this.uuid, this.tickBegan);
-		this.pushState();
+	protected void tickServer(BooleanSupplier haveTime) {
+		this.tickBegan = System.nanoTime(); PlayerList all = this.getPlayerList(); boolean rests = all.getPlayers().isEmpty() || this.clientPaused && !this.isPublished(), changes = rests != this.paused; this.paused = rests; // with guests nobody can stop the time
+		if (rests) { if (changes) { LOGGER.info("The world rests and is saved"); this.saveEverything(false, false, false); } this.tickConnection(); all.getPlayers().forEach(p -> p.awardStat(Stats.TOTAL_WORLD_TIME)); }
+		else { if (changes) this.forceGameTimeSynchronization(); super.tickServer(this.putsAway(haveTime)); this.followDistances(all); }
+		this.f3.tick(); this.far.tick(this.uuid, this.tickBegan); this.pushState();
 	}
 
-	private void tickPaused() {
-		this.tickConnection();
-		for (ServerPlayer player : this.getPlayerList().getPlayers()) player.awardStat(Stats.TOTAL_WORLD_TIME);
+	/** Chunks are put away only in the first 20 ms of a tick, or for 3 ms when the game itself took longer: with 128 chunks there is always something to put away. */
+	private BooleanSupplier putsAway(BooleanSupplier haveTime) {
+		long early = this.tickBegan + 20_000_000L; long[] until = {0L};
+		return () -> { long now = System.nanoTime(); if (now < early) return haveTime.getAsBoolean(); if (until[0] == 0L) until[0] = now + 3_000_000L; return now < until[0]; };
+	}
+
+	/** The distances of the client's options, when they have changed. */
+	private void followDistances(PlayerList all) {
+		int seen = Math.max(2, this.settings.viewDistance), alive = Math.max(2, this.settings.simulationDistance); if (seen == all.getViewDistance() && alive == this.previousSimulationDistance) return;
+		LOGGER.info("Distances: {} chunks to see, {} chunks alive", seen, alive); if (seen != all.getViewDistance()) all.setViewDistance(seen); if (alive != this.previousSimulationDistance) all.setSimulationDistance(this.previousSimulationDistance = alive);
 	}
 
 	@Override
@@ -236,7 +204,7 @@ public final class OwnServer extends MinecraftServer {
 
 	private String call(Runnable what, String answer) { this.executeBlocking(what); this.pushState(); return answer; }
 
-	// ------------------------------------------------------------------ IntegratedServer.java:226-500
+	// ------------------------------------------------------------------ what the server asks about itself
 
 	@Override public boolean shouldRconBroadcast() { return false; } // Java: true, but its client has no console; here it would write the client's own calls into the chat
 	@Override public boolean shouldInformAdmins() { return true; }
@@ -267,28 +235,16 @@ public final class OwnServer extends MinecraftServer {
 	}
 
 	boolean publishServer(MultiplayerScope scope, int port) {
-		if (scope == MultiplayerScope.OFF || this.isPublished()) return false;
-		try {
-			this.getConnection().startTcpServerListener(null, port);
-			LOGGER.info("Published LAN server on port {}", port);
-			this.publishedPort = port;
-			this.lanPinger = new LanServerPinger(this.getMotd(), Integer.toString(port));
-			this.lanPinger.start();
-			this.multiplayerScope = scope;
-			return true;
-		} catch (Exception e) { return false; } // IOException; netty throws its BindException unchecked
+		if (this.isPublished() || scope == MultiplayerScope.OFF) return false;
+		try { this.getConnection().startTcpServerListener(null, port); this.lanPinger = new LanServerPinger(this.getMotd(), String.valueOf(port)); } catch (Exception e) { LOGGER.warn("Guests can not come in by port {}: {}", port, e.toString()); return false; }
+		this.multiplayerScope = scope; this.publishedPort = port; this.lanPinger.start(); LOGGER.info("Open for guests on port {}", port); return true;
 	}
 
 	@Override
 	public boolean unpublishServer() {
-		if (!this.isPublished()) return false;
-		LOGGER.info("Unpublishing integrated server (was on port {})", this.publishedPort);
-		this.getConnection().stopTcpServerListener(); // closes the owner's listener as well (not the connections): it is opened again below
-		Component reason = Component.translatable("multiplayer.disconnect.server_shutdown");
-		for (ServerPlayer player : List.copyOf(this.getPlayerList().getPlayers())) if (!player.getUUID().equals(this.uuid)) player.connection.disconnect(reason);
-		this.teardownPublishedState();
-		try { this.listenForOwner(); } catch (Exception e) { LOGGER.warn("The owner's port cannot be opened again: {}", e.toString()); }
-		return true;
+		if (!this.isPublished()) return false; LOGGER.info("No longer open for guests"); this.getConnection().stopTcpServerListener(); // that shuts the owner's door as well, it is opened again below
+		for (ServerPlayer guest : List.copyOf(this.getPlayerList().getPlayers())) if (!guest.getUUID().equals(this.uuid)) guest.connection.disconnect(Component.translatable("multiplayer.disconnect.server_shutdown"));
+		this.closeForGuests(); try { this.listenForOwner(); } catch (Exception e) { LOGGER.warn("The owner's port cannot be opened again: {}", e.toString()); } return true;
 	}
 
 	void setWorldGameType(GameType mode) { this.setDefaultGameType(mode); this.updateGameModeBasedOnPermission(); }
@@ -301,38 +257,29 @@ public final class OwnServer extends MinecraftServer {
 	void setWorldAllowCommands(boolean allow) { this.getWorldData().setAllowCommands(allow); this.updateGameModeBasedOnPermission(); this.updatePermissions(); }
 
 	private int updateGameModeBasedOnPermission() {
-		if (!this.forceGameMode()) return 0;
-		int count = 0;
-		for (ServerPlayer player : this.getPlayerList().getPlayers()) if (!player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) && player.setGameMode(this.getWorldData().getGameType())) count++;
-		return count;
+		int changed = 0; GameType mode = this.getWorldData().getGameType(); if (this.forceGameMode()) for (ServerPlayer p : this.getPlayerList().getPlayers()) if (!p.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER) && p.setGameMode(mode)) ++changed; return changed;
 	}
 
 	@Override
 	public LevelBasedPermissionSet getProfilePermissions(NameAndId who) {
-		if (this.isSingleplayerOwner(who)) {
-			if (this.getPlayerList().isOp(who)) return LevelBasedPermissionSet.OWNER;
-		} else if (this.worldData.isAllowCommands()) {
-			return this.guestCommandAccess ? LevelBasedPermissionSet.GAMEMASTER : LevelBasedPermissionSet.ALL; // getCustomPermissionLevel
-		}
-		return super.getProfilePermissions(who);
+		boolean owner = this.isSingleplayerOwner(who); if (owner ? !this.getPlayerList().isOp(who) : !this.worldData.isAllowCommands()) return super.getProfilePermissions(who);
+		return owner ? LevelBasedPermissionSet.OWNER : this.guestCommandAccess ? LevelBasedPermissionSet.GAMEMASTER : LevelBasedPermissionSet.ALL;
 	}
 
 	void setGuestCommandAccess(boolean access) { this.guestCommandAccess = access; this.updatePermissions(); this.updateGameModeBasedOnPermission(); }
 
 	private void updatePermissions() { for (ServerPlayer player : this.getPlayerList().getPlayers()) this.getPlayerList().sendPlayerPermissionLevel(player); }
 
-	private void teardownPublishedState() { this.stopLanPinger(); this.publishedPort = -1; this.multiplayerScope = MultiplayerScope.OFF; }
-
-	private void stopLanPinger() { if (this.lanPinger != null) { this.lanPinger.interrupt(); this.lanPinger = null; } }
+	private void closeForGuests() { LanServerPinger calls = this.lanPinger; this.lanPinger = null; this.publishedPort = -1; this.multiplayerScope = MultiplayerScope.OFF; if (calls != null) calls.interrupt(); }
 
 	@Override
-	protected void stopServer() { this.teardownPublishedState(); super.stopServer(); }
+	protected void stopServer() { this.closeForGuests(); super.stopServer(); }
 
 	@Override
 	public void halt(boolean wait) {
 		if (this.isRunning() && !this.isStopped()) this.executeBlocking(() -> { for (ServerPlayer player : List.copyOf(this.getPlayerList().getPlayers())) if (!player.getUUID().equals(this.uuid)) this.getPlayerList().remove(player); });
 		super.halt(wait);
-		this.stopLanPinger();
+		this.closeForGuests();
 	}
 
 	@Override

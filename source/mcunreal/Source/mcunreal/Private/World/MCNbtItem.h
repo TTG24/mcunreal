@@ -1,4 +1,4 @@
-// ItemStack.CODEC (ItemStack.java:112-121) from the data of a block entity: what the drawing of the stack needs (shelves, campfires, vaults, suspicious sand).
+// An item inside a tree of data: in a chest, on a shelf, in a frame.
 #pragma once
 
 #include "CoreMinimal.h"

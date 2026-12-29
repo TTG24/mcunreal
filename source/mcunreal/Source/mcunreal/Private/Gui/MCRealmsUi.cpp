@@ -12,7 +12,7 @@ static FRlmScreenPtr GRlmScreen; static bool GRlmKeys = false; static int32 GRlm
 bool Rlm_Keyboard() { return GRlmKeys; } void Rlm_SetKeyboard(bool b) { GRlmKeys = b; } void Rlm_Size(int32& W, int32& H) { GRlmW = W; GRlmH = H; }
 FRlmScreenPtr Rlm_Screen() { return GRlmScreen; }
 bool FRlmScreen::Rlm_IsCurrent(const TWeakPtr<FRlmNode>& S) { const TSharedPtr<FRlmNode> P = S.Pin(); return P && P == GRlmScreen; }
-void Rlm_SetScreen(FRlmScreenPtr S) // Gui.setScreen :260
+void Rlm_SetScreen(FRlmScreenPtr S)
 {
 	const FRlmScreenPtr Old = GRlmScreen; if (Old) { if (Old->CapturesInput()) Old->ClearFocus(); Old->Removed(); } else GRlmKeys = MCNarrate_LastWasKeyboard(); GRlmScreen = S; if (S) { S->Added(); S->Open(GRlmW, GRlmH); }
 }
@@ -33,7 +33,7 @@ int32 FRlmLines::Draw(FMCGuiList& L, bool bCenter, int32 X, int32 Y, int32 LineH
 // ---- FRlmG ----
 bool FRlmG::Over(int32 X, int32 Y, int32 W, int32 H) const { return !bNoMouse && !GRlmKeys && Mx >= X && My >= Y && Mx < X + W && My < Y + H && (!L.bClip || (Mx >= L.CX0 && Mx < L.CX1 && My >= L.CY0 && My < L.CY1)); }
 void FRlmG::Tip(const TArray<FMCRichText>& Lines, ETip At, const FRlmRect& Rect, bool bReplace) { if (!Lines.Num() || (bTip && !bReplace)) return; bTip = true; TipLines = Lines; TipAt = At; TipRect = Rect; TipX = Mx; TipY = My; }
-void FRlmG::Finish() // GuiGraphicsExtractor.tooltip :1234
+void FRlmG::Finish()
 {
 	if (!bTip) return; if (TipAt == ETip::Cursor) { MCTooltip_Draw(L, GuiW, GuiH, TipX, TipY, TipLines); return; } int32 TW = 0; for (const FMCRichText& T : TipLines) TW = FMath::Max(TW, MCGui_Width(T)); const int32 TH = TipLines.Num() * 10 - 2; int32 Px = 0, Py = 0; const FMCWidgetRect R{ TipRect.X, TipRect.Y, TipRect.W, TipRect.H };
 	if (TipAt == ETip::Widget) MCTooltip_PositionBelowOrAbove(R, GuiW, GuiH, TW, TH, Px, Py); else MCTooltip_PositionMenu(R, GuiW, GuiH, TipX, TipY, TW, TH, Px, Py); L.Sprite(TEXT("tooltip/background"), Px - 12, Py - 12, TW + 24, TH + 24); L.Sprite(TEXT("tooltip/frame"), Px - 12, Py - 12, TW + 24, TH + 24); for (const FMCRichText& T : TipLines) { L.String(T, Px, Py, -1); Py += 10; }
@@ -76,7 +76,7 @@ void FRlmLayout::FChild::PutX(int32 At, int32 Space) { Node->SetX(At + Rlm_Lerp(
 void FRlmLayout::FChild::PutY(int32 At, int32 Space) { const float Lo = (float)C.T, Hi = (float)(Space - Node->GetH() - C.B); Node->SetY(At + FMath::FloorToInt(Lo + C.YA * (Hi - Lo) + 0.5f)); }
 void FRlmLayout::SetX(int32 V) { for (FChild& C : Childs) C.Node->SetX(C.Node->GetX() + V - GetX()); X = V; } void FRlmLayout::SetY(int32 V) { for (FChild& C : Childs) C.Node->SetY(C.Node->GetY() + V - GetY()); Y = V; }
 void FRlmLayout::Arrange() { for (FChild& C : Childs) C.Node->Arrange(); } void FRlmLayout::VisitWidgets(TFunctionRef<void(const TSharedRef<FRlmWidget>&)> F) { for (FChild& C : Childs) C.Node->VisitWidgets(F); }
-struct FRlmDivisor { int32 Den, Quot, Mod, Rem = 0; FRlmDivisor(int32 N, int32 D) : Den(D), Quot(D > 0 ? N / D : 0), Mod(D > 0 ? N % D : 0) {} int32 Next() { int32 V = Quot; Rem += Mod; if (Rem >= Den) { Rem -= Den; ++V; } return V; } }; // util/Divisor.java
+struct FRlmDivisor { int32 Den, Quot, Mod, Rem = 0; FRlmDivisor(int32 N, int32 D) : Den(D), Quot(D > 0 ? N / D : 0), Mod(D > 0 ? N % D : 0) {} int32 Next() { int32 V = Quot; Rem += Mod; if (Rem >= Den) { Rem -= Den; ++V; } return V; } };
 void FRlmGrid::Arrange()
 {
 	FRlmLayout::Arrange(); int32 MR = 0, MC = 0; for (const FChild& C : Childs) { MR = FMath::Max(MR, C.Row + C.Rows - 1); MC = FMath::Max(MC, C.Col + C.Cols - 1); } TArray<int32> CW, RH, CX, RY; CW.SetNumZeroed(MC + 1); RH.SetNumZeroed(MR + 1); CX.SetNumZeroed(MC + 1); RY.SetNumZeroed(MR + 1);
@@ -92,7 +92,7 @@ void FRlmFrameLayout::Arrange() { Header->MinW = Footer->MinW = Contents->MinW =
 void FRlmFrameLayout::TitleHeader(const FMCRichText& T) { Header->Add(MakeShared<FRlmString>(T)); }
 
 // ---- AbstractWidget ----
-void FRlmWidget::Render(FRlmG& G) // :58
+void FRlmWidget::Render(FRlmG& G)
 {
 	if (!bVisible) return; bHovered = G.Over(GetX(), GetY(), GetW(), GetH()); DrawWidget(G); if (!Tooltip.Num()) { bTipShown = false; return; }
 	const bool bFoc = IsFocused(), bShow = bHovered || (bFoc && GRlmKeys); if (bShow != bTipShown) { if (bShow) TipStart = G.Now; bTipShown = bShow; } if (!bShow || G.Now - TipStart < TipDelayMs) return; // WidgetTooltipHolder
@@ -191,7 +191,7 @@ void FRlmList::SetFocusedKid(FRlmPtr N)
 FRlmPath FRlmList::NextFocus(const FRlmNav& N)
 {
 	if (!Items.Num()) return {}; const auto Any = [](FRlmEntry&) { return true; };
-	if (bObjects) // ObjectSelectionList.nextFocusPath
+	if (bObjects)
 	{
 		if (IsFocused() && N.Kind == FRlmNav::EKind::Arrow) { const FRlmEntryPtr E = NextEntry(N.Dir, Any, Selected); if (E) return { AsShared(), E }; SetFocusedKid(nullptr); SetSelected(nullptr); return {}; }
 		if (IsFocused()) return {}; const FRlmEntryPtr E = Selected ? Selected : NextEntry(N.First(), Any, nullptr); return E ? FRlmPath{ AsShared(), E } : FRlmPath();
@@ -218,7 +218,7 @@ void FRlmTabButton::DrawWidget(FRlmG& G)
 	if (S) { G.L.Texture(TEXT("textures/gui/menu_background.png"), X + 2, Y + 2, 0, 0, W - 4, H - 2, 32, 32); const int32 LW = FMath::Min(MCGui_Width(Msg), W - 4), L = X + (W - LW) / 2; G.L.Fill(L, Y + H - 2, L + LW, Y + H - 1, bActive ? -1 : -6250336); } const int32 L = X + 1, R = X + W - 1; MCScrollingLabel(G.L, Label(), (L + R) / 2, L, R, Y + (S ? 0 : 3), Y + H, G.Now); HandleCursor();
 }
 void FRlmTabButton::Narrate(const FMCNarrationOutput& O) { O.Add(EMCNarrated::Title, MCNarrate_Text(TEXT("gui.narrate.tab"), { MCTextString(Msg) })); const FString E = Tab->ExtraNarration(); if (!E.IsEmpty()) O.Add(EMCNarrated::Hint, E); }
-void FRlmTabBar::ArrangeBar(int32 InW) // MenuTabBar.arrangeElements; the group is centred in the frame's minimum width, then moved to its place
+void FRlmTabBar::ArrangeBar(int32 InW)
 {
 	W = InW; const int32 TabsW = FMath::Min(400, InW) - 28, Each = FMath::DivideAndRoundUp(TabsW / Buttons.Num(), 2) * 2; BarX = FMath::DivideAndRoundUp((InW - TabsW) / 2, 2) * 2; BarW = Each * Buttons.Num(); int32 At = BarX; for (const TSharedPtr<FRlmTabButton>& B : Buttons) { B->SetW(Each); B->SetPos(At, 0); At += Each; }
 }

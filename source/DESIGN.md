@@ -10,7 +10,7 @@ A Minecraft Java 26.4.1 client written in C++ for Unreal Engine 5.9. It speaks t
 
 Rules that every change follows:
 
-1. Port from Java's code, never from memory. Comments name the Java file and line.
+1. Everything here is written by us, in C++, with our own design. Nothing is translated from Minecraft's code: it may only be looked at to learn a fact (a number, an order on the wire, when something happens), and the fact is then checked by a test. No names of its classes, no file names and no line numbers in our comments. `python dev/wip/audit/funcs2.py` measures how much any function looks like Minecraft's: with 0.9 % we stand where the engine's own code stands (0.6 %).
 2. The server is right. The client predicts and then accepts corrections.
 3. Playing has no frame limit of ours (`play.bat` sets t.MaxFPS 0 since 2026-12-26; Max Framerate and VSync in the options count, 260 = unlimited). Tests and everything else stay at 30 fps (`mcunreal/Config/DefaultGameUserSettings.ini`).
 4. Tests never touch the user's mouse, focus, clipboard, options or worlds.
@@ -100,16 +100,16 @@ Unreal = (x, z, y) * 100 of the Minecraft position. Camera yaw = Minecraft yaw +
 
 All paths are below `mcunreal/Source/mcunreal/Private`.
 
-| Folder | Size (.cpp lines) | What is in it |
+| Folder | Size (.cpp) | What is in it |
 |---|---|---|
-| `Net` | 9,300 | Connection, packets, items on the wire, server packs, sign-in, chat signing, LAN, server ping |
-| `World` | 18,400 | Chunks, meshing, light, block and item models, special blocks, environment, particles |
-| `Render` | 5,600 | Chunk drawing, sky, weather, textures, outlines, F3 overlays |
-| `Entity` | 18,700 | Mobs: data, movement, poses, layers, gear, riders, name tags |
-| `Player` | 13,100 | Controller, physics, actions, options, hand, vehicles, F3 keys |
-| `Gui` | 52,100 | HUD, chat, every screen, tooltips, text |
-| `Sound` | 1,800 | Sound engine, events, loops, block ambience |
-| `Thread` | 400 | Mesh workers, crash notes |
+| `Net` | 605 KB | Connection, packets, items on the wire, server packs, sign-in, chat signing, LAN, server ping |
+| `World` | 582 KB | Chunks, meshing, light, block and item models, special blocks, environment, particles |
+| `Render` | 366 KB | Chunk drawing, sky, weather, textures, outlines, F3 overlays |
+| `Entity` | 468 KB | Mobs: data, movement, poses, layers, gear, riders, name tags |
+| `Player` | 552 KB | Controller, physics, actions, options, hand, vehicles, F3 keys |
+| `Gui` | 1,534 KB | HUD, chat, every screen, tooltips, text |
+| `Sound` | 99 KB | Sound engine, events, loops, block ambience |
+| `Thread` | 20 KB | Mesh workers, crash notes |
 
 | If this is wrong | Start here | Test |
 |---|---|---|
@@ -119,19 +119,24 @@ All paths are below `mcunreal/Source/mcunreal/Private`.
 | Commands while typing | `Gui/MCCommandParse.cpp`, `Gui/MCArgSuggest.cpp` | `cmd1`, `suggest1` |
 | Walking, jumping, falling | `Player/MCPhysics.cpp` | `phys1`, `phys2`, `stand1` |
 | Boats, horses, elytra | `Player/MCBoatSim.cpp`, `Player/MCMountSim.cpp`, `Player/MCOwnRide.cpp` | `ride`, `glide1`, `rip1` |
-| Mining, placing, using, attacking | `Player/MCActions.cpp`, `Player/MCToolUse.cpp` | `act1`, `place1`, `use1` |
+| Mining, placing, using, attacking | `Player/MCActions.cpp`, `Player/MCUseBlock.cpp`, `Player/MCToolUse.cpp` | `act1`, `place1`, `use1` |
 | Keys and mouse | `Player/MCUnrealPlayerController.cpp`, `Gui/MCKeyBindsScreen.cpp` | `keys1`, `keys2`, `nav1` |
-| Camera, F5, view angle | `Player/MCUnrealPlayerController.cpp`, `Player/MCCameraFx.cpp` | `cam1`, `fov1` |
-| Own hand or own body | `Player/MCHand.cpp`, `Player/MCOwnBody.cpp` | `hand`, `body` |
+| What happens 20 times a second | `Player/MCPlayerTick.cpp` (own movement, world, creatures) | `phys1`, `things` |
+| Commands for tests (`mc.test...`) | `Player/MCTestCommands.cpp` and the end of `Player/MCUnrealPlayerController.cpp` | |
+| Camera, F5, view angle | `Player/MCPlayerView.cpp`, `Player/MCCameraFx.cpp` | `cam1`, `fov1` |
+| Own hand or own body | `Player/MCHand.cpp` (what it does), `Player/MCHandDraw.cpp`, `Player/MCOwnBody.cpp` | `hand`, `body` |
 | Missing or wrong blocks | `World/MCChunkMesher.cpp`, `World/MCModels.cpp`, `Render/MCSectionGraph.cpp` | `glass1`, `fade1` |
 | Chests, signs, heads, banners | `World/MCSpecialBlocks.cpp` | `lid`, `sign1`, `trim1` |
 | Too dark or too bright | `World/MCLightEngine.cpp`, `World/MCEnvironment.cpp` | `light1`, `sky1`, `env1` |
-| Sky, clouds, rain | `Render/MCSkyRenderer.cpp`, `Render/MCWeather.cpp` | `clouds1`, `env1` |
-| Mob looks | `Entity/MCEntityRender.cpp`, `Entity/MCMobState*.cpp`, `Entity/MCMobLayers.cpp` | `mobs`, `layers`, `variants`, `gear` |
+| Pistons, beams, block outline, end portal | `World/MCPistons.cpp`, `World/MCLightBeams.cpp`, `Render/MCBlockOutline.cpp`, `Render/MCEndPortal.cpp` | |
+| Sky, clouds, rain | `Render/MCSkyRenderer.cpp`, `Render/MCWeather.cpp`, `World/MCClimate.cpp` (where it rains) | `clouds1`, `env1` |
+| Mob looks | `Entity/MCMobLook.cpp` (picture, shape, layers), `Entity/MCMobArms.cpp`, `Entity/MCMobState*.cpp` (what is remembered), `Entity/MCEntityRender.cpp` (drawing), `Entity/MCMobLayers.cpp` | `mobs`, `layers`, `variants`, `gear` |
 | How a mob holds and moves its parts | `Entity/MCMobMotion.cpp` (written by hand: small motions put together per mob, table at its end), `Entity/MCModelRuntime.h` | `mcunreal/Tools/check_poses.sh` (compares with Minecraft's own answers, outside the engine; `SRC=` for the work copy), `dev/wip/newmoves/run.sh` |
+| Boats, frames, arrows, displays | `Entity/MCThingVisual.cpp` and the `*Visual.cpp` files | `things` |
+| Name tags, what is drawn at all | `Entity/MCEntityTag.cpp`, `Entity/MCEntityEyes.cpp` | `mobs` |
 | Mob or item movement | `Entity/MCEntityMotion.cpp`, `Entity/MCProjectileMotion.cpp` | `move`, `things` |
 | Item pictures | `World/MCItemModels.cpp`, `Gui/MCItemIcon.cpp` | `items`, `decor1`, `glint1` |
-| Tooltips | `Gui/MCItemTooltip.cpp`, `Gui/MCItemValues.cpp` | `tip2`, `trim1` |
+| Tooltips | `Gui/MCItemTooltip.cpp`, `Gui/MCStackFacts.cpp` | `tip2`, `trim1` |
 | Inventory and containers | `Gui/MCScreen.cpp` (clicks), `Gui/MCScreenWidget.cpp` (drawing) | `inv1`, `screens`, `anvil1` |
 | Creative inventory | `Gui/MCCreativeScreen.cpp`, `Gui/MCCreativeClicks.cpp` | `creative1` |
 | Title, world list, server list | `Gui/MCMainMenu.cpp`, `Gui/MCWorldListScreen.cpp`, `Gui/MCServerListScreen.cpp` | `menus1`, `create1`, `worldedit1` |
@@ -139,7 +144,7 @@ All paths are below `mcunreal/Source/mcunreal/Private`.
 | Options | `Gui/MCOptionsScreens.cpp`, `Player/MCOptions.cpp` | `options1`, `options2`, `opts1` |
 | F3 | `Gui/MCDebugText.cpp`, `Player/MCDebugKeys.cpp`, `Render/MCDebugOverlays.cpp` | `f3all`, `f3srv1`, `over1` |
 | Resource packs | `Net/MCServerPacks.cpp`, `World/MCPackModels.cpp`, `World/MCPackItems.cpp`, `Gui/MCPackScreen.cpp` | `pack1` |
-| Particles | `World/MCParticles.cpp`, `World/Particles/`, `Entity/MCEntityParticles*.cpp` | `parts` |
+| Particles | `World/MCParticles.cpp`, `World/Motes/`, `World/MCAmbientParticles.cpp` (from blocks), `World/MCWorldEvents.cpp`, `Entity/MCEntityTrails.cpp` | `parts` |
 | Sound | `Sound/MCSoundEngine.cpp`, `Sound/MCSoundManager.cpp`, `Sound/MCSoundLoops.cpp` | `sound`, `sndwave` |
 | Shift-click, clicks in containers, results of anvil, loom, ... | `Gui/MCMenuRules.cpp`, `Net/MCItemHash.cpp` | `rules1`, `inv1`, `anvil1` |
 | Friends, World Options, report links | `Net/MCFriendsService.cpp`, `Gui/MCFriends*.cpp`, `Gui/MCWorldOptionsScreen.cpp` | `friends1` |
@@ -166,7 +171,7 @@ Shapes are never built in: mobs come from `Data/mcentities.bin`, blocks from `Da
 ## 6. Changing something
 
 1. Read PROGRESS.md first: the main source may be half changed.
-2. Read the Java class, then edit the main source.
+2. When a fact is missing, look it up once; then write the thing ourselves, in the main source.
 3. Compile only the changed files, about 6 seconds each: `bash check.sh Gui/MCFoo.cpp Net/MCBar.cpp`
 4. Build the dev copy and test it: `bash dev/bt.sh inv1 chat1`
    - `a+b` runs two tests at once. Tests that change the time of day (`cam1`, `env1`, `skins1`, `sign1`) must run alone.
@@ -271,13 +276,17 @@ Useful console commands:
 - Never keep a culture, text or other engine object in a static that is destroyed at the end: the engine frees its own first (crash while closing). Allocate it once and leave it.
 - File-static names must also differ from Unreal's own types (`FMenuStack`). `check.sh` does not notice, only the build does.
 - `FMCGuiList::Clip` and `Unclip` are a stack.
+- `FString::StartsWith` and `EndsWith` say no to an empty text. A list that is narrowed by what was typed needs `Word.IsEmpty() ||` before it (2026-12-29: no suggestions after a lone "/").
+- Never keep a pointer to a value that lies in a `TMap` or `TArray`: it moves when the next one comes in. `TMap<FString, TUniquePtr<T>>` stays where it is (crash with enchanted things, in every version up to 1.0.6).
+- Data read from a file may hold 0 for "as it is" (`mcguiatlas.bin`: the size a picture is meant for).
 
 **Drawing**
-- Never draw two cut-out faces at the same depth. Lift the upper one by 1/1000 block.
+- Never draw two cut-out faces at the same depth. Lift the upper one by 1/1000 block. The holes of the upper one show black, not the lower one: saddle over horse armour, in every version up to 1.0.6.
 - World things use `MCMakeWorldMaterial`. Do not bake light into vertex colours and do not edit that material's graph.
 
 **Tests**
 - A test that fails beside another may only be disturbed by it (time of day). Run it alone first.
+- A test that joins a server straight away skips the preparation on the title page: rain and snow are not drawn then. Pictures of them need the title first (`mc.test.join 127.0.0.1 25660`, see `titlejoin1`).
 - Searching a result for `FAIL` can find the test's own code, quoted by a Python warning or traceback (`fade1`, `cmd1`). Read the line before believing it.
 - Tests that press F3 keys can change saved options. Put `options.txt` back byte for byte.
 - Clean up only your own entities on the test server, by area.

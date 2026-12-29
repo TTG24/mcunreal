@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""P5 LANG JOB 1 — MC 26.4 en_us language table extractor.
-
-Source data (G:/minecraftunreal/mc264-data/client-26.4.jar):
-  assets/minecraft/lang/en_us.json  (8805 keys, verified 2026-12-21)
-
-Runtime API: MCLang(const TCHAR* Key) in Gui/MCTooltip.cpp —
-  binary search over the sorted table (strcmp order == UTF-8 byte order for the
-  ASCII keys; values may hold non-ASCII, escaped as \\xNN UTF-8 bytes and decoded
-  to UTF-16 by MCLang mirroring Net/MCBuffer.h FMCReader.ReadString :150-190).
-  Missing key -> the key itself:
-    m264/net/minecraft/locale/Language.java:96-97  getOrDefault(id) = getOrDefault(id, id)
-    (TranslatableContents.java:93 decompose() calls getOrDefault(key) with no fallback).
-
-Emits: Source/mcunreal/Public/Generated/MCLang.generated.h
-
-Re-runnable: PYTHONIOENCODING=utf-8 python Tools/lang_build.py
-Fails loud (sys.exit) on any unexpected jar/layout mismatch.
-"""
+"""Makes one of the files of the game."""
 import json
 import os
 import sys
@@ -55,7 +38,6 @@ def main() -> None:
     lang = json.loads(raw.decode("utf-8"))
     if not isinstance(lang, dict):
         sys.exit("lang_build: en_us.json is not an object")
-    # Java renames and removes keys after loading (DeprecatedTranslationsInfo.applyToMap, ClientLanguage/Language)
     with zipfile.ZipFile(JAR) as z:
         dep = json.loads(z.read("assets/minecraft/lang/deprecated.json").decode("utf-8"))
     for k in dep["removed"]:

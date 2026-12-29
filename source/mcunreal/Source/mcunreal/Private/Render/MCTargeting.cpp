@@ -1,8 +1,3 @@
-// The line drawing around the block you look at: LevelRenderer.submitHitOutline -> VoxelShape.forAllEdges, rendertype_lines.
-// Q264 entry 5: the high contrast block outline option (LevelRenderer.submitBlockOutline :1155-1187) —
-// when options.highContrastBlockOutline is on (LevelExtractor.java:377), an opaque black backing
-// (-16777216 = 0xFF000000, width 7.0 px, :1163) is drawn first and the main line turns bright
-// (-11010079 = 0xFF57FFE1, :1166) at appropriateLineWidth (:1182) with depth-biased lines (:1168-1174).
 #include "Render/MCTargeting.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -37,10 +32,6 @@ namespace
 		Act->SetActorLocation(Origin); return GHitMeshes[Which].Get();
 	}
 
-	// One full outline pass: the MCBlockFx.cpp:308-338 DrawOutline geometry (DiscreteVoxelShape edges,
-	// view-space quad strips) with a colour, a pixel width and a camera pull (DepthPull ~ 255/256 keeps
-	// the lines in front of the block; the backing uses a slightly smaller pull as the depth bias of
-	// LevelRenderer.java:1168-1174 linesDepthBias).
 	void MCHcOutlinePass(UWorld* W, const APlayerController* PC, uint32 Color, double WidthPx, int32 Which, double DepthPull)
 	{
 		const FVector Org(GHitTarget.X, GHitTarget.Y, GHitTarget.Z);
@@ -61,7 +52,7 @@ namespace
 			M.T.Append({ V, V + 1, V + 2, V, V + 2, V + 3, V, V + 2, V + 1, V, V + 3, V + 2 });
 			for (int32 k = 0; k < 4; ++k) { M.N.Add(FVector::UpVector); M.UV.Add(FVector2D(0.5, 0.5)); M.L.Add(FVector2D(1000, 1000)); M.C.Add(FColor(Color)); } // FColor(uint32) is 0xAABBGGRR
 		};
-		for (int32 Ax = 0; Ax < 3; ++Ax) // DiscreteVoxelShape.forAllAxisEdges, neighbours merged (MCBlockFx.cpp:322-335)
+		for (int32 Ax = 0; Ax < 3; ++Ax)
 		{
 			const int32 U = (Ax + 1) % 3, V = (Ax + 2) % 3;
 			auto Full = [&](int32 u, int32 v, int32 c) { int32 P[3]; P[U] = u; P[V] = v; P[Ax] = c; return S.IsFull(P[0], P[1], P[2]); };
@@ -77,7 +68,7 @@ namespace
 			}
 		}
 		if (!M.P.Num()) { Mesh->ClearMeshSection(0); return; }
-		Mesh->SetTranslucentSortPriority(Which == 0 ? 2 : 3); // the bright main line (:1166) draws over the black backing (:1163)
+		Mesh->SetTranslucentSortPriority(Which == 0 ? 2 : 3);
 		Mesh->CreateMeshSection(0, M.P, M.T, M.N, M.UV, M.L, {}, {}, M.C, TArray<FProcMeshTangent>(), false);
 		Mesh->SetMaterial(0, MCWorldTextureMaterial(TEXT("mob/beacon/beacon_beam"), true, true)); // MCBlockFx.cpp:337: colour and opacity come from the vertices
 	}
@@ -85,17 +76,12 @@ namespace
 
 void MCDrawBlockOutline(UWorld* World, int32 BX, int32 BY, int32 BZ, uint32 State)
 {
-	MCBlockFx::SetOutline(FIntVector(BX, BY, BZ), State); // base pass ARGB.black(102) (:1166) at appropriateLineWidth (:1182), drawn with the camera of the next frame
+	MCBlockFx::SetOutline(FIntVector(BX, BY, BZ), State);
 	GHitTarget = FIntVector(BX, BY, BZ); GHitState = State;
 	if (GMCOptions.Get(TEXT("highContrastBlockOutline")) <= 0.0) MCClearBlockOutline(World); // switched off while it was shown
-	if (GMCOptions.Get(TEXT("highContrastBlockOutline")) <= 0.0 || !World) return; // LevelExtractor.java:377 highContrast from the option
+	if (GMCOptions.Get(TEXT("highContrastBlockOutline")) <= 0.0 || !World) return;
 	APlayerController* PC = World->GetFirstPlayerController(); if (!PC || !PC->PlayerCameraManager) return;
-	// :1162-1163 the high contrast state draws the opaque black backing first: -16777216 = 0xFF000000, width 7.0 px.
-	// The MCBlockFx base pass (black(102), same appropriate width) stays underneath and is fully covered by the
-	// opaque bright line of :1166, so Java's colour swap needs no second call site.
 	MCHcOutlinePass(World, PC, (uint32)-16777216, 7.0, 0, 254.0 / 256.0);
-	// :1166 outlineColor = highContrast ? -11010079 (0xFF57FFE1) : ARGB.black(102); :1182 width = appropriateLineWidth
-	// = Math.max(2.5F, width/1920.0F*2.5F) (Window.java:761-763, same as MCBlockFx.cpp:313).
 	int32 HcVw = 1280, HcVh = 720; PC->GetViewportSize(HcVw, HcVh);
 	MCHcOutlinePass(World, PC, (uint32)-11010079, FMath::Max(2.5, HcVw / 1920.0 * 2.5), 1, 255.0 / 256.0);
 }

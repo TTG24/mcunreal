@@ -1,22 +1,18 @@
+// Light of sky and blocks where the server has not told it yet.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Net/MCChunk.h"
 
-// The client's own light engine (net/minecraft/world/level/lighting). The server sends light with a chunk and later only to
-// players at the edge of their view (ChunkHolder.java:178); everybody else works out the light of a changed block here.
-// Game thread only. Works directly on the light arrays of the stored chunks (padded section index, MCChunk.h).
 class FMCLightEngine
 {
 public:
 	struct FChanged { int64 Key; int32 Section; bool bSky; };
 
-	// LevelChunk.setBlockState: call after the new state is in the chunk.
 	void BlockChanged(TMap<int64, FMCChunk>& Chunks, int32 X, int32 Y, int32 Z, uint32 Old, uint32 New, bool bSkyLight);
 	// The chunk was replaced or dropped: its sky light source heights are no longer valid.
 	void ChunkReplaced(int64 Key) { Sources.Remove(Key); }
 	bool HasWork() const { return ToCheck.Num() > 0; }
-	// runLightUpdates (LevelLightEngine.java, LightEngine.java:138-153). OutKeys: chunks to mesh again; OutSections: changed light layers.
 	void Run(TMap<int64, FMCChunk>& Chunks, bool bSkyLight, TSet<int64>& OutKeys, TArray<FChanged>& OutSections);
 
 private:

@@ -1,8 +1,4 @@
-// MCGear_Swirl (Q71): scrolling energy layers ported from the MC 26.4 client:
-// CreeperPowerLayer + WitherArmorLayer (via EnergySwirlLayer) and BreezeWindLayer, with the
-// energySwirl / breezeWind render types (offset texture transform). Sources:
-// c264/net/minecraft/client/renderer/entity/layers/{EnergySwirlLayer, CreeperPowerLayer,
-// WitherArmorLayer, BreezeWindLayer}.java and rendertype/RenderTypes.java:720-743.
+// The moving shells around charged creepers, the wither and the breeze.
 #pragma once
 
 #include "CoreMinimal.h"

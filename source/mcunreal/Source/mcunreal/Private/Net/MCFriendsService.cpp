@@ -129,10 +129,10 @@ void FMCSocialManager::Start()
 	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float) { GMCSocial.Tick(); return true; }));
 	FCoreDelegates::OnEnginePreExit.AddLambda([] { GMCSocial.Exit(); });
 	if (!MCAccount().IsValid()) return; // OFFLINE_PROPERTIES: friends off, no requests
-	const FString Test = MCFs_TestHost(); if (Test.IsEmpty() || MCFs_Local(Test)) MCSignaling_Start(); // Minecraft.java:760-766, whatever the friends list is set to
+	const FString Test = MCFs_TestHost(); if (Test.IsEmpty() || MCFs_Local(Test)) MCSignaling_Start();
 	MCFs_Player(TEXT("getAttributes"), TEXT("GET"), FString(), FString(), [this](const FMCFsAnswer& A) // MSU.fetchProperties
 	{
-		if (!A.Ok() || !A.Json) { UE_LOG(LogMCUnreal, Warning, TEXT("FRIENDS: the account's properties cannot be read (%d)"), A.Code); return; } // Minecraft.java:433-440 -> OFFLINE_PROPERTIES
+		if (!A.Ok() || !A.Json) { UE_LOG(LogMCUnreal, Warning, TEXT("FRIENDS: the account's properties cannot be read (%d)"), A.Code); return; }
 		FMCUserFlags F; F.bChatAllowed = F.bServersAllowed = F.bRealmsAllowed = false; const TSharedPtr<FJsonObject>* O = nullptr;
 		if (A.Json->TryGetObjectField(TEXT("privileges"), O))
 		{
@@ -142,11 +142,11 @@ void FMCSocialManager::Start()
 		if (A.Json->TryGetObjectField(TEXT("profanityFilterPreferences"), O)) (*O)->TryGetBoolField(TEXT("profanityFilterOn"), F.bProfanityFilter);
 		FString S; if (A.Json->TryGetObjectField(TEXT("friendsPreferences"), O)) { if ((*O)->TryGetStringField(TEXT("friends"), S)) F.bFriends = S == TEXT("ENABLED"); if ((*O)->TryGetStringField(TEXT("acceptInvites"), S)) F.bAcceptInvites = S == TEXT("ENABLED"); }
 		if (A.Json->TryGetObjectField(TEXT("chatPreferences"), O) && (*O)->TryGetStringField(TEXT("textCommunication"), S)) { if (S == TEXT("ENABLED")) F.bChatAllowed = true; else if (S == TEXT("FRIENDS_ONLY")) F.bChatAllowed = F.bChatFriendsOnly = true; }
-		Flags = F; bFlagsKnown = true; bAllowRequests = F.bAcceptInvites; SetFriendListEnabled(F.bFriends); // PSM constructor :56-57, Minecraft.java:622-624
+		Flags = F; bFlagsKnown = true; bAllowRequests = F.bAcceptInvites; SetFriendListEnabled(F.bFriends);
 	});
 }
 
-void FMCSocialManager::Exit() { if (bStarted && bListEnabled && Latest.Friends.Num()) PostPresence(EMCPresence::Offline, false); MCSignaling_Stop(); } // PH.sendOfflinePresence (:106-110)
+void FMCSocialManager::Exit() { if (bStarted && bListEnabled && Latest.Friends.Num()) PostPresence(EMCPresence::Offline, false); MCSignaling_Stop(); }
 
 void FMCSocialManager::SetFriendListEnabled(bool b) { bListEnabled = b; if (b) NextTick = 0; } // RFL.start: the first tick comes at once; stop keeps the state and the last data
 
@@ -182,7 +182,7 @@ static FString MCFs_ActionBody(const TCHAR* Field, const FString& Value, const T
 	const TSharedRef<FJsonObject> B = MakeShared<FJsonObject>(); B->SetStringField(Field, Value); B->SetStringField(TEXT("updateType"), Type); FString S; FJsonSerializer::Serialize(B, TJsonWriterFactory<>::Create(&S)); return S;
 }
 void FMCSocialManager::SendRequest(const FString& Name, FDone Done) { RunAction(TEXT("updateFriends"), TEXT("PUT"), MCFs_ActionBody(TEXT("name"), Name, TEXT("ADD")), true, Done); }
-void FMCSocialManager::Perform(const FGuid& Id, EMCFriendAction Action) // FLA.performFriendAction (:73-84)
+void FMCSocialManager::Perform(const FGuid& Id, EMCFriendAction Action)
 {
 	if (Action == EMCFriendAction::None) return; ++ActionCount; PendingActions.Add(Id, Action);
 	const bool bAdd = Action == EMCFriendAction::AddFriend || Action == EMCFriendAction::AcceptIncoming;
@@ -199,7 +199,7 @@ void FMCSocialManager::ApplySettings(bool bFriendsList, bool bAllowInvites, TFun
 }
 
 // ---- RemoteFriendListUpdateHandler ----
-void FMCSocialManager::ForceUpdate(TFunction<void()> Done) // forceUpdate (:233-255)
+void FMCSocialManager::ForceUpdate(TFunction<void()> Done)
 {
 	if (!bListEnabled) { Done(); return; } WaitingUpdates.Add(Done); if (!bUpdating) RunUpdate(); // the scheduler has one thread: a second update waits for the first
 }
@@ -226,23 +226,23 @@ void FMCSocialManager::FinishUpdate(EMCFriendsResult R)
 {
 	const EMCFriendListState Previous = ListState; bUpdating = false; LastUpdate = FPlatformTime::Seconds();
 	ListState = R == EMCFriendsResult::Success ? EMCFriendListState::Success : R == EMCFriendsResult::UnknownProfile ? EMCFriendListState::UserMayLackActiveProfile : R == EMCFriendsResult::Unauthorized ? EMCFriendListState::Unauthorized
-		: R == EMCFriendsResult::Error ? EMCFriendListState::GenericError : EMCFriendListState::TemporaryUnavailable; // mapResultCodeToState (:125-135)
+		: R == EMCFriendsResult::Error ? EMCFriendListState::GenericError : EMCFriendListState::TemporaryUnavailable;
 	if (R != EMCFriendsResult::Success) { ++ListVersion; return; }
 	Latest = Cache; const bool bChanged = DetectChanges(Previous); if (bChanged || Previous != ListState) ++ListVersion;
 }
 
-static void MCFs_FriendToast(const TCHAR* Key, const FMCFriendDto& F, bool bFace) // FriendToast.showFriend... (:103-121)
+static void MCFs_FriendToast(const TCHAR* Key, const FMCFriendDto& F, bool bFace)
 {
 	FMCToast T; T.Kind = FMCToast::EKind::Friend; T.Title = MCPlainText(MCLang(Key).Replace(TEXT("%s"), *F.Name, ESearchCase::CaseSensitive)); if (bFace) T.FaceId = F.Id; GMCHud.Toasts.Add(T);
 }
 
-bool FMCSocialManager::DetectChanges(EMCFriendListState Previous) // detectChangesAndShowToast (:154-196)
+bool FMCSocialManager::DetectChanges(EMCFriendListState Previous)
 {
-	const auto Same = [](const TArray<FMCFriendDto>& A, const TArray<FMCFriendDto>& B) { if (A.Num() != B.Num()) return false; for (const FMCFriendDto& F : A) if (!B.Contains(F)) return false; return true; }; // HashSet.equals
+	const auto Same = [](const TArray<FMCFriendDto>& A, const TArray<FMCFriendDto>& B) { if (A.Num() != B.Num()) return false; for (const FMCFriendDto& F : A) if (!B.Contains(F)) return false; return true; };
 	bool bChanged = true;
 	if (Previous == EMCFriendListState::Success)
 	{
-		if (GMCBootState != EMCBootState::Playing || GMCOptions.Get(TEXT("inGameNotification")) > 0.5) // isInGameAndToastsDisabled (:198-200)
+		if (GMCBootState != EMCBootState::Playing || GMCOptions.Get(TEXT("inGameNotification")) > 0.5)
 		{
 			for (const FMCFriendDto& F : Latest.Friends) if (!KnownFriends.Contains(F)) MCFs_FriendToast(!KnownOutgoing.Contains(F) && !KnownIncoming.Contains(F) ? TEXT("gui.friends.toast.friend_added.message") : TEXT("gui.friends.toast.request_accepted.message"), F, true);
 			for (const FMCFriendDto& F : Latest.Incoming) if (!KnownIncoming.Contains(F) && !Latest.Friends.Contains(F)) MCFs_FriendToast(TEXT("gui.friends.toast.request_received.message"), F, true);
@@ -253,7 +253,7 @@ bool FMCSocialManager::DetectChanges(EMCFriendListState Previous) // detectChang
 	KnownFriends = Latest.Friends; KnownIncoming = Latest.Incoming; KnownOutgoing = Latest.Outgoing; return bChanged;
 }
 
-void FMCSocialManager::ApplyFriendUpdate(EMCFriendUpdate Type, const FMCFriendDto& Friend) // applyFriendUpdateInternal (:208-231)
+void FMCSocialManager::ApplyFriendUpdate(EMCFriendUpdate Type, const FMCFriendDto& Friend)
 {
 	if (!bListEnabled || ListState != EMCFriendListState::Success) return; const FMCFriendData Before = Latest;
 	const auto Without = [&](TArray<FMCFriendDto>& L) { L.RemoveAll([&](const FMCFriendDto& F) { return F.Id == Friend.Id; }); };
@@ -264,14 +264,14 @@ void FMCSocialManager::ApplyFriendUpdate(EMCFriendUpdate Type, const FMCFriendDt
 }
 
 // ---- PresenceHandler ----
-EMCPresence FMCSocialManager::PublicPresence() const // getPublicPresenceStatus (:116-139)
+EMCPresence FMCSocialManager::PublicPresence() const
 {
 	const int32 Share = (int32)GMCOptions.Get(TEXT("sharePresence")); if (Share == 0) return EMCPresence::Offline; if (Share == 1 || GMCBootState != EMCBootState::Playing) return EMCPresence::Online;
 	if (GMCServerPacks.ServerKey == MCOwnWorldKey()) return GMCLanShare.bIsOpen ? EMCPresence::PlayingHostedServer : EMCPresence::PlayingOffline;
 	return bOnRealm ? EMCPresence::PlayingRealms : EMCPresence::PlayingServer;
 }
 
-void FMCSocialManager::PostPresence(EMCPresence Status, bool bKeep) // updatePresence (:46-55) over MSF.presence
+void FMCSocialManager::PostPresence(EMCPresence Status, bool bKeep)
 {
 	MCFs_Player(TEXT("updatePresence"), TEXT("POST"), FString::Printf(TEXT("{\"status\":\"%s\"}"), MCPresence_Name(Status)), PresenceEtag, [this, bKeep](const FMCFsAnswer& A)
 	{
@@ -289,7 +289,7 @@ void FMCSocialManager::PostPresence(EMCPresence Status, bool bKeep) // updatePre
 	});
 }
 
-void FMCSocialManager::UpdatePresenceWith(const FMCPresenceDto& P) // (:57-76)
+void FMCSocialManager::UpdatePresenceWith(const FMCPresenceDto& P)
 {
 	for (FMCPresenceDto& O : LatestPresence) if (O.Id == P.Id) { if (P.Updated > O.Updated) O = P; return; } LatestPresence.Add(P);
 }
@@ -297,7 +297,6 @@ void FMCSocialManager::UpdatePresenceWith(const FMCPresenceDto& P) // (:57-76)
 void FMCSocialManager::Tick()
 {
 	const double Now = FPlatformTime::Seconds(); if (GMCBootState == EMCBootState::Menu) bOnRealm = false;
-	// startOnlineMode / stopOnlineMode (Minecraft.java:3053, :2261): the block list is read on joining a server in online mode, at most every 120 s (MSU.refreshBlockList)
 	const bool bOnlineMode = GMCBootState == EMCBootState::Playing && GMCHud.bOnline && GMCServerPacks.ServerKey != MCOwnWorldKey() && MCAccount().IsValid();
 	if (bOnlineMode && !bWasOnlineMode && Now >= NextBlockRequest)
 	{
@@ -312,10 +311,10 @@ void FMCSocialManager::Tick()
 	if (!bListEnabled) return;
 	if (Now >= NextTick) // runBackgroundTick, once a second
 	{
-		NextTick = Now + 1.0; const double Foreground = FriendsPoll > 0 ? FriendsPoll : 60.0, Every = GMCMenuFriends.bOpen ? Foreground : Foreground * 5.0; // getUpdateIntervalNanos (:71-75)
+		NextTick = Now + 1.0; const double Foreground = FriendsPoll > 0 ? FriendsPoll : 60.0, Every = GMCMenuFriends.bOpen ? Foreground : Foreground * 5.0;
 		if (!bUpdating && (LastUpdate == 0 || Now - LastUpdate >= Every)) RunUpdate();
 	}
-	if (Latest.Friends.Num() && Now - LastPresencePost >= 5.0) // PH.tick (:90-104)
+	if (Latest.Friends.Num() && Now - LastPresencePost >= 5.0)
 	{
 		const EMCPresence P = PublicPresence(); if (!bPosted || P != LastPosted || Now - LastPresencePost >= (PresencePoll > 0 ? PresencePoll : 300.0)) { LastPresencePost = Now; LastPosted = P; bPosted = true; PostPresence(P, true); }
 	}

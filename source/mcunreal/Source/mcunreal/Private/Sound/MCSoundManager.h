@@ -9,7 +9,7 @@
 class UMCConnection;
 struct FMCEntityRecord;
 
-struct FMCBlockSounds // BlockSoundSet + the per-state facts of Tools/java/DumpBlockSounds.java
+struct FMCBlockSounds
 {
 	float Volume = 1.0f, Pitch = 1.0f;
 	FString Break, Step, Place, Hit, Fall; // empty = none
@@ -27,10 +27,10 @@ const FMCBlockSounds& MCBlockSound_Set(uint32 StateId);
 namespace MCSoundManager
 {
 	// --- the basic calls ---
-	void Play(const FString& Event, EMCSoundSource Source, const FVector& Pos, float Volume = 1.0f, float Pitch = 1.0f, bool bDistanceDelay = false); // ClientLevel.playLocalSound
-	void PlayPlayer(const FString& Event, float Volume = 1.0f, float Pitch = 1.0f); // LocalPlayer.playSound
-	void PlayUi(const FString& Event = TEXT("ui.button.click"), float Pitch = 1.0f, float Volume = 0.25f); // SimpleSoundInstance.forUI
-	void PreviewVolume(const FString& Category, float Volume);      // SoundPreviewHandler.preview: a sample while a volume slider moves
+	void Play(const FString& Event, EMCSoundSource Source, const FVector& Pos, float Volume = 1.0f, float Pitch = 1.0f, bool bDistanceDelay = false);
+	void PlayPlayer(const FString& Event, float Volume = 1.0f, float Pitch = 1.0f);
+	void PlayUi(const FString& Event = TEXT("ui.button.click"), float Pitch = 1.0f, float Volume = 0.25f);
+	void PreviewVolume(const FString& Category, float Volume);
 	void PlayOnEntity(int32 Eid, const FString& Event, EMCSoundSource Source, float Volume, float Pitch, int64 Seed); // EntityBoundSoundInstance
 
 	// --- packets (Net/MCConnection.cpp) ---
@@ -45,6 +45,10 @@ namespace MCSoundManager
 
 	// --- the own player's actions (Player/MCActions.cpp) ---
 	void BlockBreak(const FIntVector& At, uint32 State);
+	void BlockHit(const FIntVector& At, uint32 State);
+	void PlayInHead(const FString& Event, float Volume, float Pitch);                       // from no direction
+	void PlayFromAfar(const FString& Event, EMCSoundSource Source, const FVector& From, float Volume);
+	void StartJukebox(const FIntVector& At, int32 SongId); void EndJukebox(const FIntVector& At);
 	void BlockPlace(const FIntVector& At, uint32 State);
 	bool BlockUse(const FIntVector& At, uint32 State);              // doors, buttons, levers ... that the client predicts
 	void ExpectPlacement(const FIntVector& Clicked, int32 Face, const FString& Event = FString()); // Event: instead of the block's own place sound
@@ -57,5 +61,5 @@ namespace MCSoundManager
 
 	float Rand();                                                   // level.random.nextFloat()
 	float RandPitch(float Range = 0.2f);                            // (nextFloat - nextFloat) * Range + 1
-	EMCSoundSource SourceOf(const FString& EntityType);             // Entity.getSoundSource
+	EMCSoundSource SourceOf(const FString& EntityType);
 }

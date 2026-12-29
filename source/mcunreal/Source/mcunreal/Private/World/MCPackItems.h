@@ -18,7 +18,7 @@ struct FMCPackComps // the components of a stack that only item definitions read
 	bool bConsume = false; float ConsumeSeconds = 1.6f; int32 ConsumeAnim = 1; // CONSUMABLE: ItemUseAnimation id
 	int32 AttackType = -1, AttackTicks = 6, InteractType = -1, InteractTicks = 6; bool bBlocks = false; // ATTACK_ANIMATION, INTERACT_ANIMATION, BLOCKS_ATTACKS
 	TMap<FString, int32> Enchants, Stored; TMap<FString, FString> Values; // enchantment -> level; the simple components as text, for "component" cases
-	struct FToolRule { FString Tag; TArray<int32> Blocks; float Speed = -1.0f; int32 Correct = -1; }; TArray<FToolRule> ToolRules; float ToolSpeed = 1.0f; bool bToolCreative = true; // TOOL (Tool.java:17), when "tool" is in Has; -1: the rule says nothing about it
+	struct FToolRule { FString Tag; TArray<int32> Blocks; float Speed = -1.0f; int32 Correct = -1; }; TArray<FToolRule> ToolRules; float ToolSpeed = 1.0f; bool bToolCreative = true;
 	TArray<FString> Has, Gone;                                           // component names added / removed by the patch
 };
 
@@ -43,7 +43,7 @@ bool MCPackItem_Active(const TSharedPtr<FMCPackComps>& Comps);
 bool MCPackItem_Resolve(const FMCPackItemState& S, const FMCItemTints* Tint, EMCItemContext Ctx, TArray<FMCPackItemLayer>& Out, uint32* Hash = nullptr);
 // The state of an item without its stack (view ids "bow@2" give their item).
 FMCPackItemState MCPackItem_Default(int32 ViewId);
-bool MCPackItem_Oversized(int32 ViewId, const FMCItemTints* Tint); // ClientItem.Properties.oversizedInGui of the definition the stack uses
+bool MCPackItem_Oversized(int32 ViewId, const FMCItemTints* Tint);
 bool MCPackItem_Picture(const FString& Name, int32& W, int32& H, TArray<uint8>& BGRA); // "item/apple" or "ns:item/apple": the pack's picture, else the game's; unknown = the missing checker
 void MCPackItems_Clear();
 FString MCPackItem_EquipAsset(const struct FMCEquipItem& It); // the equipment asset of the stack: its own component, else the item's ("" = none)

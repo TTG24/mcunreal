@@ -1,66 +1,40 @@
-// Draws one entity of the world: living creatures (MCEntityRender), things like boats and arrows (FMCThingVisual) and dropped items, with name tag, leash and shadow.
+// MCEntityActor.h: a creature, a thing or a dropped item in the world. It holds the meshes; what is in them comes from FMCLivingVisual, FMCThingVisual or the item models.
 #pragma once
-
 #include "CoreMinimal.h"
-#include "GameFramework/Actor.h"
 #include "Entity/MCEntityRender.h"
+#include "GameFramework/Actor.h"
 #include "World/MCItemModels.h"
 #include "MCEntityActor.generated.h"
 
 class UProceduralMeshComponent;
-void MCItemEntity_Emit(int32 ItemId, int32 Count, float Age, float Offs, const FVector2D& Light, FMCPose Pose, FMCItemMeshes& Out, const FMCItemTints* Tint = nullptr); // a dropped stack; Pose at its position; Tint = the stack's item tints
+
+void MCItemEntity_Emit(int32 ItemId, int32 Count, float Age, float Offs, const FVector2D& Light, FMCPose Pose, FMCItemMeshes& Out, const FMCItemTints* Tint = nullptr, int32 Damage = 0); // a dropped item that turns and bobs; several of them lie in a pile
+const struct FMCPhysWorld& MCEntity_World(); // the blocks that the server sent
+int32 MCEntity_ShownCount();                 // how many were drawn in the last frame
 
 UCLASS()
 class AMCEntityActor : public AActor
 {
 	GENERATED_BODY()
-
 public:
 	AMCEntityActor();
+	void InitEntity(int32 InEid, const FString& InTypeName);
+	void MoveItem(const FVector& At); void SetItemStack(int32 Id, int32 Count) { ItemId = Id; ItemCount = Count; } // for dropped items
+	void TickVisual(const FMCEntityRecord& R); void DrawFrame(float Partial);
+	FVector Place(const FMCEntityRecord& R, float Pt) const; bool HasVisual() const { return Visual.IsValid() || Thing.IsValid(); } FMCLivingVisual* GetVisual() const { return Visual.Get(); }
 
-	void InitEntity(int32 InEid, const FString& InTypeName); // picks what draws the type ("minecraft:pig" or "pig")
-	void MoveItem(const FVector& MCPos);                     // once a tick, dropped items only: where it is now, in blocks
-
-	// P4F item entity: item wire id (Items.java declaration order, e.g. diamond 1035) +
-	// stack count. ItemId <= 0 -> box-model rendering. Rendered as a spinning/bobbing
-	// 0.25-block sprite card from the mcitems atlas bake (Content/MCUnreal/Textures/entity/
-	// items.raw), rects from Generated/MCItemIcons.generated.h GItemIcons[].
-	void SetItemStack(int32 InItemId, int32 InCount);
-
-	// Living entities with an exported model: 20 Hz state, then one mesh per frame. Dropped items: MoveItem and DrawItem.
-	void TickVisual(const FMCEntityRecord& R);
-	void DrawFrame(float Partial);
-	bool HasVisual() const { return Visual.IsValid() || Thing.IsValid(); }
-	FMCLivingVisual* GetVisual() const { return Visual.Get(); } // Q185: the mount portrait emits through this (card Q185)
-	TSharedPtr<struct FMCThingVisual> Thing; // boats, minecarts, TNT, falling blocks, projectiles, experience orbs
-	TUniquePtr<FMCLivingVisual> Visual;
-	FVector LastDrawn = FVector::ZeroVector;
-
-	int32 Eid = INDEX_NONE;
-	FString ShortType; // the type without "minecraft:", kept so that no frame has to work it out again
+	TSharedPtr<struct FMCThingVisual> Thing; TUniquePtr<FMCLivingVisual> Visual; // one of them, or none for an item
+	FVector LastDrawn = FVector::ZeroVector; int32 Eid = INDEX_NONE; FString ShortType;
 
 private:
-	bool ShouldRender(const FMCEntityRecord& R, float Partial, const struct FMCCullFrustum& Cull) const; // EntityRenderer.shouldRender with every override
-public:
-	FVector LerpAt(const FMCEntityRecord& R, float Partial) const; // the interpolated position the frame draws
-private:
-	void DrawThing(float Partial);
-	bool HideBox(const FMCEntityRecord& R, float Partial, FVector& Lo, FVector& Hi) const; // for MCHidden
-	void Shadow(const FVector& At, float Radius, float Strength, FMCItemMeshes& Out) const;
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MaskComp = nullptr; // a boat's water mask
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TagComp = nullptr; // name tag quads, created on first use like MaskComp
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> LeashComp = nullptr; // leash ribbon, one section of MCWorldTextureMaterial("misc/white")
-	int32 TagSections = 0;
-	void DrawNameTag(const FMCEntityRecord& R, const FVector& At, float YRot); // EntityRenderer.shouldShowName gate + MCNameTag_Mesh
-	void DrawLeash(const FMCEntityRecord& R, const FVector& At, float YRot, float Partial); // MCDecal_LeashStates + MCDecal_Leash ribbon
-	void DrawItem(float Partial); // dropped item with its real model
-	FVector ItemPos = FVector::ZeroVector, ItemPosO = FVector::ZeroVector; bool bItemPlaced = false; int32 ItemSections = 0;
+	bool Shows(const FMCEntityRecord& R, float Pt) const; bool Covered(const FMCEntityRecord& R, float Pt) const; void SetShown(bool bShow); // Covered: it stands behind something solid
+	void DrawThing(const FMCEntityRecord& R, float Pt); void DrawItem(const FMCEntityRecord* R, float Pt); void DrawFlames(const FMCItemMeshes& M); void DrawOutline(const FMCEntityRecord& R); void DrawNameTag(const FMCEntityRecord& R, const FVector& At, float YRot); void DrawLeash(const FMCEntityRecord& R, const FVector& At, float YRot, float Pt); // DrawNameTag: MCEntityTag.cpp
+	void Shadow(const FVector& At, float Radius, float Strength, FMCItemMeshes& Out) const; UProceduralMeshComponent* MakePart(int32 Order = 0);
 
-	UPROPERTY()
-	TObjectPtr<UProceduralMeshComponent> MeshComp = nullptr;
-
-	int32 ItemStackId = 0;
-	int32 ItemStackCount = 0;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MeshComp = nullptr;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> FlameComp = nullptr;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MaskComp = nullptr; // keeps the water out of boats
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TagComp = nullptr;
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> LeashComp = nullptr;
+	int32 TagSections = 0, ItemSections = 0, ItemId = 0, ItemCount = 0; FVector ItemPos = FVector::ZeroVector, ItemPosO = FVector::ZeroVector; bool bItemPlaced = false;
 };
-
-int32 MCEntity_ShownCount(); // LevelRenderState.lastEntityRenderStateCount: the entities drawn in the last whole frame, without the own body

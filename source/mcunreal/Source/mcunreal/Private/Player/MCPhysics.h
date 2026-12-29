@@ -1,56 +1,35 @@
-// Vanilla 26.4 local-player physics: a port of LocalPlayer.aiStep / Player.travel / LivingEntity.travel* /
-// Entity.move,collide / EntityFluidInteraction on the exact block shapes dumped by Tools/java/DumpPhysics.java.
-// Runs once per 20 Hz client tick. No UE world access: blocks come through FMCPhysWorld.
+// Blocks as something to bump into, and the body of the own player. Positions are blocks, speeds are blocks a tick; 20 ticks a second, game thread.
 #pragma once
-
 #include "CoreMinimal.h"
 
-// VoxelShape as the game holds it: grid coordinates per axis plus one full-bit per cell.
-struct FMCVoxelShape
+struct FMCVoxelShape // boxes on a small grid: C are the cuts along each axis, Bits says which cells are full
 {
-	TArray<double> C[3];
-	TArray<uint8> Bits;
-
+	TArray<double> C[3]; TArray<uint8> Bits;
 	bool IsEmpty() const { return C[0].Num() < 2; }
 	bool IsFull(int32 X, int32 Y, int32 Z) const
 	{
-		const int32 NX = C[0].Num() - 1, NY = C[1].Num() - 1, NZ = C[2].Num() - 1;
-		if (X < 0 || Y < 0 || Z < 0 || X >= NX || Y >= NY || Z >= NZ) return false;
-		const int32 I = (X * NY + Y) * NZ + Z;
-		return (Bits[I >> 3] >> (I & 7)) & 1;
+		const int32 Nx = C[0].Num() - 1, Ny = C[1].Num() - 1, Nz = C[2].Num() - 1; if (X < 0 || Y < 0 || Z < 0 || X >= Nx || Y >= Ny || Z >= Nz) return false; const int32 I = (X * Ny + Y) * Nz + Z; return Bits[I >> 3] >> (I & 7) & 1;
 	}
 	static FMCVoxelShape Box(double X0, double Y0, double Z0, double X1, double Y1, double Z1);
 };
 
 enum EMCPhysFlags : uint32
 {
-	MCPHYS_CLIMBABLE = 1, MCPHYS_FENCE = 2, MCPHYS_WALL = 4, MCPHYS_FENCE_GATE = 8, MCPHYS_BLOCKS_FLUID_FLOW = 16,
-	MCPHYS_GLIDE_THROUGH = 32, MCPHYS_SUPPRESS_BOUNCE = 64, MCPHYS_SUFFOCATING = 128, MCPHYS_AIR = 256,
-	MCPHYS_LARGE_COLLISION = 512, MCPHYS_ICE_BLOCK = 1024, MCPHYS_COLLISION_OFFSET = 2048, MCPHYS_OUTLINE_OFFSET = 4096,
-	MCPHYS_STURDY_SHIFT = 16 // bit 16 + Direction ordinal (down, up, north, south, west, east)
+	MCPHYS_CLIMBABLE = 1, MCPHYS_FENCE = 2, MCPHYS_WALL = 4, MCPHYS_FENCE_GATE = 8, MCPHYS_BLOCKS_FLUID_FLOW = 16, MCPHYS_GLIDE_THROUGH = 32, MCPHYS_SUPPRESS_BOUNCE = 64, MCPHYS_SUFFOCATING = 128, MCPHYS_AIR = 256,
+	MCPHYS_LARGE_COLLISION = 512, MCPHYS_ICE_BLOCK = 1024, MCPHYS_COLLISION_OFFSET = 2048, MCPHYS_OUTLINE_OFFSET = 4096, MCPHYS_STURDY_SHIFT = 16 // from bit 16: which sides are whole: down, up, north, south, west, east
 };
-
-enum EMCPhysSpecial : uint8
-{
-	MCSP_NONE, MCSP_COBWEB, MCSP_BERRY_BUSH, MCSP_POWDER_SNOW, MCSP_HONEY, MCSP_BUBBLE_UP, MCSP_BUBBLE_DOWN, MCSP_SLIME,
-	MCSP_LADDER, MCSP_SCAFFOLDING, MCSP_SCAFFOLDING_BOTTOM, MCSP_WATER_BLOCK, MCSP_MOVING_PISTON, MCSP_OPEN_TRAPDOOR
-};
+enum EMCPhysSpecial : uint8 { MCSP_NONE, MCSP_COBWEB, MCSP_BERRY_BUSH, MCSP_POWDER_SNOW, MCSP_HONEY, MCSP_BUBBLE_UP, MCSP_BUBBLE_DOWN, MCSP_SLIME, MCSP_LADDER, MCSP_SCAFFOLDING, MCSP_SCAFFOLDING_BOTTOM, MCSP_WATER_BLOCK, MCSP_MOVING_PISTON, MCSP_OPEN_TRAPDOOR };
 
 struct FMCPhysState
 {
-	uint16 Collision = 0, Outline = 0;
-	float Friction = 0.6f, SpeedFactor = 1.0f, JumpFactor = 1.0f, Bounce = 0.0f;
-	uint32 Flags = 0;
-	uint8 Fluid = 0;   // 0 none, 1 water, 2 lava
-	uint8 Amount = 0;  // 1..8
-	uint8 Falling = 0, Special = 0, Facing = 0, OffsetType = 0; // offset: 0 none, 1 XZ, 2 XYZ
-	float MaxOffset = 0.25f;
+	uint16 Collision = 0, Outline = 0; float Friction = 0.6f, SpeedFactor = 1, JumpFactor = 1, Bounce = 0; uint32 Flags = 0;
+	uint8 Fluid = 0, Amount = 0, Falling = 0;                                  // 1 water, 2 lava; 1 to 8
+	uint8 Special = 0, Facing = 0, OffsetType = 0; float MaxOffset = 0.25f; // OffsetType: 1 stands a little beside its place, 2 also deeper
 	bool Has(uint32 F) const { return (Flags & F) != 0; }
-	bool Sturdy(int32 Dir) const { return (Flags >> (MCPHYS_STURDY_SHIFT + Dir)) & 1; }
+	bool Sturdy(int32 Side) const { return Flags >> (MCPHYS_STURDY_SHIFT + Side) & 1; }
 };
 
-// Content/MCUnreal/Data/mcphysics.bin, loaded once on first use (game thread).
-class FMCPhysicsData
+class FMCPhysicsData // from Content/MCUnreal/Data/mcphysics.bin, read when it is first needed
 {
 public:
 	static const FMCPhysicsData& Get();
@@ -58,187 +37,81 @@ public:
 	const FMCPhysState& State(uint32 Id) const { return States.IsValidIndex((int32)Id) ? States[Id] : Air; }
 	const FMCVoxelShape& Shape(int32 I) const { return Shapes[I]; }
 	const FMCVoxelShape& Outline(uint32 Id) const { return Shapes.IsValidIndex(State(Id).Outline) ? Shapes[State(Id).Outline] : Empty; }
-	// BlockBehaviour.OffsetFunction for position-dependent shapes (bamboo, dripstone, flowers).
-	static FVector ShapeOffset(const FMCPhysState& S, int32 X, int32 Z);
-
+	static FVector ShapeOffset(const FMCPhysState& S, int32 X, int32 Z); // how far flowers, bamboo and the like stand beside the middle of their place
 	FMCVoxelShape Empty, Cube, PowderSnowFalling, ScaffoldStable, ScaffoldUnstableBottom;
-
 private:
-	void Load();
-	TArray<FMCVoxelShape> Shapes;
-	TArray<FMCPhysState> States;
-	FMCPhysState Air;
+	void Load(); TArray<FMCVoxelShape> Shapes; TArray<FMCPhysState> States; FMCPhysState Air;
 };
 
 struct FMCPhysWorld
 {
-	TFunction<uint32(int32, int32, int32)> GetState;
-	TFunction<bool(int32, int32)> IsChunkLoaded; // chunk coordinates
-	int32 MinY = -64;
-	bool bFastLava = false; // EnvironmentAttributes.FAST_LAVA (nether)
-	TArray<struct FMCVoxelShape> Solids, Border; double BorderDistance = 1.0e30; // MCSolids_Fill: solid entities near the player, the outside of the world border
+	TFunction<uint32(int32, int32, int32)> GetState; TFunction<bool(int32, int32)> IsChunkLoaded; int32 MinY = -64; bool bFastLava = false; // bFastLava: runs as fast as in the nether
+	TArray<FMCVoxelShape> Solids, Border; double BorderDistance = 1e30; // boats and shulkers close by, and the outside of the world border
 };
 
-// BlockGetter.clip(ClipContext OUTLINE, fluid NONE).
-struct FMCOutlineHit
+struct FMCOutlineHit { bool bHit = false, bInside = false; int32 X = 0, Y = 0, Z = 0, Face = 1; FVector Location = FVector::ZeroVector; };
+FMCOutlineHit MCPhys_ClipOutline(const FMCPhysWorld& W, const FVector& From, const FVector& To, int32 Mode = 0); // the first block on a line; Mode 0: by its outline, 1: by what blocks the view, 2: by what one bumps into
+
+struct FMCVisitor { double Feet = 0, Fell = 0; bool bSneaks = false, bSoftBoots = false, bThings = true, bBorder = true, bOnlySolid = false; }; // for blocks that are solid only for some; bThings: boats and shulkers count too; bOnlySolid: only blocks one cannot breathe in
+struct FMCFoothold // the block that carries a body
 {
-	bool bHit = false, bInside = false;
-	int32 X = 0, Y = 0, Z = 0;
-	int32 Face = 1; // Direction ordinal
-	FVector Location = FVector::ZeroVector;
+	bool bHas = false, bFloats = false; FIntVector Block = FIntVector::ZeroValue; // bFloats: it stands on something that is no block
+	void Find(const FMCPhysWorld& W, const FBox3d& Box, const FVector& Pos, bool bStands, const FVector& Moved, const FMCVisitor& Who);
+	FIntVector Below(const FMCPhysWorld& W, const FVector& Pos, float Down) const; // the block so far below the feet
 };
-FMCOutlineHit MCPhys_ClipOutline(const FMCPhysWorld& W, const FVector& From, const FVector& To, int32 Mode = 0); // 0 the outline, 1 = ClipContext.Block.VISUAL (the third person camera), 2 the collision shape
 
 struct FMCKeys
 {
 	bool bForward = false, bBack = false, bLeft = false, bRight = false, bJump = false, bShift = false, bSprint = false;
-	uint8 Packed() const // Input.STREAM_CODEC
-	{
-		return uint8((bForward ? 1 : 0) | (bBack ? 2 : 0) | (bLeft ? 4 : 0) | (bRight ? 8 : 0) | (bJump ? 16 : 0) | (bShift ? 32 : 0) | (bSprint ? 64 : 0));
-	}
+	uint8 Packed() const { uint8 B = 0; int32 I = 0; for (const bool b : { bForward, bBack, bLeft, bRight, bJump, bShift, bSprint }) B |= b << I++; return B; } // as the server reads it
+	FVector2f Way() const { const FVector2f V((float)bLeft - (float)bRight, (float)bForward - (float)bBack); return V.GetSafeNormal(); } // left, ahead
 };
 
-enum class EMCPose : uint8 { Standing, Crouching, Swimming, FallFlying, Sleeping, SpinAttack }; // Pose.java ordinals 0-5; Sleeping (SLEEPING) and SpinAttack (SPIN_ATTACK) added for getDesiredPose (Player.java:371-383)
+enum class EMCPose : uint8 { Standing, Crouching, Swimming, FallFlying, Sleeping, SpinAttack };
 
 class FMCPlayerPhysics
 {
 public:
-	// --- state shared with the network layer and the camera ---
-	FVector Pos = FVector::ZeroVector, PrevPos = FVector::ZeroVector; // feet; FVector is double
-	FVector Delta = FVector::ZeroVector;                               // deltaMovement, blocks per tick
-	float YRot = 0.0f, XRot = 0.0f;
-	bool bValid = false;
-	bool bOnGround = false, bHorizontalCollision = false;
-	bool bSprinting = false, bSwimming = false, bCrouching = false, bFallFlying = false;
-	EMCPose Pose = EMCPose::Standing;
-	float CamEye = 1.62f, PrevCamEye = 1.62f; // Camera.tick: eyeHeight += (target - eyeHeight) * 0.5
-	float WalkDist = 0.0f, PrevWalkDist = 0.0f, Bob = 0.0f, PrevBob = 0.0f; // view bobbing
-	float FovMod = 1.0f, PrevFovMod = 1.0f; // Camera.tickFov
-	bool bLookFromServer = false; // YRot/XRot were set by a packet; the controller adopts them
-	int32 CameraEntityId = 0;     // SET_CAMERA (0x60) camera entity id, 0 = the player (ClientPacketListener.java:1746-1752)
-	double FallDistance = 0.0;
-	bool bEyeInWater = false, bEyeInLava = false, bInWater = false;
+	FVector Pos = FVector::ZeroVector, PrevPos = FVector::ZeroVector, Delta = FVector::ZeroVector; float YRot = 0, XRot = 0; // Pos: its feet
+	bool bValid = false, bOnGround = false, bHorizontalCollision = false, bSprinting = false, bSwimming = false, bCrouching = false, bFallFlying = false, bEyeInWater = false, bEyeInLava = false, bInWater = false; EMCPose Pose = EMCPose::Standing; double FallDistance = 0;
+	float CamEye = 1.62f, PrevCamEye = 1.62f, WalkDist = 0, PrevWalkDist = 0, Bob = 0, PrevBob = 0, FovMod = 1, PrevFovMod = 1; // for the camera
+	bool bLookFromServer = false; int32 CameraEntityId = 0; // the server turned the head; whose eyes we look through, 0: our own
 
-	// --- inputs owned by the server / other systems ---
-	bool bMayFly = false, bFlying = false, bSpectator = false, bDead = false, bUsingItem = false, bLeatherBoots = false;
-	bool bPassenger = false; // isPassenger, one gate of LivingEntity.canGlide (:3185); controller pushes bRiding || Self.Vehicle != 0
-	bool bSleeping = false; // isSleeping, synced metadata key 14 (GMCHud.bSleeping, MCHud.cpp:603); Player.java:873-875 isImmobile, LocalPlayer.java:778-782 crouch gate
-	bool bUseCanSprint = false; // isSlowDueToUsingItem half 1: the used item's USE_EFFECTS.canSprint (UseEffects.java:10 DEFAULT false; Item.java:570 spear family true); controller sets each tick
-	float UseSpeedMultiplier = 0.2f; // USE_EFFECTS.speedMultiplier (UseEffects.java:10 default 0.2F; spears 1.0F Item.java:570), read at LocalPlayer.java:575-577 / LivingEntity.aiStep :3075
-	int32 ChestItemId = -1, ChestItemDamage = 0, ChestItemMaxDamage = 0; // chest armor slot stack for canGlideUsing (LivingEntity.java:4038-4045)
-	int32 FoodLevel = 20;
-	float AbilityFlySpeed = 0.05f;
-	double AttrMovementSpeed = 0.1;     // server value without the client's own sprint modifier
-	double AttrAttackSpeed = 4.0;       // Attributes.ATTACK_SPEED synced value, default 4.0 (Attributes.java:9,19-20): Player.java:1799 delay = 1.0/value*20
-	double AttrSneakingSpeed = 0.3, AttrStepHeight = 0.6, AttrGravity = 0.08, AttrJumpStrength = 0.42;
-	double AttrWaterEfficiency = 0.0, AttrMovementEfficiency = 0.0, AttrFrictionModifier = 1.0, AttrAirDragModifier = 1.0;
-	double AttrSafeFall = 3.0, AttrFallDamageMult = 1.0;
-	double AttrMiningEfficiency = 0.0, AttrBlockBreakSpeed = 1.0, AttrSubmergedMining = 0.2, AttrBlockRange = 4.5, AttrEntityRange = 3.0; // used by MCActions
-	double AttrScale = 1.0; // Attributes.SCALE (id 30, default 1.0, range 0.0625..16 Attributes.java:89-91): LivingEntity.getScale (:546-549) scales the pose dimensions
-	int32 Haste = -1, MiningFatigue = -1, ConduitPower = -1;
-	int32 JumpBoost = -1, SlowFalling = -1, Levitation = -1, DolphinsGrace = -1, Blindness = -1, Weaving = -1; // amplifier or -1
+	// set by the server and the rest of the game
+	bool bMayFly = false, bFlying = false, bSpectator = false, bDead = false, bUsingItem = false, bLeatherBoots = false, bPassenger = false, bSleeping = false;
+	bool bUseCanSprint = false; float UseSpeedMultiplier = 0.2f; // while the used item is used
+	int32 ChestItemId = -1, ChestItemDamage = 0, ChestItemMaxDamage = 0, FoodLevel = 20; float AbilityFlySpeed = 0.05f;
+	double AttrMovementSpeed = 0.1, AttrAttackSpeed = 4, AttrSneakingSpeed = 0.3, AttrStepHeight = 0.6, AttrGravity = 0.08, AttrJumpStrength = 0.42, AttrWaterEfficiency = 0, AttrMovementEfficiency = 0, AttrFrictionModifier = 1, AttrAirDragModifier = 1; // AttrMovementSpeed: without what sprinting adds
+	double AttrSafeFall = 3, AttrFallDamageMult = 1, AttrMiningEfficiency = 0, AttrBlockBreakSpeed = 1, AttrSubmergedMining = 0.2, AttrBlockRange = 4.5, AttrEntityRange = 3, AttrScale = 1;
+	int32 Haste = -1, MiningFatigue = -1, ConduitPower = -1, JumpBoost = -1, SlowFalling = -1, Levitation = -1, DolphinsGrace = -1, Blindness = -1, Weaving = -1; // how strong an effect is, -1: none
 
-	// --- outputs for one tick, consumed by the caller ---
-	bool bAbilitiesChanged = false; // ServerboundPlayerAbilities due
-	bool bSendStartFallFlying = false; // ServerboundPlayerCommandPacket START_FALL_FLYING due (LocalPlayer.java:851-853)
-	// What the sound code plays for this tick (Entity.applyMovementEmissionAndPlaySound, checkFallDamage, doWaterSplashEffect).
-	struct FStepSound { FIntVector At; bool bSwim; float SwimSpeed; }; // swim: volume before the per-event factor is applied
-	TArray<FStepSound> StepSounds;
-	double LandedFall = 0.0; FIntVector LandedOn = FIntVector::ZeroValue; // fall distance when the player hit the ground, 0 = did not
-	float SplashSpeed = -1.0f;      // sqrt(dx2 * 0.2 + dy2 + dz2 * 0.2) on entering water, -1 = did not
+	// what one tick leaves for others to do
+	bool bAbilitiesChanged = false, bSendStartFallFlying = false;
+	struct FStepSound { FIntVector At; bool bSwim; float SwimSpeed; }; TArray<FStepSound> StepSounds; double LandedFall = 0; FIntVector LandedOn = FIntVector::ZeroValue; float SplashSpeed = -1; // LandedFall: 0: did not land; SplashSpeed: -1: did not fall into water
 
 	void Tick(const FMCKeys& Keys, const FMCPhysWorld& World);
-	void RideTick(); // in place of Tick while the player sits on something: what the camera interpolates
-	// Teleport / respawn placement. Keeps look and velocity unless given.
-	void PistonMove(FVector D, const FMCPhysWorld& World); // Entity.move(PISTON): a piston block pushes the player
-	void RiptideLaunch(float XD, float YD, float ZD, const FMCPhysWorld& World); // TridentItem.java:91-106 riptide branch: push + hop when onGround
-	void ShulkerPush(FVector D, const FMCPhysWorld& World); // Shulker.java:256-257: entity.move(MoverType.SHULKER, delta) on the pushed entity
-	bool IsPushable(const FMCPhysWorld& World); // LivingEntity.isPushable (:3346-3350), client branch: isAlive && !isSpectator && !onClimbable
-	void PushedBy(double PX, double PZ, const FMCPhysWorld& World); // Entity.push(Entity) (:1918-1947): the pusher standing at (PX, PZ) shoves this player
-	FBox3d Bounds() const { return Box(); }
-	static FVector CollideBox(const FMCPhysWorld& World, const FBox3d& B, const FVector& Move); // Entity.collideBoundingBox for a particle: blocks only, no step-up
+	void RideTick();                                               // instead of Tick while it sits on something
 	void Place(const FVector& NewPos, const FVector& NewDelta);
-	float EyeHeight() const;
-	float Height() const;
-	FVector CameraPos(float Partial) const;
-	// GameRenderer.bobView as camera-space offsets (blocks) and angles (degrees).
-	void ViewBob(float Partial, float& OutRight, float& OutUp, float& OutRoll, float& OutPitch) const;
+	void PistonMove(FVector D, const FMCPhysWorld& World);         // pushed by a block that a piston moves
+	void ShulkerPush(FVector D, const FMCPhysWorld& World);
+	void RiptideLaunch(float XD, float YD, float ZD, const FMCPhysWorld& World);
+	bool IsPushable(const FMCPhysWorld& World);
+	void PushedBy(double PX, double PZ, const FMCPhysWorld& World); // by somebody who stands there
+	FBox3d Bounds() const { return Box(); }
+	static FVector CollideBox(const FMCPhysWorld& World, const FBox3d& B, const FVector& Move); // how far any box gets
+	static FVector2f Square(FVector2f V);                          // diagonal steps are as fast as they feel
+	float EyeHeight() const; float Height() const; FVector CameraPos(float Partial) const;
+	void ViewBob(float Partial, float& OutRight, float& OutUp, float& OutRoll, float& OutPitch) const; // blocks and degrees
 
 private:
-	struct FCollider { const FMCVoxelShape* S; FVector Off; FIntVector Block; };
-	struct FTracker { bool bPresent = false; double Height = 0.0; bool bEyes = false; bool bTouched = false; double CurHeight = 0.0; FVector Current = FVector::ZeroVector; int32 Count = 0; };
+	const FMCPhysWorld* W = nullptr; FMCKeys K; FVector2f Wants = FVector2f::ZeroVector, Steps = FVector2f::ZeroVector; // Wants: what the keys say (left, ahead), Steps: what is left of it when sneaking or using something
+	FMCFoothold Foot; double WaterHigh = 0, LavaHigh = 0; bool bJumps = false, bUpDown = false, bLanded = false, bGrazes = false, bWasUnder = false, bInSnow = false, bWasInSnow = false, bTicked = false; // bGrazes: slides along a wall, which does not end a sprint
+	FVector Stuck = FVector::ZeroVector, Pistons = FVector::ZeroVector; // Stuck: how much cobwebs and the like let through; Pistons: pushed so far in this tick
+	int32 SprintTap = 0, FlyTap = 0, JumpRest = 0, HopTicks = 0; float Pace = 0.1f, Walked = 0, NextStep = 1; struct FWay { FVector From, To, Way; }; TArray<FWay> Ways; // Ways: the moves of this tick
 
-	const FMCPhysWorld* W = nullptr;
-	FMCKeys K;
-	FVector2f MoveVec = FVector2f::ZeroVector; // x = left impulse, y = forward impulse
-	float Xxa = 0.0f, Zza = 0.0f;
-	bool bJumping = false;
-	bool bVerticalCollision = false, bVerticalCollisionBelow = false, bMinorHorizontalCollision = false;
-	bool bWasUnderwater = false, bInPowderSnow = false, bWasInPowderSnow = false, bOnGroundNoBlocks = false;
-	bool bWasFallFlying = false; // LocalPlayer.java:171 wasFallFlying, refreshed every aiStep (:855)
-	bool bHasSupport = false; FIntVector Support = FIntVector::ZeroValue;
-	FVector StuckMul = FVector::ZeroVector;
-	int32 SprintTriggerTime = 0, JumpTriggerTime = 0, NoJumpDelay = 0, AutoJumpTime = 0; // LocalPlayer.java:170 autoJumpTime
-	float Speed = 0.1f;
-	FTracker Water, Lava;
-	float MoveDist = 0.0f, NextStep = 1.0f; bool bTicked = false;
-	void EmitSteps(const FVector& Moved);
-	FVector PistonDeltas = FVector::ZeroVector; // this tick, at most 0.51 per axis
-	struct FStep { FVector From, To, Orig; };
-	TArray<FStep> Steps;
-
-	const FMCPhysState& StateAt(int32 X, int32 Y, int32 Z) const;
-	const FMCPhysState& StateAt(const FIntVector& P) const { return StateAt(P.X, P.Y, P.Z); }
-	FIntVector BlockPosition() const;
-	FBox3d Box() const { return BoxFor(Pose, Pos); }
-	FBox3d BoxFor(EMCPose P, const FVector& At) const;
-	bool Fits(EMCPose P) const;
-	const FMCVoxelShape* CollisionShape(uint32 Id, const FIntVector& P, FVector& OutOff) const;
-	void Collect(const FBox3d& B, bool bOnlySuffocating, TArray<FCollider>& Out, bool bBlocksOnly = false, bool bNoBorder = false) const;
-	bool NoCollision(const FBox3d& B) const;
-	static double ClipAxis(int32 Axis, const FBox3d& Moving, const TArray<FCollider>& C, double Dist);
-	static FVector ClipShapes(const FVector& Move, const FBox3d& B, const TArray<FCollider>& C);
-	FVector Collide(const FVector& Move) const;
-
-	void UpdateFluids();
-	FVector FluidFlow(int32 X, int32 Y, int32 Z, const FMCPhysState& S) const;
-	double FluidHeight(int32 X, int32 Y, int32 Z, const FMCPhysState& S) const;
-	void UpdateSwimming();
-	void UpdatePose();
-	void AiStepLocal(const FMCKeys& NewKeys);
-	void AiStepLiving();
-	bool TryToStartFallFlying(); // Player.java:1448-1455
-	bool CanGlide() const; // Player.java:1413-1415 over LivingEntity.java:3184-3196
-	static bool CanGlideUsing(int32 ItemId, int32 Damage, int32 MaxDamage); // LivingEntity.java:4038-4045
-	void PushOutOf(double X, double Z);
-	bool SuffocatesAt(int32 X, int32 Y, int32 Z) const;
-	void Travel(FVector In);
-	void TravelLiving(const FVector& In);
-	void TravelInAir(const FVector& In);
-	void TravelInWater(const FVector& In, double Gravity, bool bFalling, double OldY);
-	void TravelInLava(const FVector& In, double Gravity, bool bFalling, double OldY);
-	void TravelFallFlying(const FVector& In);
-	void Move(FVector D, bool bPiston = false);
-	void UpdateAutoJump(float XA, float ZA); // LocalPlayer.updateAutoJump (:1011-1107), called from Move like LocalPlayer.move (:999)
-	bool CanAutoJump() const; // LocalPlayer.canAutoJump (:1126-1134)
-	float BlockJumpFactor() const; // Entity.getBlockJumpFactor (Entity.java:1104-1108)
-	void MoveRelative(float InSpeed, const FVector& In);
-	FVector BackOffFromEdge(const FVector& D) const;
-	bool CanFallAtLeast(double DX, double DZ, double MinHeight) const;
-	void Bounce(const FMCPhysState& Effect, bool bX, bool bZ, const FVector& Moved);
-	void CheckSupport(const FVector* Moved);
-	FIntVector OnPos(float Offset) const;
-	bool OnClimbable() const;
-	void EffectsFromBlocks();
-	void JumpFromGround();
-	void JumpOutOfFluid(double OldY);
-	FVector FluidFallingAdjusted(double Gravity, bool bFalling, const FVector& M) const;
-	double Gravity() const;
-	float FlyingSpeed() const;
-	double MaxSpeedAttr() const;
-	bool SprintPossible(bool bAllowShallow) const;
-	bool InLiquid() const { return Water.Height > 0.0 || Lava.Height > 0.0; }
+	FMCVisitor Visitor() const { FMCVisitor V; V.Feet = Pos.Y; V.Fell = FallDistance; V.bSneaks = K.bShift; V.bSoftBoots = bLeatherBoots; return V; }
+	const FMCPhysState& Here(double Up = 0) const; FBox3d Box() const { return BoxAs(Pose); } FBox3d BoxAs(EMCPose P) const; bool Fits(EMCPose P) const; FIntVector Under(float Down) const { return Foot.Below(*W, Pos, Down); } bool Climbs() const; bool Wades() const { return WaterHigh > 0 || LavaHigh > 0; }
+	void Soak(); void ChoosePose(); void Intend(const FMCKeys& Keys); void SqueezeOut(); bool MaySprint(bool bShallow) const; bool MayGlide() const; void Live(); void Leap(); void Travel(); void Walk(); void Swim(); void Glide();
+	void Move(FVector Way, bool bPiston = false); FVector HoldBack(FVector Way) const; void Sound(const FVector& Went); void HopAhead(const FVector& Went); void Touch(); double Pull() const; float InAir() const; double TopSpeed() const { return AttrMovementSpeed * (bSprinting ? 1.3 : 1.0); }
 };
-
-// The one local player. The connection feeds teleports, knockback, abilities and attributes into it.
 extern FMCPlayerPhysics GMCPlayer;

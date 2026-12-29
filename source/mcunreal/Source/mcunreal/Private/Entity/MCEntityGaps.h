@@ -1,4 +1,4 @@
-// Q201: the parts of the trident and wind charge renderers MCObjectVisual.cpp could not express inline.
+// What still has no picture or no sound among creatures and things, for the tests.
 #pragma once
 
 #include "Entity/MCModelDraw.h" // FMCPose, FMCModelMesh, MCModel_Emit

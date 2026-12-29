@@ -53,7 +53,6 @@ for k in order:
     b = b if isinstance(b, dict) else dict(left=b, top=b, right=b, bottom=b)
     p('B7H', kind, g.get('width', 0), g.get('height', 0), b['left'], b['top'], b['right'], b['bottom'], int(g.get('stretch_inner', False)))
     if a is None: p('H', 0); continue
-    # AnimationMetadataSection.calculateFrameSize: given sizes, else the shorter side for both
     fw, fh = a.get('width'), a.get('height'); side = min(w, h)
     if fw is None and fh is None: fw = fh = side
     elif fw is None: fw = w

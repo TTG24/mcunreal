@@ -16,7 +16,7 @@ namespace
 	struct FVisEntry { int32 Version = -1; TArray<uint64, TInlineAllocator<24>> Vis; TArray<bool, TInlineAllocator<24>> Done; };
 	TMap<int64, FVisEntry> GVis; TMap<FIntVector, FMCSectionNode> GNodes; FIntVector GCamSec(MAX_int32); uint64 GStamp = 0; bool GComplete = false; int32 GTotal = 0, GRadius = 0, GMinSec = 0, GNumSec = 0; double GLastRun = 0;
 
-	uint64 VisOf(const FMCSection& S) // VisGraph.resolve: bit A * 6 + B = face A sees face B
+	uint64 VisOf(const FMCSection& S)
 	{
 		static TArray<uint8> Solid; Solid.SetNumUninitialized(4096); int32 Num = 0; const FMCModelStore& M = FMCModelStore::Get();
 		for (int32 y = 0; y < 16; ++y) for (int32 z = 0; z < 16; ++z) for (int32 x = 0; x < 16; ++x) { const uint32 St = S.GetStateId(x, y, z); const bool b = St && (M.State(St).Flags & FMCRenderState::SolidRender); Solid[x | z << 4 | y << 8] = b; Num += b; }
@@ -35,7 +35,7 @@ namespace
 		}
 		return V;
 	}
-	bool InView(int32 DX, int32 DZ, int32 R) { const int64 X = FMath::Max(0, FMath::Abs(DX) - 1), Z = FMath::Max(0, FMath::Abs(DZ) - 1); return X * X + Z * Z < (int64)R * R; } // ChunkTrackingView.isInViewDistance
+	bool InView(int32 DX, int32 DZ, int32 R) { const int64 X = FMath::Max(0, FMath::Abs(DX) - 1), Z = FMath::Max(0, FMath::Abs(DZ) - 1); return X * X + Z * Z < (int64)R * R; }
 }
 
 int32 FMCViewPlanes::Test(const FVector& Lo, const FVector& Hi) const
@@ -49,13 +49,13 @@ int32 FMCViewPlanes::Test(const FVector& Lo, const FVector& Hi) const
 	return bIn ? 2 : 1;
 }
 
-bool FMCCullFrustum::IsVisible(const FVector& Lo, const FVector& Hi) const // FrustumIntersection.intersectAab: any part inside counts
+bool FMCCullFrustum::IsVisible(const FVector& Lo, const FVector& Hi) const
 {
 	const double FarSide = (FVector(Fwd.X > 0 ? Hi.X : Lo.X, Fwd.Y > 0 ? Hi.Y : Lo.Y, Fwd.Z > 0 ? Hi.Z : Lo.Z) - Eye) | Fwd, NearSide = (FVector(Fwd.X > 0 ? Lo.X : Hi.X, Fwd.Y > 0 ? Lo.Y : Hi.Y, Fwd.Z > 0 ? Lo.Z : Hi.Z) - Eye) | Fwd;
 	return FarSide >= Near && NearSide <= Far && Test(Lo, Hi) != 0;
 }
 
-bool FMCCullFrustum::HasPoint(const FVector& P) const // Frustum.pointInFrustum
+bool FMCCullFrustum::HasPoint(const FVector& P) const
 {
 	const FVector D = P - Eye; const double F = D | Fwd; if (F < Near || F > Far) return false;
 	for (const FVector& S : N) if ((D | S) < 0) return false;
@@ -66,13 +66,12 @@ const FMCCullFrustum& MCView_CullFrustum(const APlayerController* PC)
 {
 	static FMCCullFrustum V; static uint64 Frame = MAX_uint64; if (Frame == GFrameCounter || !PC || !PC->PlayerCameraManager) return V; Frame = GFrameCounter;
 	const APawn* Pawn = PC->GetPawn(); const FVector Cam = (Pawn ? Pawn->GetPawnViewLocation() : PC->PlayerCameraManager->GetCameraLocation()) / 100.0; V.Eye = FVector(Cam.X, Cam.Z, Cam.Y); // UpdateMcView has placed the pawn already; the camera manager follows at the end of the frame
-	// The camera manager holds the horizontal angle of a 16:9 picture (UpdateMcView); the vertical one is Java's. fovForCulling = max(fov, options.fov) (:200).
 	const double Vert = FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle() * 0.5)) * 9.0 / 16.0, Opt = FMath::Tan(FMath::DegreesToRadians((double)(int32)(GMCOptions.Get(TEXT("fov")) * 40.0 + 70.0) * 0.5));
 	int32 W = 1280, H = 720; PC->GetViewportSize(W, H); const double TV = FMath::Max(Vert, Opt), TH = TV * FMath::Max(1, W) / FMath::Max(1, H);
 	const double Y = FMath::DegreesToRadians((double)GMCHudViewY), P = FMath::DegreesToRadians((double)GMCHudViewX); // cameraState.yRot, xRot: without the view bobbing, like getViewRotationMatrix
 	V.Fwd = FVector(-FMath::Sin(Y) * FMath::Cos(P), -FMath::Sin(P), FMath::Cos(Y) * FMath::Cos(P)); const FVector Rt(-FMath::Cos(Y), 0, -FMath::Sin(Y)), Up(-FMath::Sin(Y) * FMath::Sin(P), FMath::Cos(P), FMath::Cos(Y) * FMath::Sin(P));
 	V.N[0] = (V.Fwd * TH + Rt).GetSafeNormal(); V.N[1] = (V.Fwd * TH - Rt).GetSafeNormal(); V.N[2] = (V.Fwd * TV + Up).GetSafeNormal(); V.N[3] = (V.Fwd * TV - Up).GetSafeNormal();
-	V.Far = FMath::Max(FMCEnvironment::Get().RenderDistance * 64.0, GMCOptions.Get(TEXT("cloudRange")) * 16.0); return V; // depthFar = max(render distance x 16 x 4, cloudRange x 16) (:93-94)
+	V.Far = FMath::Max(FMCEnvironment::Get().RenderDistance * 64.0, GMCOptions.Get(TEXT("cloudRange")) * 16.0); return V;
 }
 
 FMCViewPlanes MCDebug_ViewPlanes(const APlayerController* PC, const FVector& EyeMC) { FMCViewPlanes V = MCView_CullFrustum(PC); V.Eye = EyeMC; return V; }

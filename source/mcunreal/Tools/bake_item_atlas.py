@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""P4F — bake the item atlas to the entity .raw vertex-color format.
-
-Input:  Content/MCUnreal/Textures/mcitems.png   (512x2048 RGBA, imported atlas;
-        runtime UTexture2D sampling is black in -game per P4 E1 bisect #4, so the
-        item-entity billboard bakes CPU pixels exactly like entity mobs do).
-Output: Content/MCUnreal/Textures/entity/items.raw
-        Format identical to Tools/build_entity_textures.py: struct.pack("<II", w, h)
-        little-endian W/H header, then W*H RGBA8 rows top-to-bottom (PIL tobytes).
-        Consumed by MCEntityActor GetEntityTexBake("items") — same loader path.
-
-Item rects come from Source/mcunreal/Public/Generated/MCItemIcons.generated.h
-(GItemIcons[], atlas 512x2048); the C++ side indexes them directly, this tool
-only produces the pixel bake.
-
-Run: python Tools/bake_item_atlas.py   (needs PIL; plain python, NOT -I)
-"""
+"""Makes one of the files of the game."""
 import os
 import struct
 import sys

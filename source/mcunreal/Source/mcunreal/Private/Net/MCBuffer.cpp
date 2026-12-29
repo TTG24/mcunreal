@@ -1,9 +1,5 @@
 #include "MCBuffer.h"
 
-// NBT strings/names use DataOutput.writeUTF: fixed 2-byte big-endian length + modified UTF-8
-// (StringTag.java:76 output.writeUTF; NbtIo compound entries write their names the same way).
-// The protocol-level FMCReader::ReadUtf expects a VarInt length prefix (Utf8String.java:33-46
-// VarInt.write) — using it here desyncs every block-entity tag containing a string.
 static FString FMCNbt_ReadUtfShort(FMCReader& R)
 {
 	const int32 Len = (int32)R.ReadUShort();
@@ -37,7 +33,6 @@ static FString FMCNbt_ReadUtfShort(FMCReader& R)
 
 static bool FMCNbt_ReadPayload(FMCReader& R, FNbtTag& Out, ENbtType Type)
 {
-	// Broken data must not end the game: no count larger than what is left, no nesting deeper than NbtAccounter allows (512), no reading on at the end. The packet is then given up, as in Java.
 	static thread_local int32 Depth = 0; struct FDeeper { FDeeper() { ++Depth; } ~FDeeper() { --Depth; } } Deeper; if (Depth > 513) return false;
 	switch (Type)
 	{
@@ -71,7 +66,7 @@ static bool FMCNbt_ReadPayload(FMCReader& R, FNbtTag& Out, ENbtType Type)
 		{
 			TUniquePtr<FNbtTag> Elem = MakeUnique<FNbtTag>();
 			if (!FMCNbt_ReadPayload(R, *Elem, static_cast<ENbtType>(ElemType))) return false;
-			if (Elem->Type == ENbtType::Compound && Elem->Compound.Num() == 1) if (TUniquePtr<FNbtTag>* In = Elem->Compound.Find(FString())) if (In->IsValid()) { TUniquePtr<FNbtTag> V = MoveTemp(*In); Elem = MoveTemp(V); } // ListTag.tryUnwrap: a mixed list wraps its elements
+			if (Elem->Type == ENbtType::Compound && Elem->Compound.Num() == 1) if (TUniquePtr<FNbtTag>* In = Elem->Compound.Find(FString())) if (In->IsValid()) { TUniquePtr<FNbtTag> V = MoveTemp(*In); Elem = MoveTemp(V); }
 			Out.List[i] = MoveTemp(Elem);
 		}
 		return true;
@@ -84,10 +79,6 @@ static bool FMCNbt_ReadPayload(FMCReader& R, FNbtTag& Out, ENbtType Type)
 			if (R.Remaining() <= 0) return false;
 			const int8 TagType = R.ReadByte();
 			if (TagType == 0) break; // TAG_End
-			// CONT2 JOB 0a fix: NBT entry names are writeUTF and must be read into a LOCAL
-			// string BEFORE the payload. FMCNbt_ReadPayload for a String entry assigns
-			// Entry.Str, clobbering the name that was stored there (run: chest title
-			// {translate:"container.chest"} came out key="container.chest", value Str="").
 			FString Key = FMCNbt_ReadUtfShort(R);
 			FNbtTag Entry;
 			if (!FMCNbt_ReadPayload(R, Entry, static_cast<ENbtType>(TagType))) return false;
@@ -117,9 +108,6 @@ static bool FMCNbt_ReadPayload(FMCReader& R, FNbtTag& Out, ENbtType Type)
 
 bool FMCNbt_ReadTag(FMCReader& R, FNbtTag& Out, bool bRoot)
 {
-	// Network NBT via FriendlyByteBuf.readNbt -> NbtIo.readAnyTag:
-	//   [type byte][payload]  — NO top-level name field.
-	//   (type==0 => End/null. Compound entries carry their own keys, read inside FMCNbt_ReadPayload.)
 	const int8 TagType = R.ReadByte();
 	if (TagType == 0) { Out.Type = ENbtType::End; return true; }
 	Out.Type = static_cast<ENbtType>(TagType);
@@ -128,11 +116,6 @@ bool FMCNbt_ReadTag(FMCReader& R, FNbtTag& Out, bool bRoot)
 
 bool FMCNbt_ReadOptional(FMCReader& R, FNbtTag& Out)
 {
-	// writeAnyTag (NbtIo.java:150-155): the presence marker IS the tag type byte —
-	// 0 => absent (EndTag), else the payload follows with NO second type field.
-	// readAnyTag (NbtIo.java:145-148) reads it exactly once; reading it again here
-	// desynced every block-entity tag (observed on chunk (-33,15): compound entry
-	// "SpawnData" swallowed as root type, light stream left mid-NBT => LIGHTDESYNC).
 	const int8 TagType = R.ReadByte();
 	if (TagType == 0) { Out.Type = ENbtType::End; return true; }
 	Out.Type = static_cast<ENbtType>(TagType);

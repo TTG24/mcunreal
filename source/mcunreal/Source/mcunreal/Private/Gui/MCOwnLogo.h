@@ -1,5 +1,4 @@
-// MCOwnLogo.h: our own name where Java shows its logos. MCUnreal is not an official product and must not look like one: no Minecraft logo on the title and end screens, no Mojang Studios picture while loading
-// (Minecraft usage guidelines; e-mail of Mojang Enforcement, 2026-12-28). Letters of the game's font, no picture.
+// The logo of this game on the title page.
 #pragma once
 #include "CoreMinimal.h"
 #include "Gui/MCGuiOps.h"

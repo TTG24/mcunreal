@@ -1,10 +1,13 @@
-**Second build of 1.0.6**
+**New in 1.0.7**
 
-- How creatures move is now written by us. Before, that part was translated from Minecraft's code by a script. It was compared with Minecraft in thousands of situations and moves the same.
-- The shapes of creatures and blocks are no longer inside our program. They come only from your own copy of Minecraft.
-- Already on 1.0.6? The launcher offers this build once more under the same number.
+- **All parts of our code that followed Minecraft's own are written new, in C++ and with a design of our own.** That was most of the work of this version. The game should look and play as before. If something is different, please tell us.
+- Fixed: the game could crash when many enchanted things came into view.
+- Fixed: horse armour was sometimes black under a saddle.
+- Fixed: after a change of the resource pack, some menu pictures stayed the old ones.
+- Fixed: Tab and Enter on the title page could press "Quit Game" after coming back from the options.
+- The first start after the update takes a little longer, because the game prepares its files once more.
 
-**New in 1.0.6**
+**New in 1.0.6** (the version before)
 
 - **MCUnreal can only be played with an account that owns Minecraft: Java Edition.** The launcher asks Mojang before every start, and the game asks again itself. Without a yes there is no title screen, no singleplayer and no server. Playing without the internet is no longer possible: the check needs it at the start.
 - You play under the name of your account, never under another one.

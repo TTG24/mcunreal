@@ -1,7 +1,4 @@
-// MCReport.h: what the client remembers of the chat and how a player is reported to Mojang (26.4).
-// CL = c264/net/minecraft/client: multiplayer/chat/ChatLog, LoggedChatEvent, LoggedChatMessage, ChatTrustLevel, GuiMessageSource and
-// multiplayer/chat/report/ReportingContext, ReportEnvironment, Report, ChatReport, NameReport, SkinReport, ReportReason, ReportType, BanReason,
-// ChatReportContextBuilder, AbuseReportSender. The request body is authlib 13.0.85 services/request/AbuseReportRequest + minecraft/report/*.
+// What a report about a player holds, and how it is sent.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -14,15 +11,15 @@ struct FMCLoggedMessage // LoggedChatMessage.Player (bPlayer) with its PlayerCha
 {
 	bool bPlayer = false;
 	FGuid Sender; FString Name;                   // profile
-	int32 Index = 0; FGuid Session;               // SignedMessageLink; an unsigned message has index 0 and the nil session (SignedMessageLink.unsigned)
+	int32 Index = 0; FGuid Session;
 	int64 TimeMs = 0, Salt = 0;                   // SignedMessageBody
-	TArray<TArray<uint8>> Seen;                   // SignedMessageBody.lastSeen
-	FString Signed; TArray<uint8> Sig;            // SignedMessageBody.content; signature, empty = none
+	TArray<TArray<uint8>> Seen;
+	FString Signed; TArray<uint8> Sig;
 	uint8 Trust = 0;                              // ChatTrustLevel: 0 SECURE, 1 MODIFIED, 2 NOT_SECURE
-	FMCRichText Content;                          // toContentComponent (LoggedChatMessage.java Player and System)
+	FMCRichText Content;
 	bool CanReport(const FGuid& Id) const { return bPlayer && Sig.Num() > 0 && Sender == Id; } // hasSignatureFrom
-	bool Same(const FMCLoggedMessage& O) const;   // PlayerChatMessage.equals
-	bool IsDescendantOf(const FMCLoggedMessage& O) const { return Index > O.Index && Sender == O.Sender && Session == O.Session; } // SignedMessageLink.isDescendantOf
+	bool Same(const FMCLoggedMessage& O) const;
+	bool IsDescendantOf(const FMCLoggedMessage& O) const { return Index > O.Index && Sender == O.Sender && Session == O.Session; }
 	FMCRichText TimeText() const;                 // getTimeComponent: the short time of this computer's region, grey and italic
 	FMCRichText Heading() const;                  // toHeadingComponent
 	FString Narration() const;                    // toNarrationComponent
@@ -43,19 +40,19 @@ private:
 namespace MCReportLimits { constexpr int32 MaxComments = 1000, MaxReported = 4, MaxEvidence = 40, Leading = 9, Trailing = 0; } // AbuseReportLimits.DEFAULTS
 
 enum class EMCReportType : uint8 { Chat, Skin, Username }; // ReportType
-int32 MCReport_ReasonCount();                              // ReportReason.values()
+int32 MCReport_ReasonCount();
 FString MCReport_ReasonTitle(int32 Reason);
 FString MCReport_ReasonDescription(int32 Reason);
 bool MCReport_ReasonFits(int32 Reason, EMCReportType Type); // !getIncompatibleCategories(type).contains(reason)
-const TCHAR* MCReport_BanReasonKey(int32 Id);              // BanReason.byId(id).title() as a language key, null = none
+const TCHAR* MCReport_BanReasonKey(int32 Id);
 
 struct FMCReport // Report with its Builder; ChatReport, SkinReport and NameReport
 {
 	EMCReportType Type = EMCReportType::Chat;
 	FGuid Id; FDateTime Created; FGuid Player;    // reportId, createdAt, reportedProfileId
-	FString Name;                                 // NameReport.reportedName
+	FString Name;
 	FString Comments; int32 Reason = -1; bool bAttested = false;
-	TSet<int32> Messages;                         // ChatReport.reportedMessages, ids of the chat log
+	TSet<int32> Messages;
 	static FMCReport Make(EMCReportType Type, const FGuid& Player, const FString& Name);
 	void Toggle(int32 MessageId);                 // toggleReported
 	bool HasContent() const;
@@ -70,13 +67,13 @@ struct FMCReportEnvironment // ReportEnvironment.Server: null, ThirdParty(ip) or
 };
 
 struct FMCReportingContext { FMCReportEnvironment Environment; FMCChatLog Log; TOptional<FMCReport> Draft; bool HasDraftFor(const FGuid& Id) const { return Draft.IsSet() && Draft->Player == Id; } };
-FMCReportingContext& MCReport_Context();                      // Minecraft.getReportingContext
-void MCReport_UpdateEnvironment(const FMCReportEnvironment& E); // Minecraft.updateReportEnvironment: another environment starts a new log without a draft
-void MCReport_ThirdParty(const FString& Ip);                  // ReportEnvironment.thirdParty, ConnectScreen.startConnecting (:84)
-void MCReport_Local();                                        // ReportEnvironment.local, Minecraft.doWorldLoad (:2168)
-void MCReport_Realm(int64 RealmId, int32 Slot);               // ReportEnvironment.realm, RealmsConnect
+FMCReportingContext& MCReport_Context();
+void MCReport_UpdateEnvironment(const FMCReportEnvironment& E);
+void MCReport_ThirdParty(const FString& Ip);
+void MCReport_Local();
+void MCReport_Realm(int64 RealmId, int32 Slot);
 void MCReport_LoginFallback(const FString& HostPort, bool bOwnWorld); // at login: only when none of the three above ran for this connection
-extern TFunction<bool(const FGuid&)> GMCReportIsFriend;       // PlayerSocialManager.isFriend; unset = the friends list is not known, nobody is a friend
+extern TFunction<bool(const FGuid&)> GMCReportIsFriend;
 
 // ChatReportContextBuilder: which messages before a reported one belong to it.
 struct FMCReportCollector
@@ -91,9 +88,8 @@ private:
 	TArray<FOne> Active; int32 Leading;
 };
 
-bool MCReport_Enabled();                          // AbuseReportSender.isEnabled: signed in to a Minecraft account
+bool MCReport_Enabled();
 FString MCReport_Json(const FMCReport& R);        // the body of the request, from the current context
 struct FMCReportCall; // a running request
-// AbuseReportSender.send. Done runs on the game thread with the error text, empty = sent; never after MCReport_Cancel.
 TSharedPtr<FMCReportCall> MCReport_Send(const FMCReport& R, TFunction<void(const FString& Error)> Done);
 void MCReport_Cancel(TSharedPtr<FMCReportCall>& Call);

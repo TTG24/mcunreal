@@ -1,4 +1,3 @@
-// MCServerPinger.cpp — non-blocking Server List Ping port of c264 ServerStatusPinger.java.
 #include "Net/MCServerPinger.h"
 #include "Net/MCProtocol.h"
 #include "Net/MCBuffer.h"    // FMCWriter/FMCReader wire primitives
@@ -38,7 +37,6 @@ namespace
 		return -1;
 	}
 
-	// [VarInt frameLen][VarInt packetId][body]; frameLen covers the id varint + body (MCPing.cpp:66-73, m264 PacketByteBuf framing).
 	TArray<uint8> MC_PingFrame(uint8 PacketId, const TArray<uint8>& Body)
 	{
 		FMCWriter W;
@@ -48,7 +46,7 @@ namespace
 		return W.Data;
 	}
 
-	int64 MC_PingNowMs() { return (int64)(FPlatformTime::Seconds() * 1000.0); } // Util.getMillis: monotonic milliseconds (ServerStatusPinger.java:118,135)
+	int64 MC_PingNowMs() { return (int64)(FPlatformTime::Seconds() * 1000.0); }
 
 	// Status JSON (a Component) -> NBT tag shape MCRichText_FromNbt consumes: strings, compounds, lists, numbers, bools map 1:1.
 	TUniquePtr<FNbtTag> MC_StatusJsonToTag(const TSharedPtr<FJsonValue>& V)
@@ -100,21 +98,17 @@ namespace
 		}
 	}
 
-	// ClientboundStatusResponsePacket body: VarInt jsonLength (lenientJson 32767) + UTF-8 JSON (ClientboundStatusResponsePacket.java:15-19).
-	// Field order and optionality per ServerStatus.CODEC (ServerStatus.java:25-35). True when the JSON decoded.
 	bool MC_StatusReadResponse(const FString& Json, TFunctionRef<FMCRichText(const FNbtTag&)> Text, FMCServerStatus& S)
 	{
 		TSharedPtr<FJsonObject> Root;
 		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
 		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid()) return false;
 
-		// description: Component, lenientOptionalFieldOf default CommonComponents.EMPTY (ServerStatus.java:27).
 		if (const TSharedPtr<FJsonValue> Desc = Root->TryGetField(TEXT("description"))) // TryGetField returns by value (JsonObject.h:355)
 		{
 			if (const TUniquePtr<FNbtTag> Tag = MC_StatusJsonToTag(Desc)) S.Description = Text(*Tag);
 		}
 
-		// players: lenientOptionalFieldOf (ServerStatus.java:28); Players.CODEC: INT max, INT online, lenientOptional list sample (ServerStatus.java:55-62).
 		if (const TSharedPtr<FJsonValue> Players = Root->TryGetField(TEXT("players")))
 		{
 			const TSharedPtr<FJsonObject>* P = nullptr; // TryGetObject takes const TSharedPtr<FJsonObject>*& (JsonValue.h:90)
@@ -132,7 +126,7 @@ namespace
 							if (Item.IsValid() && Item->TryGetObject(Entry) && Entry)
 							{
 								FMCStatusSample Sam;
-								Sam.Id = (*Entry)->GetStringField(TEXT("id"));     // NameAndId.CODEC fieldOf "id" UUID string (NameAndId.java:13)
+								Sam.Id = (*Entry)->GetStringField(TEXT("id"));
 								Sam.Name = (*Entry)->GetStringField(TEXT("name")); // NameAndId.CODEC fieldOf "name"
 								S.Sample.Add(MoveTemp(Sam));
 							}
@@ -142,7 +136,6 @@ namespace
 			}
 		}
 
-		// version: lenientOptionalFieldOf (ServerStatus.java:29); Version.CODEC: STRING name, INT protocol (ServerStatus.java:65-69).
 		if (const TSharedPtr<FJsonValue> Version = Root->TryGetField(TEXT("version")))
 		{
 			const TSharedPtr<FJsonObject>* V = nullptr;
@@ -152,27 +145,24 @@ namespace
 			}
 		}
 
-		// favicon: lenientOptionalFieldOf (ServerStatus.java:30); prefix check, strip "\n", base64 decode; bad format/malformed = absent (ServerStatus.java:38-51).
 		if (const TSharedPtr<FJsonValue> Favicon = Root->TryGetField(TEXT("favicon")))
 		{
 			FString Icon;
-			static const FString Prefix = TEXT("data:image/png;base64,"); // Favicon.PREFIX (ServerStatus.java:38)
+			static const FString Prefix = TEXT("data:image/png;base64,");
 			if (Favicon->TryGetString(Icon) && Icon.StartsWith(Prefix)) // FJsonValue::TryGetString is a direct member (JsonValue.h)
 			{
 				Icon = Icon.RightChop(Prefix.Len());
-				Icon.ReplaceInline(TEXT("\n"), TEXT("")); // replaceAll("\n", "") (ServerStatus.java:45)
-				FBase64::Decode(Icon, S.Favicon); // decode failure leaves it empty = favicon absent (ServerStatus.java:48-50)
+				Icon.ReplaceInline(TEXT("\n"), TEXT(""));
+				FBase64::Decode(Icon, S.Favicon);
 			}
 		}
 
-		// enforcesSecureChat: Codec.BOOL lenientOptionalFieldOf default false (ServerStatus.java:31).
 		if (const TSharedPtr<FJsonValue> Secure = Root->TryGetField(TEXT("enforcesSecureChat")))
 		{
 			bool bVal = false;
 			if (Secure->TryGetBool(bVal)) S.bEnforcesSecureChat = bVal;
 		}
 
-		// contact: Codec.STRING lenientOptionalFieldOf (ServerStatus.java:32).
 		if (const TSharedPtr<FJsonValue> Contact = Root->TryGetField(TEXT("contact")))
 		{
 			FString Val;
@@ -237,8 +227,7 @@ void FMCServerPinger::Tick()
 
 			if (PacketId == 0x00 && !Entry->bReceivedPing)
 			{
-				// ClientboundStatusResponsePacket, id 0 (StatusProtocols.java:22). handleStatusResponse (ServerStatusPinger.java:72-122).
-				Entry->bReceivedPing = true; // :76
+				Entry->bReceivedPing = true;
 				FMCReader PR(Payload.GetData(), Payload.Num()); // FMCReader takes (const uint8*, int32) (MCBuffer.h:77)
 				int32 JsonLen = PR.ReadVarInt(); JsonLen = FMath::Clamp(JsonLen, 0, PR.Remaining()); // lenientJson(32767) counts characters, not bytes
 				const TArray<uint8> JsonBytes = PR.ReadBytes(JsonLen);
@@ -251,12 +240,12 @@ void FMCServerPinger::Tick()
 				if (MC_StatusReadResponse(Json, Text, Entry->Status))
 				{
 					Entry->Status.bOk = true;
-					Entry->PingStart = MC_PingNowMs(); // :118
+					Entry->PingStart = MC_PingNowMs();
 					FMCWriter W;
-					W.WriteLong(Entry->PingStart);     // ServerboundPingRequestPacket writeLong (:22-24)
-					const TArray<uint8> Frame = MC_PingFrame(0x01, W.Data); // ping_request id 1 (StatusProtocols.java:17)
+					W.WriteLong(Entry->PingStart);
+					const TArray<uint8> Frame = MC_PingFrame(0x01, W.Data);
 					Entry->Transport->SendRaw(Frame.GetData(), Frame.Num());
-					Entry->bSuccess = true;            // :120
+					Entry->bSuccess = true;
 				}
 				else
 				{
@@ -265,22 +254,21 @@ void FMCServerPinger::Tick()
 			}
 			else if (PacketId == 0x00)
 			{
-				Entry->Transport->Close(); // second status response: disconnect "multiplayer.status.unrequested" (:73-74)
+				Entry->Transport->Close();
 			}
 			else if (PacketId == 0x01)
 			{
-				// ClientboundPongResponsePacket, id 1 (StatusProtocols.java:23): one long, echoed back unread (ClientboundPongResponsePacket.java:13-15).
 				FMCReader PR(Payload.GetData(), Payload.Num());
 				PR.ReadLong();
-				Entry->Status.PingMs = MC_PingNowMs() - Entry->PingStart; // data.ping = now - then (:134-136)
-				Entry->Transport->Close();                                 // connection.disconnect "multiplayer.status.finished" (:137)
+				Entry->Status.PingMs = MC_PingNowMs() - Entry->PingStart;
+				Entry->Transport->Close();
 				Entry->bDone = true;
-				Completed.Add(FDone{ MoveTemp(Entry->Done), MoveTemp(Entry->Status) }); // onPongResponse.run() (:138)
+				Completed.Add(FDone{ MoveTemp(Entry->Done), MoveTemp(Entry->Status) });
 			}
 		}
 
 		if (Entry->bDone) continue;
-		if (!bOpen || !Entry->Transport->IsConnected() || FPlatformTime::Seconds() - Entry->LastData > 30.0) // handleDisconnection (ServerStatusPinger.java:141-146); the ping of servers before 1.7 is not ported
+		if (!bOpen || !Entry->Transport->IsConnected() || FPlatformTime::Seconds() - Entry->LastData > 30.0)
 		{
 			if (!Entry->bSuccess) { Entry->Status.bOk = false; Entry->Status.ErrorTextKey = TEXT("multiplayer.status.cannot_connect"); }
 			Completed.Add(FDone{ MoveTemp(Entry->Done), MoveTemp(Entry->Status) }); continue;
@@ -293,7 +281,6 @@ void FMCServerPinger::Tick()
 
 void FMCServerPinger::Cancel()
 {
-	// removeAll (ServerStatusPinger.java:212-224): connected ones get disconnect "multiplayer.status.cancelled" and are removed; no callback runs.
 	for (const TUniquePtr<FPing>& Entry : Pings) if (Entry->Transport) Entry->Transport->Close();
 	Pings.Empty();
 }

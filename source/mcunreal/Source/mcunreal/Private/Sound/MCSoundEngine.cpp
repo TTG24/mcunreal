@@ -15,10 +15,10 @@
 #include "Misc/CoreDelegates.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Render/MCWeather.h" // FMCWeaRandom = LegacyRandomSource
-#include "Net/MCServerPacks.h" // Q266: GMCServerPackSounds / GMCServerPackOgg — the pack sounds.json + .ogg overrides
-#include "Player/MCOptions.h" // Q279: GMCOptions soundDevice + directionalAudio read at device init (SoundEngine.java:101-103)
-#include "HAL/FileManager.h"  // Q266: IFileManager::Get().FileExists in the validateSoundResource port
+#include "Util/MCDice.h" // FMCDice = LegacyRandomSource
+#include "Net/MCServerPacks.h"
+#include "Player/MCOptions.h"
+#include "HAL/FileManager.h"
 #include <atomic>
 
 static TAutoConsoleVariable<int32> CVarSndLog(TEXT("mc.SndLog"), 0, TEXT("1 = write every sound the client starts to the log (tests)."));
@@ -26,7 +26,7 @@ static TAutoConsoleVariable<int32> CVarSndLog(TEXT("mc.SndLog"), 0, TEXT("1 = wr
 // ---------------------------------------------------------------- OpenAL (al.h / alc.h / alext.h values)
 
 #include <atomic>
-static std::atomic<int32> GSoundCacheCount{ 0 }; static std::atomic<int64> GSoundCacheBytes{ 0 }; // SoundBufferLibrary.debugStats; written by the sound thread
+static std::atomic<int32> GSoundCacheCount{ 0 }; static std::atomic<int64> GSoundCacheBytes{ 0 };
 void MCSoundEngine_CacheStats(int32& Count, int64& Bytes) { Count = GSoundCacheCount; Bytes = GSoundCacheBytes; }
 
 namespace
@@ -111,7 +111,6 @@ namespace
 		int64 Left = 0;
 		bool bLoop = false, bOk = false;
 
-		// PackBytes: the bytes of a pack sounds/*.ogg (GMCServerPackOgg, Q266); null -> the disk file.
 		explicit FOggStream(const FString& Rel, bool bInLoop, const TArray<uint8>* PackBytes) : bLoop(bInLoop)
 		{
 			FSoundQualityInfo Q; FMemory::Memzero(Q);
@@ -122,7 +121,7 @@ namespace
 			if (!bOk) UE_LOG(LogMCUnreal, Error, TEXT("SOUND: %s has %d channels"), *Rel, NumChannels);
 		}
 		int32 Format() const { return NumChannels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16; }
-		bool ReadSecond(TArray<uint8>& Out) // Channel.calculateBufferSize(format, 1)
+		bool ReadSecond(TArray<uint8>& Out)
 		{
 			const int64 Want = bLoop ? (int64)Rate * NumChannels * 2 : FMath::Min<int64>((int64)Rate * NumChannels * 2, Left);
 			if (!bOk || Want <= 0) return false;
@@ -134,18 +133,12 @@ namespace
 	};
 }
 
-// Q266: the pack registrations for an event name — the minecraft-prefixed id first, then the bare name
-// (a pack assets/<ns>/sounds.json key is the Identifier ns/key, SoundManager.java:90).
 static const TArray<FMCGPackSoundReg>* MCGPackSoundRegs(const FString& Name)
 {
 	const TArray<FMCGPackSoundReg>* R = GMCServerPackSounds.Find(TEXT("minecraft/") + Name);
 	return R ? R : GMCServerPackSounds.Find(Name);
 }
 
-// The merged registry entry (SoundManager.Preparations.handleRegistration, SoundManager.java:258-327): the
-// vanilla event registers first (its replace is never true), then each pack registration in Packs order;
-// replace swaps the registration (SoundManager.java:261-267), otherwise its sounds append to it (:325).
-// False when neither the vanilla events nor any pack knows the event.
 static bool MCGMergeSoundEvent(const FString& Name, const FString* VanillaSubtitle, const TArray<FMCSoundFile>* VanillaSounds, FString& OutSubtitle, TArray<FMCSoundFile>& OutSounds)
 {
 	const TArray<FMCGPackSoundReg>* Regs = MCGPackSoundRegs(Name);
@@ -201,7 +194,6 @@ public:
 		Runner->WaitForCompletion(); delete Runner; Runner = nullptr; bReady = false;
 	}
 
-	// ChannelAccess.createHandle: null when the pool is full.
 	FChannelPtr Acquire(bool bStream)
 	{
 		if (!bReady || bQuit) return nullptr;
@@ -218,8 +210,6 @@ public:
 		return C;
 	}
 
-	// PackBytes: pack .ogg bytes (GMCServerPackOgg, Q266), read on the game thread; null -> the disk file.
-	// The bytes are copied into the Do capture: the sound thread runs it after a pack pop may have rebuilt the map.
 	void PlayStatic(const FChannelPtr& C, const FString& Path, const TArray<uint8>* PackBytes)
 	{
 		const bool bPack = PackBytes != nullptr;
@@ -256,8 +246,6 @@ public:
 		});
 	}
 
-	// Vanilla preload only (the engine constructor, MCSoundEngine.cpp:400); pack events preload on first play
-	// through the same WithBuffer path (preloadIfRequired, SoundManager.java:312-318,336).
 	void Preload(const FString& Path) { Do([this, Path] { WithBuffer(Path, nullptr, [](uint32) {}); }); }
 
 	void Reopen() { Do([this] { Close(); Open(); }); }
@@ -295,10 +283,10 @@ private:
 	FString DefaultName;
 	int32 Generation = 0;
 	TArray<FChannelPtr> Live;
-	TMap<FString, FBuffer> Buffers; // SoundBufferLibrary.cache
+	TMap<FString, FBuffer> Buffers;
 
-public: mutable FCriticalSection DevicesLock; mutable TArray<FString> Devices; // DeviceTracker.currentDevices
-private: FString OpenName; // Library.currentDeviceName
+public: mutable FCriticalSection DevicesLock; mutable TArray<FString> Devices;
+private: FString OpenName;
 	FString CurrentDefault() const
 	{
 		if (!bEnumerateAll) return FString();
@@ -308,18 +296,18 @@ private: FString OpenName; // Library.currentDeviceName
 		return N ? FString(UTF8_TO_TCHAR(N)) : FString();
 	}
 
-	void Open() // Library.init, called from SoundEngine.loadLibrary (SoundEngine.java:98-112, Library.java:61-104)
+	void Open()
 	{
 		bDeviceLost = false; ++Generation;
 		bEnumerateAll = Al.AlcHasExtension(nullptr, "ALC_ENUMERATE_ALL_EXT") != 0;
 		DefaultName = CurrentDefault();
-		const FString DevOpt = GMCOptions.Strings.FindRef(TEXT("soundDevice")); // options.soundDevice; "" = default device (Options.java:961-986, isSoundDeviceDefault "" check :1008-1010)
-		Device = DevOpt.IsEmpty() ? Al.OpenDevice(nullptr) : Al.OpenDevice(TCHAR_TO_UTF8(*DevOpt)); // preferredDevice, else the system default, else null (Library.java:63, openDeviceOrFallback :167-179)
-		if (!Device && !DevOpt.IsEmpty()) Device = Al.OpenDevice(nullptr); // fall back to the default device when the named one fails (Library.java:173-175)
+		const FString DevOpt = GMCOptions.Strings.FindRef(TEXT("soundDevice"));
+		Device = DevOpt.IsEmpty() ? Al.OpenDevice(nullptr) : Al.OpenDevice(TCHAR_TO_UTF8(*DevOpt));
+		if (!Device && !DevOpt.IsEmpty()) Device = Al.OpenDevice(nullptr);
 		if (!Device) { UE_LOG(LogMCUnreal, Error, TEXT("SOUND: no output device; sounds and music are off")); return; }
 		TArray<int> Attr; int Hrtf = 0;
 		Al.AlcGetIntegerv(Device, ALC_NUM_HRTF_SPECIFIERS_SOFT, 1, &Hrtf);
-		if (Hrtf > 0 && GMCOptions.Get(TEXT("directionalAudio")) != 0.0) Attr.Append({ ALC_HRTF_SOFT, 0, ALC_HRTF_ID_SOFT, 0 }); // useHrtf = the directionalAudio option, default false (Library.java:76, Options.java:578-579)
+		if (Hrtf > 0 && GMCOptions.Get(TEXT("directionalAudio")) != 0.0) Attr.Append({ ALC_HRTF_SOFT, 0, ALC_HRTF_ID_SOFT, 0 });
 		Attr.Append({ ALC_OUTPUT_LIMITER_SOFT, 1, 0 });
 		Context = Al.CreateContext(Device, Attr.GetData());
 		if (!Context || !Al.MakeCurrent(Context)) { UE_LOG(LogMCUnreal, Error, TEXT("SOUND: cannot create the OpenAL context")); Close(); return; }
@@ -377,10 +365,8 @@ private:
 		if (Connected == 0 || bGone || bBack || (Want.IsEmpty() && Default != DefaultName)) bDeviceLost = true;
 	}
 
-	void WithBuffer(const FString& Path, const TArray<uint8>* PackBytes, TFunction<void(uint32)>&& Then) // SoundBufferLibrary.getCompleteBuffer
+	void WithBuffer(const FString& Path, const TArray<uint8>* PackBytes, TFunction<void(uint32)>&& Then)
 	{
-		// Q266: the cache key carries the pack version — a pack push/pop replaces the .ogg behind the same
-		// path, so stale PCM must not be reused (Java re-applies the whole registry on every reload).
 		const int32 PackVer = GMCServerPackLangVersion; // bumped on the game thread; the int32 read here is fine
 		const FString Key = FString::Printf(TEXT("%d|%s"), PackVer, *Path);
 		if (FBuffer* B = Buffers.Find(Key)) { if (B->bDone) Then(B->Id); else B->Waiters.Add(MoveTemp(Then)); return; }
@@ -428,7 +414,7 @@ private:
 		return N;
 	}
 
-	void Release(FChannel& C) // Channel.destroy + Library.releaseChannel
+	void Release(FChannel& C)
 	{
 		if (C.bReleased) return;
 		if (C.Src)
@@ -442,7 +428,7 @@ private:
 		C.bReleased = true;
 	}
 
-	void TickChannels() // ChannelAccess.scheduleTick
+	void TickChannels()
 	{
 		for (int32 i = Live.Num() - 1; i >= 0; --i)
 		{
@@ -505,13 +491,11 @@ void FMCSoundEngine::LoadEvents()
 	UE_LOG(LogMCUnreal, Log, TEXT("SOUND: %d events, %d files"), Events.Num(), Files);
 }
 
-// Q266: an event exists when the vanilla table or a pack sounds.json knows it (the registry merge, SoundManager.java:258-268).
 bool FMCSoundEngine::HasEvent(const FString& Event) const { return Events.Contains(Event) || MCGPackSoundRegs(Event) != nullptr; }
 const FString* FMCSoundEngine::SubtitleOf(const FString& Event) const
 {
-	// The merged subtitle: vanilla registers first, a pack registration swaps it only when replace (SoundManager.java:258-268).
 	static TMap<FString, FString> Cache; // game thread only
-	static int32 Ver = -1; // invalidate on pack push/pop (GMCServerPackLangVersion, Q266)
+	static int32 Ver = -1;
 	if (Ver != GMCServerPackLangVersion) { Cache.Empty(); Ver = GMCServerPackLangVersion; }
 	const TArray<FMCGPackSoundReg>* Regs = MCGPackSoundRegs(Event);
 	const FEvent* V = Events.Find(Event);
@@ -523,9 +507,8 @@ const FString* FMCSoundEngine::SubtitleOf(const FString& Event) const
 	return &Slot;
 }
 
-int32 FMCSoundEngine::WeightOf(const FEvent& E, int32 Depth) const // WeighedSoundEvents.getWeight
+int32 FMCSoundEngine::WeightOf(const FEvent& E, int32 Depth) const
 {
-	// Q266: a SOUND_EVENT reference resolves in the merged registry (SoundManager.java:286-289), vanilla events first.
 	TMap<FString, FMCSoundEngine::FEvent> Cache;
 	auto FindEv = [&](const FString& N) -> const FEvent*
 	{
@@ -547,11 +530,11 @@ int32 FMCSoundEngine::WeightOf(const FEvent& E, int32 Depth) const // WeighedSou
 	return Sum;
 }
 
-bool FMCSoundEngine::Resolve(const FEvent& E, FMCWeaRandom& R, FMCSoundFile& Out, int32 Depth) const // WeighedSoundEvents.getSound
+bool FMCSoundEngine::Resolve(const FEvent& E, FMCDice& R, FMCSoundFile& Out, int32 Depth) const
 {
 	const int32 Total = WeightOf(E); if (E.Sounds.Num() == 0 || Total == 0 || Depth > 8) return false;
-	int32 Index = R.NextIntBound(Total);
-	TMap<FString, FMCSoundEngine::FEvent> Cache; // Q266: same merged reference lookup as WeightOf
+	int32 Index = R.Below(Total);
+	TMap<FString, FMCSoundEngine::FEvent> Cache;
 	auto FindEv = [&](const FString& N) -> const FEvent*
 	{
 		if (const FEvent* C = Cache.Find(N)) return C;
@@ -570,13 +553,13 @@ bool FMCSoundEngine::Resolve(const FEvent& E, FMCWeaRandom& R, FMCSoundFile& Out
 		if (Index >= 0) continue;
 		if (!F.bEvent) { Out = F; return true; }
 		if (!Resolve(*Ref, R, Out, Depth + 1)) return false;
-		Out.Volume *= F.Volume; Out.Pitch *= F.Pitch; Out.bStream |= F.bStream; // the SOUND_EVENT wrap multiplies volume/pitch (SoundManager.java:300-309)
+		Out.Volume *= F.Volume; Out.Pitch *= F.Pitch; Out.bStream |= F.bStream;
 		return true;
 	}
 	return false;
 }
 
-float FMCSoundEngine::CategoryVolume(EMCSoundSource S) const // Options.getFinalSoundSourceVolume
+float FMCSoundEngine::CategoryVolume(EMCSoundSource S) const
 {
 	const float M = Options[(int32)EMCSoundSource::Master];
 	return S == EMCSoundSource::Master ? M : Options[(int32)S] * M;
@@ -591,11 +574,9 @@ EMCPlayResult FMCSoundEngine::Play(const FMCSoundRef& S)
 {
 	auto Skip = [&](const TCHAR* Why) { if (CVarSndLog.GetValueOnGameThread() != 0) UE_LOG(LogMCUnreal, Log, TEXT("SNDSKIP %s: %s"), *S->Event, Why); return EMCPlayResult::NotStarted; };
 	if (!S->CanPlay()) return Skip(TEXT("the sound cannot play now"));
-	// Java reload() clears alreadyHadWarning when a pack push/pop bumps the version (SoundEngine.java:85-96, Q266)
 	static int32 PackVer = -1;
 	static TSet<FString> Missing;
 	if (PackVer != GMCServerPackLangVersion) { PackVer = GMCServerPackLangVersion; Warned.Empty(); Missing.Empty(); }
-	// Q266: the registry entry is the vanilla event merged with the pack sounds.json registrations (MCGMergeSoundEvent).
 	FMCSoundEngine::FEvent Merged;
 	const FEvent* Vanilla = Events.Find(S->Event);
 	const FEvent* E = Vanilla;
@@ -604,14 +585,12 @@ EMCPlayResult FMCSoundEngine::Play(const FMCSoundRef& S)
 	{
 		Merged.Subtitle = MoveTemp(MSub); Merged.Sounds = MoveTemp(MSounds); E = &Merged;
 	}
-	FMCWeaRandom R; R.Seed = ((uint64)S->Seed ^ 25214903917ULL) & 281474976710655ULL;
+	FMCDice R(S->Seed);
 	if (!E || !Resolve(*E, R, S->File))
 	{
 		bool bKnown = false; if (!(E && E->Sounds.Num() == 0)) { Warned.Add(S->Event, &bKnown); if (!bKnown) UE_LOG(LogMCUnreal, Warning, TEXT("SOUND: unable to play unknown soundEvent '%s'"), *S->Event); }
 		return Skip(E ? TEXT("empty event") : TEXT("unknown event"));
 	}
-	// validateSoundResource (SoundManager.java:152-160): a resolved FILE whose .ogg no pack and no disk provides
-	// is not added to the event; the warn-once set stands in for the LOGGER.warn at registration time.
 	const FString LPath = S->File.Path.ToLower();
 	if (!GMCServerPackOgg.Contains(LPath) && !IFileManager::Get().FileExists(*OggPath(LPath)))
 	{
@@ -620,8 +599,8 @@ EMCPlayResult FMCSoundEngine::Play(const FMCSoundRef& S)
 	}
 	const float InstanceVolume = S->GetVolume(), Range = FMath::Max(InstanceVolume, 1.0f) * S->File.Attenuation;
 	const float V = FinalVolume(InstanceVolume, S->Source), P = FMath::Clamp(S->GetPitch(), 0.5f, 2.0f);
-	if (OnPlay) OnPlay(*S, E->Subtitle, S->bLinear && !S->bRelative ? Range : TNumericLimits<float>::Max()); // getRange (SoundEngine.java:303-313): attenuation != NONE (LINEAR) and not relative -> the distance, else infinite; the subtitles show either way
-	if (!Thread->bReady) return Skip(TEXT("no sound device")); // Java notifies the listeners before the loaded check (SoundEngine.java:370-376)
+	if (OnPlay) OnPlay(*S, E->Subtitle, S->bLinear && !S->bRelative ? Range : TNumericLimits<float>::Max());
+	if (!Thread->bReady) return Skip(TEXT("no sound device"));
 	bool bSilent = false;
 	if (V == 0.0f) { if (!S->bCanStartSilent && S->Source != EMCSoundSource::Music) return Skip(TEXT("volume 0")); bSilent = true; }
 
@@ -641,14 +620,12 @@ EMCPlayResult FMCSoundEngine::Play(const FMCSoundRef& S)
 		else Al.Sourcei(Src, AL_DISTANCE_MODEL, 0);
 		Al.Sourcei(Src, AL_LOOPING, bLoop ? 1 : 0); Al.Source3f(Src, AL_POSITION, X.X, X.Y, X.Z); Al.Sourcei(Src, AL_SOURCE_RELATIVE, bRel ? 1 : 0);
 	});
-	// Q266: a pack .ogg is looked up in GMCServerPackOgg (game thread) and its bytes travel with the request.
 	const TArray<uint8>* PackOgg = GMCServerPackOgg.Find(LPath);
 	if (bStream) Thread->PlayStream(C, S->File.Path, bAutoLoop, PackOgg); else Thread->PlayStatic(C, S->File.Path, PackOgg);
 	if (S->bTicking) Ticking.AddUnique(S);
 	return bSilent ? EMCPlayResult::StartedSilently : EMCPlayResult::Started;
 }
 
-// Java queuedSounds is a Map keyed by instance (SoundEngine.java:268, :478-480): put replaces the earlier time of the same instance
 static void MCSoundQueueDelayed(TArray<TPair<FMCSoundRef, int32>>& Queued, const FMCSoundRef& S, int32 Time)
 {
 	const int32 Q = Queued.IndexOfByPredicate([&S](const TPair<FMCSoundRef, int32>& P) { return P.Key == S; });
@@ -682,13 +659,11 @@ void FMCSoundEngine::StopAll()
 
 bool FMCSoundEngine::IsActive(const FMCSoundPtr& S) const
 {
-	// Java isActive (SoundEngine.java:343-351): !loaded -> false; the FActive entry (DeleteTime = play tick + 20, set in Play)
-	// stays in Channels for the whole 20 tick delete window, so isActive stays true while it is there
 	if (!Thread->bReady) return false;
 	return S && Channels.ContainsByPredicate([&](const FActive& A) { return A.Sound == S.ToSharedRef(); });
 }
 
-void FMCSoundEngine::SetPaused(bool bPause) // pauseAllExcept(MUSIC, UI) / resume (SoundEngine.java:462-476), Channel.pause / unpause
+void FMCSoundEngine::SetPaused(bool bPause)
 {
 	for (const FActive& A : Channels)
 	{
@@ -708,7 +683,7 @@ void MCSound_Reload() { FMCSoundEngine::Get().Reload(); }
 
 void FMCSoundEngine::ReloadClick() { if (ClickAt > 0 && FPlatformTime::Seconds() >= ClickAt && Thread->bReady) { ClickAt = 0; MCSoundManager::PlayUi(); } }
 
-void FMCSoundEngine::TickPaused() // tickMusicWhenPaused (SoundEngine.java:315-329)
+void FMCSoundEngine::TickPaused()
 {
 	if (Thread->bDeviceLost) { StopAll(); Thread->bDeviceLost = false; Thread->Reopen(); }
 	ReloadClick();
@@ -718,7 +693,6 @@ void FMCSoundEngine::TickPaused() // tickMusicWhenPaused (SoundEngine.java:315-3
 void FMCSoundEngine::Tick()
 {
 	if (Thread->bDeviceLost) { UE_LOG(LogMCUnreal, Log, TEXT("SOUND: output device changed, starting the sound system again")); StopAll(); Thread->bDeviceLost = false; Thread->Reopen();
-		// Java reload() -> loadLibrary() preloads the preload sounds again on every init (SoundEngine.java:85-112); the tasks run after Open
 		for (const auto& KV : Events) for (const FMCSoundFile& F : KV.Value.Sounds) if (F.bPreload && !F.bEvent) Thread->Preload(F.Path); }
 
 	ReloadClick();
@@ -736,15 +710,14 @@ void FMCSoundEngine::Tick()
 		const float V = FinalVolume(S->GetVolume(), S->Source), P = FMath::Clamp(S->GetPitch(), 0.5f, 2.0f);
 		Thread->Do([C = A->Channel, V, P, X = FVector3f(S->Pos)] { if (C->Src) { Al.Sourcef(C->Src, AL_GAIN, V); Al.Sourcef(C->Src, AL_PITCH, P); Al.Source3f(C->Src, AL_POSITION, X.X, X.Y, X.Z); } });
 		if (S->bLooping && TickCount % 10 == 0 && V > 0.0f && OnPlay)
-			if (const FString* Sub = SubtitleOf(S->Event)) OnPlay(*S, *Sub, S->bLinear && !S->bRelative ? FMath::Max(S->GetVolume(), 1.0f) * S->File.Attenuation : TNumericLimits<float>::Max()); // Q266: the merged subtitle
+			if (const FString* Sub = SubtitleOf(S->Event)) OnPlay(*S, *Sub, S->bLinear && !S->bRelative ? FMath::Max(S->GetVolume(), 1.0f) * S->File.Attenuation : TNumericLimits<float>::Max());
 	}
 	for (int32 i = 0; i < Channels.Num(); )
 	{
 		if (!Channels[i].Channel->bReleased || Channels[i].DeleteTime > TickCount) { ++i; continue; }
 		const FMCSoundRef S = Channels[i].Sound;
-		if (S->bLooping && S->Delay > 0) MCSoundQueueDelayed(Queued, S, TickCount + S->Delay); // queuedSounds.put replaces (SoundEngine.java:268)
+		if (S->bLooping && S->Delay > 0) MCSoundQueueDelayed(Queued, S, TickCount + S->Delay);
 		Channels.RemoveAt(i);
-		// Java tickingSounds.remove(instance) (:280-282) removes one occurrence only
 		if (const int32 T = Ticking.IndexOfByPredicate([&S](const FMCSoundRef& X) { return X == S; }); T != INDEX_NONE) Ticking.RemoveAt(T);
 	}
 	for (int32 i = 0; i < Queued.Num(); )

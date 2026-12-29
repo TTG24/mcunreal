@@ -8,7 +8,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Render/MCTextureUtil.h"
-#include "Net/MCServerPacks.h"   // Q265: MCGMCPackTextureFind (pack item texture overrides)
+#include "Net/MCServerPacks.h"
 #include "World/MCItemModels.h"
 #include "Render/MCGlint.h"
 #include "Player/MCOptions.h"
@@ -18,14 +18,14 @@
 namespace
 {
 	struct FImg { int32 W = 0, H = 0; TArray<uint8> P; };
-	TMap<FString, TUniquePtr<FImg>> GItemImgCache; // Q265: namespace-scope so MCItemIcon::ReloadPackTextures can drop it
+	TMap<FString, TUniquePtr<FImg>> GItemImgCache;
 	const FImg& Image(const FString& Name)
 	{
 		if (const TUniquePtr<FImg>* I = GItemImgCache.Find(Name)) return **I;
 		TUniquePtr<FImg> I = MakeUnique<FImg>(); TArray<uint8> Png;
 		if (MCSkin_Picture(Name, I->W, I->H, I->P)) return *GItemImgCache.Add(Name, MoveTemp(I));
 		if (Name.StartsWith(TEXT("pk/"))) { FString N = Name.Mid(3); const int32 S = N.Find(TEXT("/")); if (S >= 0) N[S] = TEXT(':'); MCPackItem_Picture(N, I->W, I->H, I->P); return *GItemImgCache.Add(Name, MoveTemp(I)); }
-		if (const FMCGPackTexture* OT = MCGMCPackTextureFind(TEXT("textures/") + Name + TEXT(".png"))) // Q265: pack override, Name like "item/stone_sword" -> assets/<ns>/textures/item/stone_sword.png
+		if (const FMCGPackTexture* OT = MCGMCPackTextureFind(TEXT("textures/") + Name + TEXT(".png")))
 		{
 			I->W = OT->W; I->H = OT->H; I->P = OT->BGRA;
 		}
@@ -40,13 +40,11 @@ namespace
 		const FImg& I = Image(Name); R.W = I.W; R.H = I.H; R.P = I.P.GetData(); if (Name.StartsWith(TEXT("pk/"))) if (const uint8* A = MCItemModels::AnimPixels(Name)) R.P = A; return R;
 	}
 
-	// GuiItemAtlas.java:75-88: an item whose model is animated (DynamicAtlasAllocator discardAfterFrame = item.isAnimated()) is drawn again when a frame changes.
 	TArray<int32> MCIconAnimsLast;             // the animated pictures the last Raster used (MCItemModels::AnimAt)
 	struct FMCIconAnims { TArray<int32> Use, Was; }; TMap<int32, FMCIconAnims> GIconAnim; // slot key -> them, and the state each was drawn in
 	void MCIconAnimsKeep(int32 Key) { FMCIconAnims& A = GIconAnim.FindOrAdd(Key); A.Use = MCIconAnimsLast; A.Was.Reset(); for (const int32 I : A.Use) A.Was.Add(MCItemModels::AnimState(I)); }
 	bool MCIconAnimsMoved(int32 Key) { const FMCIconAnims* A = GIconAnim.Find(Key); if (A) for (int32 i = 0; i < A->Use.Num(); ++i) if (MCItemModels::AnimState(A->Use[i]) != A->Was[i]) return true; return false; }
 
-	// Lighting.java ITEMS_FLAT and ITEMS_3D: matrices are column vectors with every call multiplied on the right, as FMCPose does.
 	void Lights(bool b3D, FVector Out[2])
 	{
 		FMCPose P;
@@ -56,9 +54,9 @@ namespace
 		for (int32 i = 0; i < 2; ++i) Out[i] = P.Point(D[i].X, D[i].Y, D[i].Z).GetSafeNormal();
 	}
 
-	int32 MCIconAtlasSize = 1024; // GuiItemAtlas.java:43-54 + GuiRenderer.java:318-328: the atlas starts small and grows to the next power of two (here 1024 -> 2048 -> 4096) before anything is dropped
+	int32 MCIconAtlasSize = 1024;
 	UTexture2D* Tex = nullptr; int32 SlotSize = 0, Used = 0; TMap<int32, int32> Slots; // view id -> slot, -1 = nothing to draw
-	struct FMCIconSlotRec { int32 ViewId = 0; bool bFoil = false; bool bHasTint = false; int32 Seed = 0; FMCItemTints Tint; }; // Q441: what a cached slot was rasterized with, so a grown atlas can redraw every slot in the same frame (GuiItemAtlas.java:82-83) without a blink
+	struct FMCIconSlotRec { int32 ViewId = 0; bool bFoil = false; bool bHasTint = false; int32 Seed = 0; FMCItemTints Tint; };
 	TMap<int32, FMCIconSlotRec> SlotRecs;
 }
 
@@ -67,7 +65,7 @@ void MCItemIcon::Raster(int32 ViewId, int32 Size, TArray<FColor>& Out, const FMC
 	if (Box.IsEmpty()) Box = FIntRect(0, 0, Size, Size); const int32 PW = Box.Width(), PH = Box.Height();
 	Out.Init(FColor(0, 0, 0, 0), PW * PH); TArray<float> Depth; Depth.Init(-MAX_flt, PW * PH); if (GlintUV) GlintUV->Init(FVector2f::ZeroVector, PW * PH); TArray<FVector4f> Acc; Acc.Init(FVector4f(0, 0, 0, 0), PW * PH); // premultiplied
 	const FVector Save[2] = { GMCModelLight[0], GMCModelLight[1] }; Lights(MCItemModels::UsesBlockLight(ViewId, EMCItemContext::Gui, Tint), GMCModelLight);
-	FMCPose P; P.Translate(Size * 0.5 - Box.Min.X, Size * 0.5 - Box.Min.Y, 0); P.Scale(Size, -Size, Size); FMCItemMeshes M; TMap<FString, TArray<FVector2D>> Decal; TGuardValue<TMap<FString, TArray<FVector2D>>*> Want(MCItemModels::DecalUV, GlintUV && MCItemModels::IsSpecialGlint(ViewId) ? &Decal : nullptr); MCItemModels::Emit(ViewId, EMCItemContext::Gui, P, FVector2D(240, 240), M, FVector::ZeroVector, 255, Tint, Seed); // Seed = GuiGraphicsExtractor.java:893 updateForTopItem(..., seed)
+	FMCPose P; P.Translate(Size * 0.5 - Box.Min.X, Size * 0.5 - Box.Min.Y, 0); P.Scale(Size, -Size, Size); FMCItemMeshes M; TMap<FString, TArray<FVector2D>> Decal; TGuardValue<TMap<FString, TArray<FVector2D>>*> Want(MCItemModels::DecalUV, GlintUV && MCItemModels::IsSpecialGlint(ViewId) ? &Decal : nullptr); MCItemModels::Emit(ViewId, EMCItemContext::Gui, P, FVector2D(240, 240), M, FVector::ZeroVector, 255, Tint, Seed);
 	GMCModelLight[0] = Save[0]; GMCModelLight[1] = Save[1];
 	MCIconAnimsLast.Reset();
 	struct FTri { const FMCModelMesh* M; FPic I; int32 V[3]; bool bT; double Z; bool bSprites = false; const TArray<FVector2D>* D = nullptr; }; TArray<FTri> Tris;
@@ -101,7 +99,7 @@ void MCItemIcon::Raster(int32 ViewId, int32 Size, TArray<FColor>& Out, const FMC
 			const uint8* S = &T.I.P[(V * T.I.W + U) * 4]; const float A = T.bT ? S[3] / 255.0f : 1.0f; if (S[3] < 26) continue; // ALPHA_CUTOUT 0.1
 			const FVector4 K = C[0] * W[0] + C[1] * W[1] + C[2] * W[2]; Depth[O] = D; FVector4f& B = Acc[O];
 			if (GlintUV && T.D) { const FVector2D G = ((*T.D)[T.V[0]] * W[0] + (*T.D)[T.V[1]] * W[1] + (*T.D)[T.V[2]] * W[2]) * 8.0; (*GlintUV)[O] = FVector2f((float)G.X, (float)G.Y); } // FoilType.SPECIAL: putBakedQuadWithGlint
-			else if (GlintUV) { const double Gs = T.bSprites ? 8.0 : 0.5; (*GlintUV)[O] = FVector2f((float)(T2.X * Gs), (float)(T2.Y * Gs)); } // GLINT_TEXTURING 8, ENTITY_GLINT_TEXTURING 0.5 (TextureTransform.java:13-14)
+			else if (GlintUV) { const double Gs = T.bSprites ? 8.0 : 0.5; (*GlintUV)[O] = FVector2f((float)(T2.X * Gs), (float)(T2.Y * Gs)); }
 			B = FVector4f((float)(S[2] / 255.0 * K.X) * A + B.X * (1 - A), (float)(S[1] / 255.0 * K.Y) * A + B.Y * (1 - A), (float)(S[0] / 255.0 * K.Z) * A + B.Z * (1 - A), A + B.W * (1 - A));
 		}
 	}
@@ -160,7 +158,7 @@ namespace
 		Tex->UpdateTextureRegions(0, 1, R, Size * 4, 4, (uint8*)Data, [](uint8* D, const FUpdateTextureRegion2D* Rg) { delete[] (FColor*)D; delete Rg; });
 	}
 
-	void MCIconSetFoil(int32 Key, TArray<FColor>&& Base, const TArray<FVector2f>& GUv) // Q424: the slot's foil picture + rotated glint uv, add or replace (as MCItemIcon.cpp:174-175 did inline)
+	void MCIconSetFoil(int32 Key, TArray<FColor>&& Base, const TArray<FVector2f>& GUv)
 	{
 		FFoilIcon& F = Foils.FindOrAdd(Key); F.Base = MoveTemp(Base); F.G.SetNum(GUv.Num()); const double Cs = FMath::Cos(UE_DOUBLE_PI / 18), Sn = FMath::Sin(UE_DOUBLE_PI / 18); // rotateZ(pi / 18)
 		for (int32 i = 0; i < GUv.Num(); ++i) F.G[i] = FIntPoint(FMath::FloorToInt32((GUv[i].X * Cs - GUv[i].Y * Sn) * GlintN), FMath::FloorToInt32((GUv[i].X * Sn + GUv[i].Y * Cs) * GlintN));
@@ -188,7 +186,7 @@ namespace
 		{
 			uint32 H = 2166136261u; auto Mix = [&H](int32 V) { H = (H ^ (uint32)V) * 16777619u; };
 			Mix(Tint->Dye); Mix(Tint->bHasPotion ? 1 : 0); Mix(Tint->PotionColor); Mix(Tint->FireworkColors.Num()); for (int32 V : Tint->FireworkColors) Mix(V);
-			Mix(Tint->BaseColor); Mix(Tint->BannerPatterns.Num()); for (const auto& P : Tint->BannerPatterns) { Mix((int32)GetTypeHash(P.Key)); Mix(P.Value); } // Q337: shield/banner patterns + base colour in the key, or two patterned shields share one picture (BannerPatternLayers.java:88-89)
+			Mix(Tint->BaseColor); Mix(Tint->BannerPatterns.Num()); for (const auto& P : Tint->BannerPatterns) { Mix((int32)GetTypeHash(P.Key)); Mix(P.Value); }
 			if (Tint->Pack) { TArray<FMCPackItemLayer> Ls; uint32 PH = 0; if (MCPackItem_Resolve(*Tint->Pack, Tint, EMCItemContext::Gui, Ls, &PH)) Mix((int32)PH); }
 			Key = ViewId ^ (int32)H;
 		}
@@ -198,7 +196,6 @@ namespace
 	TMap<int32, FMCBigIcon> GBigIcons; int32 GBigScale = 0; // OversizedItemRenderer: one picture per model identity, gone when a frame does not use it
 }
 
-// GuiItemRenderState.calculateOversizedItemBounds + OversizedItemRenderer: an "oversized_in_gui" item bigger than its slot is drawn in full, with a picture of its own.
 const FMCBigIcon* MCItemIcon::Big(int32 ViewId, int32 GuiScale, const FMCItemTints* Tint, bool bFoil, int32 Seed)
 {
 	if (!MCPackItem_Oversized(ViewId, Tint)) return nullptr;
@@ -220,11 +217,9 @@ const FMCBigIcon* MCItemIcon::Big(int32 ViewId, int32 GuiScale, const FMCItemTin
 	return B;
 }
 
-// Q265: the pack stack changed — drop the icon image cache and the per-view slots so the next Get
-// re-rasters with the current GMCServerPackTextures overrides (empty map = vanilla again).
 void MCItemIcon::ReloadPackTextures()
 {
-	MCItemModels::ReloadPackSheet(); // Q388: rebuild the mcitemsprites sheet from the original + the pack pictures and refill its world texture first, so the next Raster samples the new sheet
+	MCItemModels::ReloadPackSheet();
 	GItemImgCache.Empty(); Foils.Reset(); GlintAdd.Reset();
 	Slots.Reset(); SlotRecs.Reset();
 	GIconAnim.Reset(); GBigIcons.Reset(); // the numbers of the animated pictures are new
@@ -242,12 +237,12 @@ bool MCItemIcon::Get(int32 ViewId, int32 Size, FVector4f& UV, const FMCItemTints
 	{
 		if (Used >= Per * Per)
 		{
-			if (MCIconAtlasSize < 4096) // GuiRenderer.java:318-328 prepareItemAtlas: a full atlas grows to the next power of two (GuiItemAtlas.java:57-65 computeTextureSizeFor) before anything is dropped
+			if (MCIconAtlasSize < 4096)
 			{
 				const int32 NewSize = MCIconAtlasSize * 2; TArray<uint8> Z; Z.SetNumZeroed(NewSize * NewSize * 4);
 				if (UTexture2D* NT = MCCreateTextureFromBGRA(TEXT("mcicons"), EMCVecTexPath::A_ManualMipFill, Z.GetData(), NewSize, NewSize, false)) { Tex = NT; MCMat::Drop(NT); MCIconAtlasSize = NewSize; }
 				Used = 0; Slots.Reset(); Foils.Reset();
-				for (const auto& Rec : SlotRecs) // GuiItemAtlas.java:82-83: every cached item is redrawn into the fresh atlas in the same frame, so the change does not blink
+				for (const auto& Rec : SlotRecs)
 				{
 					TArray<FColor> Px; TArray<FVector2f> GUv; Raster(Rec.Value.ViewId, Size, Px, Rec.Value.bHasTint ? &Rec.Value.Tint : nullptr, Rec.Value.bFoil ? &GUv : nullptr, Rec.Value.Seed); MCIconAnimsKeep(Rec.Key);
 					bool bAny = false; for (const FColor& C : Px) if (C.A) { bAny = true; break; }
@@ -255,18 +250,18 @@ bool MCItemIcon::Get(int32 ViewId, int32 Size, FVector4f& UV, const FMCItemTints
 					if (bAny) { Upload(*NS, Size, Px); if (Rec.Value.bFoil) MCIconSetFoil(Rec.Key, MoveTemp(Px), GUv); }
 				}
 			}
-			else { Used = 0; Slots.Reset(); SlotRecs.Reset(); Foils.Reset(); GIconAnim.Reset(); } // 4096 reached (GuiRenderer.java:319-321 warn + skip): start again, what is visible comes back at once
+			else { Used = 0; Slots.Reset(); SlotRecs.Reset(); Foils.Reset(); GIconAnim.Reset(); }
 		}
 		TArray<FColor> Px; TArray<FVector2f> GUv; Raster(ViewId, Size, Px, Tint, bFoil ? &GUv : nullptr, Seed); MCIconAnimsKeep(Key); bool bAny = false; for (const FColor& C : Px) if (C.A) { bAny = true; break; }
 		S = &Slots.Add(Key, bAny ? Used++ : -1);
-		SlotRecs.Add(Key, FMCIconSlotRec{ ViewId, bFoil, Tint != nullptr, Seed, Tint ? *Tint : FMCItemTints() }); // Q441: remember how to redraw this slot if the atlas grows
+		SlotRecs.Add(Key, FMCIconSlotRec{ ViewId, bFoil, Tint != nullptr, Seed, Tint ? *Tint : FMCItemTints() });
 		if (bAny)
 		{
 			Upload(*S, Size, Px);
 			if (bFoil) MCIconSetFoil(Key, MoveTemp(Px), GUv);
 		}
 	}
-	if (*S >= 0 && MCIconAnimsMoved(Key)) // GuiItemAtlas.java:85-86: a slot whose animated sprite has advanced is STALE: drawn again into the same slot
+	if (*S >= 0 && MCIconAnimsMoved(Key))
 	{
 		TArray<FColor> Px; TArray<FVector2f> GUv; Raster(ViewId, Size, Px, Tint, bFoil ? &GUv : nullptr, Seed); MCIconAnimsKeep(Key); Upload(*S, Size, Px); if (bFoil) MCIconSetFoil(Key, MoveTemp(Px), GUv);
 	}

@@ -88,13 +88,11 @@ void MCOwner_Ask()
 			FString Id, Name; FGuid G; if (Code2 == 404) { MCOwner_No(TEXT("This account has no Minecraft player name yet. Choose one on minecraft.net first.")); return; }
 			if (Code2 != 200 || !P || !P->TryGetStringField(TEXT("id"), Id) || !P->TryGetStringField(TEXT("name"), Name) || !FGuid::Parse(Id, G) || Name.IsEmpty() || Name.Len() > 16) { MCOwner_No(NoNet); return; }
 			if (G != MCAccount().Id) { MCOwner_No(TEXT("The sign-in belongs to another player. Please start the launcher and sign in again.")); return; }
-			GAccount.Name = Name; if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.username"))) V->Set(*Name, ECVF_SetByConsole); GOwner = true; UE_LOG(LogMCUnreal, Log, TEXT("OWNER: yes")); // the name Mojang gives, whatever the file or the command line say
+			GAccount.Name = Name; if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.username"))) V->Set(*Name, ECVF_SetByConsole); GOwner = true; UE_LOG(LogMCUnreal, Log, TEXT("OWNER: yes"));
 		});
 	});
 }
 
-// Instant.parse + toEpochMilli: Mojang sends up to nine decimals and Java cuts them off after the third. FDateTime::ParseIso8601 rounds up instead: one millisecond too many in half of all cases,
-// then the signature of the key does not fit and the server kicks with "Invalid signature for profile public key" (seen by the user on 2026-12-28)
 static bool MCAccount_Time(FString S, FDateTime& Out)
 {
 	int32 Dot; if (S.FindChar(TEXT('.'), Dot)) { int32 End = Dot + 1; while (End < S.Len() && FChar::IsDigit(S[End])) ++End; if (End > Dot + 4) S.RemoveAt(Dot + 4, End - Dot - 4); }

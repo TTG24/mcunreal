@@ -1,14 +1,9 @@
-# Tools/ImportSounds.py — P7S offline sound import (editor commandlet).
 # Run: "C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 #        "G:\minecraftunreal\mcunreal\MCUnreal.uproject" -run=pythonscript
 #        -script="G:\minecraftunreal\mcunreal\Tools\ImportSounds.py" -abslog="...ImportSounds.log"
 #
-# Imports the P7S subset of 26.4 sound oggs (C5B-extracted at G:/minecraftunreal/mc264-data/sounds/<h2>/<hash>.ogg)
-# into /Game/MCUnreal/Sounds/<hash[:10]> as USoundWave assets via USoundFactory (Engine
 # Editor/AudioEditor/Classes/Factories/SoundFactory.h:175 "ogg;OGG Vorbis bitstream format").
 #
-# Subset selection (TASK-P7S.md): block sound sets for join-area + common blocks
-# (stone, grass[=dirt/gravel set in 26.4, Blocks.java:108], wood/planks, gravel, sand, glass),
 # player hurt/step/land, UI click. Asset name = sha1 hash prefix (10 hex chars) — deterministic,
 # matches the Hash column in Generated/MCSounds.generated.h so C++ can resolve event->asset.
 #
@@ -24,7 +19,6 @@ DEST = "/Game/MCUnreal/Sounds"
 MODE = os.environ.get("MC_IMPORT_MODE", "full")
 
 # Event prefixes for the full subset. block.* sets: stone/grass/wood/gravel/sand/glass cover
-# join-area terrain (dirt->GRAVEL set per Blocks.java:108, chest/planks->WOOD) + common builds.
 FULL_PREFIXES = [
     "minecraft:block.stone.",
     "minecraft:block.grass.",
@@ -33,7 +27,6 @@ FULL_PREFIXES = [
     "minecraft:block.sand.",
     "minecraft:block.glass.",
 ]
-# Exact events: player hurt (entity.player.hurt, SoundEvents.java:924 -> damage/hit1-3.ogg) and
 # landing. 26.4 has NO "player.land" event; the landing sounds are entity.player.small_fall /
 # big_fall (damage/fallsmall.ogg, damage/fallbig.ogg). Player step = block step events (no
 # dedicated player step sound in 26.4). UI click per task (Gui read-only, sound only).
@@ -43,7 +36,6 @@ FULL_EVENTS = [
     "minecraft:entity.player.big_fall",
     "minecraft:ui.button.click",
 ]
-# P4F mob ambient/hurt/death (GA5 + damage/death sounds). Event keys verified
 # present in Generated/MCSounds.generated.h; 26.4 creeper has NO ambient event
 # (MCSounds.generated.h only defines creeper.death/creeper.hurt), so creeper
 # contributes hurt+death only -> 17 event keys total.
@@ -118,9 +110,7 @@ def main():
         task.replace_existing = True
         task.save = True
         try:
-            # UE 5.9: AssetTools is NOT an EditorSubsystem (spike run 2026-12-20:
             # get_editor_subsystem(unreal.AssetTools) -> "Cannot nativize 'AssetTools' as 'Class'").
-            # Correct accessor: AssetToolsHelpers.get_asset_tools().
             tool = unreal.AssetToolsHelpers.get_asset_tools()
             tool.import_asset_tasks([task])
             imported += 1
@@ -131,7 +121,6 @@ def main():
     for f in failed:
         unreal.log_error(f"[ImportSounds] FAIL {f}")
 
-    # GS1 spot-check support: dump duration of every imported USoundWave.
     assets = unreal.EditorAssetLibrary.list_assets(DEST, recursive=False, include_folder=False)
     for a in assets:
         sw = unreal.EditorAssetLibrary.load_asset(a)

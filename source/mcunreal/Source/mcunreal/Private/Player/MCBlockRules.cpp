@@ -20,9 +20,9 @@ namespace
 	bool RuleOn(uint32 S, const TCHAR* Key) { return RuleProp(S, Key) == TEXT("true"); }
 	int32 RuleNum(uint32 S, const TCHAR* Key) { return FCString::Atoi(*RuleProp(S, Key)); }
 	bool RuleReplaceable(uint32 S) { return MCBlockRules::Air(S) || MCAmbientParticles::IsReplaceable(S); }
-	bool RuleSurvives(const FMCRuleWorld& W, const FIntVector& P, const TCHAR* Tag) { return MCBlockRules::HasTag(W.At(P + GRuleStep[DDown]), Tag); } // VegetationBlock.canSurvive (:40-43)
+	bool RuleSurvives(const FMCRuleWorld& W, const FIntVector& P, const TCHAR* Tag) { return MCBlockRules::HasTag(W.At(P + GRuleStep[DDown]), Tag); }
 
-	bool RuleFaceFull(const FMCVoxelShape& V, int32 Dir) // Block.isFaceFull: the face of the shape on that side covers the whole square
+	bool RuleFaceFull(const FMCVoxelShape& V, int32 Dir)
 	{
 		if (V.IsEmpty()) return false; const int32 A = Dir < 2 ? 1 : Dir < 4 ? 2 : 0, U = A == 0 ? 1 : 0, T = A == 2 ? 1 : 2; const TArray<double>& C = V.C[A]; const int32 At = Dir & 1 ? C.Num() - 2 : 0;
 		if (FMath::Abs((Dir & 1 ? C.Last() : C[0]) - (Dir & 1 ? 1.0 : 0.0)) > 1.0e-7) return false; // nothing touches that side
@@ -30,18 +30,18 @@ namespace
 		for (int32 i = 0; i + 1 < V.C[U].Num(); ++i) for (int32 j = 0; j + 1 < V.C[T].Num(); ++j) { int32 I[3]; I[A] = At; I[U] = i; I[T] = j; if (!V.IsFull(I[0], I[1], I[2])) return false; }
 		return true;
 	}
-	bool RuleAttach(const FMCRuleWorld& W, const FIntVector& Pos, int32 Dir) // MultifaceBlock.canAttachTo (:243-254)
+	bool RuleAttach(const FMCRuleWorld& W, const FIntVector& Pos, int32 Dir)
 	{
 		const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& S = D.State(W.At(Pos + GRuleStep[Dir])); return S.Sturdy(Dir ^ 1) || RuleFaceFull(D.Shape(S.Collision), Dir ^ 1);
 	}
-	bool RuleSpreads(const FMCRuleWorld& W, const FIntVector& Pos, const TCHAR* Tag) // BonemealableBlock.hasSpreadableNeighbourPos: an empty horizontal neighbour where the plant survives
+	bool RuleSpreads(const FMCRuleWorld& W, const FIntVector& Pos, const TCHAR* Tag)
 	{
 		for (int32 d = DNorth; d <= DEast; ++d) { const FIntVector P = Pos + GRuleStep[d]; if (MCBlockRules::Air(W.At(P)) && RuleSurvives(W, P, Tag)) return true; }
 		return false;
 	}
-	bool RuleLichen(const FMCRuleWorld& W, const FIntVector& Pos, uint32 S) // GlowLichenBlock (:25-27), MultifaceSpreader.canSpreadInAnyDirection
+	bool RuleLichen(const FMCRuleWorld& W, const FIntVector& Pos, uint32 S)
 	{
-		const auto Into = [&](const FIntVector& P, int32 Face) // DefaultSpreaderConfig.canSpreadInto + MultifaceBlock.isValidStateForPlacement
+		const auto Into = [&](const FIntVector& P, int32 Face)
 		{
 			const uint32 Old = W.At(P); const bool bSame = RuleIs(Old, TEXT("glow_lichen")); if (!MCBlockRules::Air(Old) && !bSame && !(RuleIs(Old, TEXT("water")) && RuleNum(Old, TEXT("level")) == 0)) return false;
 			return !(bSame && RuleOn(Old, GRuleDir[Face])) && RuleAttach(W, P, Face);
@@ -53,7 +53,7 @@ namespace
 		}
 		return false;
 	}
-	bool RulePaleCarpet(const FMCRuleWorld& W, const FIntVector& Pos, uint32 S) // MossyCarpetBlock (:258-260): createTopperWithSideChance with every side, getUpdatedState
+	bool RulePaleCarpet(const FMCRuleWorld& W, const FIntVector& Pos, uint32 S)
 	{
 		const TCHAR* Self = TEXT("pale_moss_carpet"); if (!RuleOn(S, TEXT("bottom"))) return false;
 		const FIntVector Above = Pos + GRuleStep[DUp]; const uint32 Old = W.At(Above); const bool bCarpet = RuleIs(Old, Self);
@@ -71,9 +71,9 @@ namespace
 		}
 		return bAny && bNew;
 	}
-	bool RulePortalEmpty(uint32 S) { return MCBlockRules::Air(S) || RuleIs(S, TEXT("fire")) || RuleIs(S, TEXT("soul_fire")) || RuleIs(S, TEXT("nether_portal")); } // PortalShape.isEmpty
+	bool RulePortalEmpty(uint32 S) { return MCBlockRules::Air(S) || RuleIs(S, TEXT("fire")) || RuleIs(S, TEXT("soul_fire")) || RuleIs(S, TEXT("nether_portal")); }
 	bool RulePortalFrame(uint32 S) { return MCBlockRules::HasTag(S, TEXT("nether_portal_frame")); }
-	bool RulePortal(const FMCRuleWorld& W, FIntVector Pos, const FIntVector& Right) // PortalShape.findAnyShape valid and without portal blocks
+	bool RulePortal(const FMCRuleWorld& W, FIntVector Pos, const FIntVector& Right)
 	{
 		const auto ToEdge = [&W](const FIntVector& From, const FIntVector& Dir) // getDistanceUntilEdgeAboveFrame
 		{
@@ -120,7 +120,7 @@ FMCRuleWorld MCBlockRules::World(const ::UMCConnection& C, const ::UMCWorldManag
 {
 	FMCRuleWorld W; const FMCEnvironment& Env = FMCEnvironment::Get(); W.MinY = Env.MinY(); W.Height = Env.Height(); const bool bSky = Env.HasSkyLight();
 	W.State = [&C](int32 X, int32 Y, int32 Z) { return C.GetBlockStateAt(X, Y, Z); };
-	W.SeaLevel = C.JoinGameSeaLevel; // Level.getHeight :323-335
+	W.SeaLevel = C.JoinGameSeaLevel;
 	W.Biome = [&C](int32 X, int32 Y, int32 Z) { const FMCChunk* Ch = C.Chunks.Find(((int64)(X >> 4) << 32) | (uint32)(Z >> 4)); return Ch ? Ch->GetBiomeId(X & 15, Y, Z & 15) : -1; };
 	W.Top = [&C](int32 Type, int32 X, int32 Z) { if (X < -30000000 || Z < -30000000 || X >= 30000000 || Z >= 30000000) return C.JoinGameSeaLevel + 1; const FMCChunk* Ch = C.Chunks.Find(((int64)(X >> 4) << 32) | (uint32)(Z >> 4)); return Ch ? Ch->GetHeightmap(Type, X & 15, Z & 15) : FMCEnvironment::Get().MinY(); };
 	W.Clear = [&C](const FIntVector& P) { return MCPlace_Clear(C, P); };
@@ -141,7 +141,7 @@ bool MCBlockRules::Solid(uint32 State)
 	static const TArray<uint8> T = []
 	{
 		static const TSet<FString> On = { TEXT("cobweb"), TEXT("moving_piston"), TEXT("oak_fence"), TEXT("cake"), TEXT("iron_chain"), TEXT("turtle_egg"), TEXT("dried_ghast"), TEXT("conduit"), TEXT("bamboo_sapling"), TEXT("bamboo"), TEXT("bell"), TEXT("lantern"), TEXT("soul_lantern"), TEXT("amethyst_cluster"),
-			TEXT("sculk_vein"), TEXT("icicle"), TEXT("pointed_dripstone"), TEXT("sulfur_spike"), TEXT("shulker_box") }; // Properties.forceSolidOn (Blocks.java); whole families by their endings below
+			TEXT("sculk_vein"), TEXT("icicle"), TEXT("pointed_dripstone"), TEXT("sulfur_spike"), TEXT("shulker_box") };
 		static const TSet<FString> Off = { TEXT("ladder"), TEXT("snow"), TEXT("end_rod"), TEXT("chorus_plant"), TEXT("chorus_flower"), TEXT("azalea"), TEXT("flowering_azalea"), TEXT("big_dripleaf"), TEXT("scaffolding") }; // forceSolidOff; scaffolding has no shape without a player
 		static const TCHAR* const Ends[] = { TEXT("_sign"), TEXT("_pressure_plate"), TEXT("_fence_gate"), TEXT("_banner"), TEXT("copper_chain"), TEXT("copper_lantern"), TEXT("lightning_rod"), TEXT("_shulker_box"), TEXT("_wall"), TEXT("_amethyst_bud") };
 		const FMCPhysicsData& D = FMCPhysicsData::Get(); const TArray<FMCBlockState>& S = GMCBlockRegistry.States; TArray<uint8> A; A.SetNumZeroed(S.Num());
@@ -158,7 +158,6 @@ bool MCBlockRules::Solid(uint32 State)
 
 bool MCBlockRules::Sturdy(uint32 State, int32 Face) { return FMCPhysicsData::Get().State(State).Sturdy(FMath::Clamp(Face, 0, 5)); }
 
-// VoxelShape.bounds: only cells that are filled count. The grid of a shape often runs from 0 to 1 whatever is in it; until 2026-12-26 its ends were taken, and repeaters, heads and sea pickles counted as full blocks.
 static FBox3d RuleBounds(const FMCVoxelShape& V)
 {
 	FBox3d B(ForceInit); const int32 NX = V.C[0].Num() - 1, NY = V.C[1].Num() - 1, NZ = V.C[2].Num() - 1;
@@ -166,7 +165,7 @@ static FBox3d RuleBounds(const FMCVoxelShape& V)
 	return B;
 }
 // ---- survival (canSurvive) ----
-static const FMCVoxelShape& MCRule_Support(uint32 S) // BlockState.getBlockSupportShape: the collision shape but for a few classes
+static const FMCVoxelShape& MCRule_Support(uint32 S)
 {
 	const FMCPhysicsData& D = FMCPhysicsData::Get(); const FString& N = RuleName(S); static const FMCVoxelShape Chorus = FMCVoxelShape::Box(0.0625, 0, 0.0625, 0.9375, 0.9375, 0.9375), GateX = FMCVoxelShape::Box(0.375, 0.3125, 0, 0.625, 1.5, 1), GateZ = FMCVoxelShape::Box(0, 0.3125, 0.375, 1, 1.5, 0.625);
 	if (N.EndsWith(TEXT("_leaves"))) return D.Empty; if (N == TEXT("snow") || N.EndsWith(TEXT("_hanging_sign"))) return D.Outline(S); if (N == TEXT("chorus_flower")) return Chorus;
@@ -177,7 +176,7 @@ static const FMCVoxelShape& MCRule_Support(uint32 S) // BlockState.getBlockSuppo
 static bool MCRule_Holds(uint32 S, int32 Dir, bool bCenter) // isFaceSturdy with SupportType.CENTER (the middle 2 x 2) or RIGID (the outer ring of 2) for the faces up and down
 {
 	if (MCBlockRules::Sturdy(S, Dir)) return true; const FMCVoxelShape& V = MCRule_Support(S); if (V.IsEmpty()) return false; const TArray<double>& Y = V.C[1]; const double At = Dir == DUp ? 0.9999999 : 1.0e-7; int32 Slice = -1;
-	for (int32 i = 0; i + 1 < Y.Num(); ++i) if (Y[i] <= At && At < Y[i + 1]) Slice = i; if (Slice < 0) return false; // VoxelShape.getFaceShape
+	for (int32 i = 0; i + 1 < Y.Num(); ++i) if (Y[i] <= At && At < Y[i + 1]) Slice = i; if (Slice < 0) return false;
 	const auto Cuts = [](TArray<double> C) { C.Add(0.0); C.Add(1.0); C.Sort(); return C; }; const TArray<double> X = Cuts(V.C[0]), Z = Cuts(V.C[2]);
 	const auto Cell = [](const TArray<double>& C, double P) { for (int32 i = 0; i + 1 < C.Num(); ++i) if (C[i] <= P && P < C[i + 1]) return i; return -1; };
 	for (int32 i = 0; i + 1 < X.Num(); ++i) for (int32 j = 0; j + 1 < Z.Num(); ++j)
@@ -193,7 +192,7 @@ bool MCBlockRules::Survives(const FMCRuleWorld& W, uint32 S, const FIntVector& P
 	const FString& N = RuleName(S); const FIntVector Up = Pos + GRuleStep[DUp], Down = Pos + GRuleStep[DDown]; const uint32 Below = W.At(Down);
 	const auto DirOf = [S](const TCHAR* Key) { const FString V = RuleProp(S, Key); for (int32 d = 0; d < 6; ++d) if (V == GRuleDir[d]) return d; return (int32)DNorth; };
 	const auto Behind = [&](const TCHAR* Key) { const int32 d = DirOf(Key); return Sturdy(W.At(Pos + GRuleStep[d ^ 1]), d); }; // the block at the back has a full face towards this one
-	const auto Center = [&](uint32 B, int32 Dir) { return !(Dir == DDown && HasTag(B, TEXT("unstable_bottom_center"))) && MCRule_Holds(B, Dir, true); }; // Block.canSupportCenter
+	const auto Center = [&](uint32 B, int32 Dir) { return !(Dir == DDown && HasTag(B, TEXT("unstable_bottom_center"))) && MCRule_Holds(B, Dir, true); };
 	if (N == TEXT("ladder") || N.EndsWith(TEXT("amethyst_bud")) || N == TEXT("amethyst_cluster") || N.EndsWith(TEXT("ice_crystal")) || N.EndsWith(TEXT("_coral_wall_fan"))) return Behind(TEXT("facing")); // LadderBlock, AbstractCrystalClusterBlock, BaseCoralWallFanBlock
 	if (N.EndsWith(TEXT("_coral")) || N.EndsWith(TEXT("_coral_fan"))) return Sturdy(Below, DUp);   // BaseCoralPlantTypeBlock
 	if (N == TEXT("rail") || N.EndsWith(TEXT("_rail"))) return MCRule_Holds(Below, DUp, false);    // BaseRailBlock
@@ -224,7 +223,6 @@ bool MCBlockRules::Survives(const FMCRuleWorld& W, uint32 S, const FIntVector& P
 	return true;
 }
 
-// ---- cushions (CushionItem.java:33-105, Cushion.java:167-215) ----
 bool MCBlockRules::CushionPlaces(const FMCRuleWorld& W, const FVector& Eye, const FIntVector& Clicked, int32 Face, const FVector& Hit)
 {
 	const FMCPhysicsData& D = FMCPhysicsData::Get(); const uint32 At = W.At(Clicked); FVector Loc = Hit;
@@ -233,7 +231,7 @@ bool MCBlockRules::CushionPlaces(const FMCRuleWorld& W, const FVector& Eye, cons
 		FMCPhysWorld One; One.GetState = [&](int32 X, int32 Y, int32 Z) { return FIntVector(X, Y, Z) == Clicked ? At : 0u; };
 		const FMCOutlineHit H = MCPhys_ClipOutline(One, Eye, Hit + (Hit - Eye).GetSafeNormal() * 0.001, 2); if (H.bHit) { Face = H.Face; Loc = H.Location; }
 	}
-	if (Face != DUp) return false; const FIntVector P = RuleReplaceable(At) ? Clicked : Clicked + GRuleStep[DUp]; // BlockPlaceContext.getClickedPos
+	if (Face != DUp) return false; const FIntVector P = RuleReplaceable(At) ? Clicked : Clicked + GRuleStep[DUp];
 	const double Y = Loc.Y, Thin = 0.015625, E = 1.0e-9; const FBox3d Anchor(FVector(P.X, Y - Thin, P.Z), FVector(P.X + 1.0 - E, Y, P.Z + 1.0 - E)); // the cushion is 1 x 0.25 x 1 around the middle of P at height Y
 	bool bAnchor = false;
 	for (int32 y = FMath::FloorToInt32(Y - Thin - 0.125); y <= FMath::FloorToInt32(Y) && !bAnchor; ++y) // hasAnchorBelow: the bounds of a block's outline reach into the thin layer below
@@ -266,9 +264,9 @@ bool MCBlockRules::FullWater(const FMCRuleWorld& W, const FIntVector& Pos) { con
 bool MCBlockRules::Bonemeal(const FMCRuleWorld& W, const FIntVector& Pos)
 {
 	const uint32 S = W.At(Pos); const FString& N = RuleName(S); const FRulePlant R = RulePlantOf(N); const FIntVector Up = Pos + GRuleStep[DUp], Down = Pos + GRuleStep[DDown];
-	const auto Body = [&](const FIntVector& Dir) { FIntVector P = Pos; do P += Dir; while (W.At(P) != 0 && RuleName(W.At(P)) == N); const FString Head = N.LeftChop(6); return RuleName(W.At(P)) == Head ? P : FIntVector(MAX_int32); }; // BlockUtil.getTopConnectedBlock: over "<head>_plant" to the head
+	const auto Body = [&](const FIntVector& Dir) { FIntVector P = Pos; do P += Dir; while (W.At(P) != 0 && RuleName(W.At(P)) == N); const FString Head = N.LeftChop(6); return RuleName(W.At(P)) == Head ? P : FIntVector(MAX_int32); };
 	const auto Grows = [&](const FIntVector& P, const TCHAR* Head) { return W.Inside(P.Y) && (FCString::Strcmp(Head, TEXT("kelp")) == 0 ? RuleIs(W.At(P), TEXT("water")) : Air(W.At(P))); }; // canGrowInto of the head block
-	const auto Leaf = [&](const FIntVector& P) { const uint32 B = W.At(P); return W.Inside(P.Y) && (Air(B) || RuleIs(B, TEXT("water")) || RuleIs(B, TEXT("small_dripleaf"))); }; // BigDripleafBlock.canGrowInto (:117-120)
+	const auto Leaf = [&](const FIntVector& P) { const uint32 B = W.At(P); return W.Inside(P.Y) && (Air(B) || RuleIs(B, TEXT("water")) || RuleIs(B, TEXT("small_dripleaf"))); };
 	switch (R.Kind)
 	{
 	case ERulePlant::Always: return true;
@@ -276,7 +274,7 @@ bool MCBlockRules::Bonemeal(const FMCRuleWorld& W, const FIntVector& Pos)
 	case ERulePlant::AirAboveInside: return Air(W.At(Up)) && W.Inside(Up.Y);
 	case ERulePlant::AirBelow: return Air(W.At(Down));
 	case ERulePlant::AirBelowInside: return Air(W.At(Down)) && W.Inside(Down.Y);
-	case ERulePlant::Bamboo: // BambooStalkBlock (:148-156)
+	case ERulePlant::Bamboo:
 	{
 		int32 Over = 0, Under = 0; while (Over < 16 && RuleIs(W.State(Pos.X, Pos.Y + Over + 1, Pos.Z), TEXT("bamboo"))) ++Over; while (Under < 16 && RuleIs(W.State(Pos.X, Pos.Y - Under - 1, Pos.Z), TEXT("bamboo"))) ++Under;
 		return Over + Under + 1 < 16 && RuleNum(W.State(Pos.X, Pos.Y + Over, Pos.Z), TEXT("stage")) != 1 && W.Inside(Pos.Y + Over + 1) && Air(W.State(Pos.X, Pos.Y + Over + 1, Pos.Z));
@@ -292,17 +290,17 @@ bool MCBlockRules::Bonemeal(const FMCRuleWorld& W, const FIntVector& Pos)
 	case ERulePlant::BodyUp: { const FIntVector P = Body(GRuleStep[DUp]); return P.X != MAX_int32 && Grows(P + GRuleStep[DUp], *N.LeftChop(6)); }
 	case ERulePlant::BodyDown: { const FIntVector P = Body(GRuleStep[DDown]); return P.X != MAX_int32 && Grows(P + GRuleStep[DDown], *N.LeftChop(6)); }
 	case ERulePlant::Lichen: return RuleLichen(W, Pos, S);
-	case ERulePlant::Moss: { FIntVector P = Down; while (RuleName(W.At(P)) == N) --P.Y; return Air(W.At(P)) && W.Inside(P.Y); } // HangingMossBlock (:94-113)
+	case ERulePlant::Moss: { FIntVector P = Down; while (RuleName(W.At(P)) == N) --P.Y; return Air(W.At(P)) && W.Inside(P.Y); }
 	case ERulePlant::Propagule: return !RuleOn(S, TEXT("hanging")) || RuleNum(S, TEXT("age")) != 4;
 	case ERulePlant::Carpet: return RulePaleCarpet(W, Pos, S);
 	case ERulePlant::Fungus: return RuleIs(W.At(Down), N == TEXT("warped_fungus") ? TEXT("warped_nylium") : TEXT("crimson_nylium")) && W.Inside(Up.Y);
-	case ERulePlant::Netherrack: // NetherrackBlock (:20-24)
+	case ERulePlant::Netherrack:
 	{
 		const uint32 A = W.At(Up); const FMCBlockState* B = GMCBlockRegistry.GetState(A); if (A != 0 && !(B && (B->Flags & GMCBlockModels::MCOF_SKY_DOWN))) return false;
 		for (int32 x = -1; x <= 1; ++x) for (int32 y = -1; y <= 1; ++y) for (int32 z = -1; z <= 1; ++z) if (HasTag(W.State(Pos.X + x, Pos.Y + y, Pos.Z + z), TEXT("nylium"))) return true;
 		return false;
 	}
-	case ERulePlant::Pitcher: // PitcherCropBlock (:176-197)
+	case ERulePlant::Pitcher:
 	{
 		const auto Lower = [](uint32 B) { return RuleIs(B, TEXT("pitcher_crop")) && RuleProp(B, TEXT("half")) == TEXT("lower"); }; FIntVector P = Pos; if (!Lower(S)) { P = Down; if (!Lower(W.At(P))) return false; }
 		const int32 Age = RuleNum(W.At(P), TEXT("age")); if (Age >= 4 || W.Light(P.X, P.Y, P.Z) < 8 || !W.Inside(P.Y + 1)) return false; const uint32 Over = W.State(P.X, P.Y + 1, P.Z); return Age + 1 < 3 || Air(Over) || RuleIs(Over, TEXT("pitcher_crop"));
@@ -320,7 +318,7 @@ uint32 MCBlockRules::Fire(const FMCRuleWorld& W, const FIntVector& Pos)
 	const uint32 Below = W.At(Pos + GRuleStep[DDown]); const bool bSoul = HasTag(Below, TEXT("soul_fire_base_blocks")), bFloor = MCAmbientParticles::IsFlammable(Below) || FMCPhysicsData::Get().State(Below).Sturdy(DUp); const TArray<FMCBlockState>& All = GMCBlockRegistry.States;
 	static uint32 First[2] = { 0, 0 }; if (!First[0]) for (int32 i = 0; i < All.Num(); ++i) { if (!First[0] && All[i].Name == TEXT("fire")) First[0] = i; if (!First[1] && All[i].Name == TEXT("soul_fire")) First[1] = i; }
 	if (bSoul) return First[1];
-	bool Side[6] = {}; if (!bFloor) for (int32 d = DUp; d <= DEast; ++d) Side[d] = MCAmbientParticles::IsFlammable(W.At(Pos + GRuleStep[d])); // FireBlock.getStateForPlacement (:101-118): the sides that burn; "down" has no property
+	bool Side[6] = {}; if (!bFloor) for (int32 d = DUp; d <= DEast; ++d) Side[d] = MCAmbientParticles::IsFlammable(W.At(Pos + GRuleStep[d]));
 	for (int32 i = First[0]; All.IsValidIndex(i) && All[i].Name == TEXT("fire"); ++i)
 	{
 		bool bFit = All[i].Props.FindRef(TEXT("age")) == TEXT("0"); for (int32 d = DUp; d <= DEast && bFit; ++d) bFit = (All[i].Props.FindRef(GRuleDir[d]) == TEXT("true")) == Side[d]; if (bFit) return i;

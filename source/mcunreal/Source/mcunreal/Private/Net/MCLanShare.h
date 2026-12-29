@@ -1,8 +1,4 @@
-// Q389: the own world open to LAN: bIsOpen and Port say what the server says (Net/MCOwnServer.cpp keeps them), Start asks it to open. The rest is for -mcpaper only,
-// whose server cannot do it: LAN publish of the own world (Paper server on 127.0.0.1:25600) — IntegratedServer.publishServer/unpublishServer
-// (c264 client/server/IntegratedServer.java:269-287,377-410) with the LanServerPinger broadcast (client/server/LanServerPinger.java).
-// One TCP listener on all addresses at Port relays every connection to 127.0.0.1:25600 in both directions; the ping goes out by UDP
-// multicast every 1.5 s. Started only from the WorldOptions LAN row apply, stopped when the player leaves the world and at program end.
+// Opens the own world to others in the same network.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -26,34 +22,31 @@ class FMCLanShare
 public:
 	~FMCLanShare();
 
-	// publishServer(scope, port) (IntegratedServer.java:269-287): listener on all addresses at PortIn, LanServerPinger
-	// started, scope LAN. Already published or a failure -> false (the WOS publish() chat message follows, WOS:579-588).
 	bool Start(int32 PortIn, const FString& MotdIn);
-	// unpublishServer + teardownPublishedState (IntegratedServer.java:377-381,390-410): end the thread, close everything. The own server closes with the world, or by "@unpublish".
 	void Stop();
 
-	bool bIsOpen = false; // isPublished (IntegratedServer.java:270,279): true between Start and Stop
-	int32 Port = -1;      // publishedPort (IntegratedServer.java:276,379): the listen port, -1 when not published
+	bool bIsOpen = false;
+	int32 Port = -1;
 
 private:
-	class FThread : public FRunnable // the one thread for listener, relays and pinger (LanServerPinger.java:34-54 folded in)
+	class FThread : public FRunnable
 	{
 	public:
 		explicit FThread(FMCLanShare& InOwner) : Owner(InOwner) {}
 		uint32 Run() override;
 		void Stop() override { bStop = true; }
-		bool Open(int32 PortIn); // startTcpServerListener(null, port) (:274) + LanServerPinger.java:31
-		void CloseAll();         // stopTcpServerListener (:399) + every relay pair closed (both sides when one closes)
+		bool Open(int32 PortIn);
+		void CloseAll();
 
 		std::atomic<bool> bStop{ false };
 		FMCLanShare& Owner;
 		uint64 ListenSock = 0;        // the TCP listener; 0 = none
 		uint64 PingSock = 0;          // the unbound UDP socket of the pinger
-		int64 LastPingMs = -1500;     // first tick pings at once, then every PING_INTERVAL 1500 ms (LanServerPinger.java:19,39-53)
-		TArray<FMCRelayConn> Conns;   // at most 8 (the card's cap; Java has none)
+		int64 LastPingMs = -1500;
+		TArray<FMCRelayConn> Conns;
 	};
 
-	FString Motd; // the server motd of the ping text (IntegratedServer.java IntegratedServer.java:277
+	FString Motd;
 
 	TUniquePtr<FThread> Thread;
 	TUniquePtr<FRunnableThread> ThreadHandle; // Create returns a raw FRunnableThread* (MCLanFinder.cpp:57 pattern)

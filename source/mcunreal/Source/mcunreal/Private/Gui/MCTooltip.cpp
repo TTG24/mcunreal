@@ -1,14 +1,13 @@
 // MCTooltip.cpp — LANG track implementation. See MCTooltip.h for the cite map.
 #include "Gui/MCTooltip.h"
 #include "HAL/IConsoleManager.h"
-#include "Gui/MCScreen.h" // GMCScr + MCScreen_HitTestSlot (mc.lang.customname hover target)
 #include "MCUnreal.h"
 #include "UObject/ObjectPtr.h" // TObjectPtr definition (CoreMinimal.h only forward-declares it) for the MCLang_GetAtlas cache
 #include "Generated/MCLangEff.generated.h"
 #include "Generated/MCItemIcons.generated.h"
 #include "Render/MCTextureUtil.h"
 #include "Net/MCPackAtlas.h" // MCPacks_Languages
-#include "Net/MCServerPacks.h" // GMCServerPackLang / GMCServerPackLangVersion: assets/*/lang/en_us.json overrides (Q266)
+#include "Net/MCServerPacks.h"
 #include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
 #include "Serialization/JsonReader.h"
@@ -16,24 +15,8 @@
 #include "Misc/Paths.h"
 #include "HAL/ConsoleManager.h"
 
-FString MCGPackLangFormat(const FString& S); // Net/MCServerPacks.cpp: Language.java UNSUPPORTED_FORMAT_PATTERN
+FString MCGPackLangFormat(const FString& S);
 TArray<FMCLangEffect> GMCLEffects;
-TMap<int32, FString> GMCSCustomNames;
-TMap<int32, FString> GMCSTooltipStyles; // Q87: tooltip_style component per menu slot (mc.lang.tooltipstyle cvar)
-
-// Gate drivers (TASK-LANG Jobs 2/3 — Net/MCConnection.cpp discards the 0x88/0x50
-// payloads and the item DataComponentPatch, so both paths are cvar-driven).
-static TAutoConsoleVariable<FString> CVarLangCustomName(
-	TEXT("mc.lang.customname"),
-	TEXT(""),
-	TEXT("LANG: custom_name text applied to the slot under the cursor when the value changes (empty clears)."),
-	ECVF_SetByConsole);
-
-static TAutoConsoleVariable<FString> CVarLangTooltipStyle(
-	TEXT("mc.lang.tooltipstyle"),
-	TEXT(""),
-	TEXT("Q87: tooltip_style identifier (DataComponents.java:208-209) applied to the slot under the cursor when the value changes (empty clears); selects the tooltip/background|frame sprite variants (TooltipRenderUtil.java:31,:35)."),
-	ECVF_SetByConsole);
 
 static TAutoConsoleVariable<FString> CVarLangEffects(
 	TEXT("mc.lang.effects"),
@@ -41,7 +24,6 @@ static TAutoConsoleVariable<FString> CVarLangEffects(
 	TEXT("LANG: comma-separated name:amplifier:durationTicks effect list (e.g. \"speed:1:1200\"); re-applied on change. durationTicks < 0 = infinite."),
 	ECVF_SetByConsole);
 
-// --- UTF-8 -> UTF-16 decode (mirrors Net/MCBuffer.h FMCReader::ReadUtf :161-188) ---
 static FString MCLang_DecodeUtf8(const char* Src, int32 Len)
 {
 	TArray<TCHAR> Chars;
@@ -91,7 +73,7 @@ static const FMCEnglish* MCLang_Find(const TCHAR* Key)
 	while (Lo <= Hi) { const int32 Mid = (Lo + Hi) / 2, C = FCString::Strcmp(*A[Mid].Key, Key); if (C == 0) return &A[Mid]; if (C < 0) Lo = Mid + 1; else Hi = Mid - 1; }
 	return nullptr;
 }
-bool MCLang_Has(const TCHAR* Key) { return MCLang_Find(Key) != nullptr; } // Language.has
+bool MCLang_Has(const TCHAR* Key) { return MCLang_Find(Key) != nullptr; }
 
 static TMap<FString, FString> GMCLangTable; static FString GMCLangCode = TEXT("en_us"), GMCLangWanted = TEXT("en_us"); static bool bMCLangRtl = false; // translations of the chosen language that differ from the English ones
 
@@ -109,7 +91,7 @@ static const TArray<FMCLanguageRow>& MCLang_Own() // the languages of the game i
 	return A;
 }
 
-const TArray<FMCLanguageRow>& MCLang_All() // LanguageManager.getLanguages: the game's and those of the packs (extractLanguages: the first definition counts), sorted by code
+const TArray<FMCLanguageRow>& MCLang_All()
 {
 	static TArray<FMCLanguageRow> A; static int32 Of = -1; if (Of == MCPacks_Version()) return A; Of = MCPacks_Version(); A = MCLang_Own();
 	for (const FMCPackLanguage& L : MCPacks_Languages()) if (!A.ContainsByPredicate([&L](const FMCLanguageRow& R) { return R.Code.Equals(L.Code, ESearchCase::CaseSensitive); })) A.Add({ L.Code, L.Name, L.Region, L.bRightToLeft });
@@ -123,7 +105,7 @@ void MCLang_PacksChanged()
 	if ((L ? GMCLangWanted : FString(TEXT("en_us"))) != GMCLangCode || (L && GMCLangCode != TEXT("en_us") && L->bRightToLeft != bMCLangRtl)) MCLang_Select(FString(GMCLangWanted));
 }
 
-void MCLang_Select(const FString& Code) // LanguageManager.setSelected + onResourceManagerReload; the packs are read again by the caller
+void MCLang_Select(const FString& Code)
 {
 	GMCLangWanted = Code.IsEmpty() ? FString(TEXT("en_us")) : Code; GMCLangTable.Empty(); bMCLangRtl = false; GMCLangCode = TEXT("en_us"); ++GMCServerPackLangVersion; if (Code == TEXT("en_us")) return;
 	const FMCLanguageRow* L = MCLang_All().FindByPredicate([&Code](const FMCLanguageRow& R) { return R.Code == Code; }); if (!L) return; // unknown: English only
@@ -133,26 +115,32 @@ void MCLang_Select(const FString& Code) // LanguageManager.setSelected + onResou
 	UE_LOG(LogMCUnreal, Log, TEXT("LANG: %s, %d translations"), *Code, GMCLangTable.Num());
 }
 
+FString MCLang(const TCHAR* Key, std::initializer_list<FString> With)
+{
+	const FString T = MCLang(Key); FString Out; int32 Next = 0; const FString* All = With.begin(); const int32 N = (int32)With.size(); for (int32 I = 0; I < T.Len(); ++I)
+	{
+		if (T[I] != '%' || I + 1 >= T.Len()) { Out.AppendChar(T[I]); continue; } if (T[I + 1] == '%') { Out.AppendChar('%'); ++I; continue; } int32 At = I + 1, Which = 0; while (At < T.Len() && FChar::IsDigit(T[At])) Which = Which * 10 + T[At++] - '0'; const bool bNumbered = Which > 0 && At + 1 < T.Len() && T[At] == '$'; if (bNumbered) ++At; else At = I + 1;
+		if (At >= T.Len() || (T[At] != 's' && T[At] != 'd')) { Out.AppendChar(T[I]); continue; } const int32 Take = bNumbered ? Which - 1 : Next++; if (Take < N) Out += All[Take]; I = At;
+	} return Out;
+}
 FString MCLang(const TCHAR* Key)
 {
-	// ClientLanguage.loadFrom: English, the packs' English, the chosen language, the packs' version of it; the last one wins.
 	if (GMCServerPackLangOwn.Num()) if (const FString* Own = GMCServerPackLangOwn.Find(FString(Key))) return *Own;
 	if (GMCLangTable.Num()) if (const FString* T = GMCLangTable.Find(FString(Key))) return *T;
 	if (const FString* Pack = GMCServerPackLang.Find(FString(Key))) return *Pack;
-	const FMCEnglish* Found = MCLang_Find(Key); return Found ? Found->Value : FString(Key); // missing key -> the key itself: Language.java:96-97
+	const FMCEnglish* Found = MCLang_Find(Key); return Found ? Found->Value : FString(Key);
 }
 
 FString MCLang_ItemName(int32 ItemId)
 {
 	static TMap<int32, FString> Cache;
-	static int32 Ver = -1; // MCLang now returns pack overrides: drop the cache when the pack lang reloads (Q266)
+	static int32 Ver = -1;
 	if (Ver != GMCServerPackLangVersion) { Cache.Empty(); Ver = GMCServerPackLangVersion; }
 	if (const FString* Cached = Cache.Find(ItemId)) return *Cached;
 	FString Result;
 	if (ItemId >= 0 && ItemId < (int32)MCItemIcons::GItemCount)
 	{
 		const char* Path = MCItemIcons::GItemNames[ItemId]; // bare jar path (build_item_icons.py)
-		// descriptionId rules (Item.java:391-397): prefer the block key when present.
 		const FString BlockKey = FString::Printf(TEXT("block.minecraft.%hs"), Path);
 		if (MCLang_Has(*BlockKey))
 			Result = MCLang(*BlockKey);
@@ -163,7 +151,6 @@ FString MCLang_ItemName(int32 ItemId)
 	return Result;
 }
 
-// --- VarInt reader (m264 FriendlyByteBuf.readVarInt) ---
 static bool MCLang_ReadVarInt(const uint8* Data, int32 Len, int32& Off, int32& Out)
 {
 	uint32 Result = 0;
@@ -179,8 +166,6 @@ static bool MCLang_ReadVarInt(const uint8* Data, int32 Len, int32& Off, int32& O
 	return false;
 }
 
-// ClientboundUpdateMobEffectPacket (m264 .../game/ClientboundUpdateMobEffectPacket.java:48-55):
-// VarInt entityId + MobEffect holder varint + VarInt amplifier + VarInt duration + byte flags.
 bool MCLang_ParseUpdateMobEffect(const uint8* Data, int32 Len, int32& Off,
 	int32& OutEntityId, int32& OutEffectId, int32& OutAmplifier, int32& OutDuration, uint8& OutFlags)
 {
@@ -196,7 +181,6 @@ bool MCLang_ParseUpdateMobEffect(const uint8* Data, int32 Len, int32& Off,
 	return true;
 }
 
-// ClientboundRemoveMobEffectPacket (m264 record :10-17): VarInt entityId + VarInt effect.
 bool MCLang_ParseRemoveMobEffect(const uint8* Data, int32 Len, int32& Off,
 	int32& OutEntityId, int32& OutEffectId)
 {
@@ -231,29 +215,8 @@ void MCLang_RemoveEffect(int32 EffectId)
 		if (GMCLEffects[i].EffectId == EffectId) GMCLEffects.RemoveAtSwap(i);
 }
 
-void MCLang_SetCustomNameForHoveredSlot(const FString& Name)
-{
-	int32 SX = 0, SY = 0;
-	const int32 Idx = MCScreen_HitTestSlot(SX, SY);
-	if (Idx < 0) return; // -999 inside bg off-slot, -1000 outside (MCScreen.h:111-114)
-	if (Name.IsEmpty()) GMCSCustomNames.Remove(Idx);
-	else GMCSCustomNames.Add(Idx, Name);
-}
-
-// Q87: same hovered-slot gate as the custom name (MCScreen_HitTestSlot, MCScreen.h:111-114).
-void MCLang_SetTooltipStyleForHoveredSlot(const FString& Style)
-{
-	int32 SX = 0, SY = 0;
-	const int32 Idx = MCScreen_HitTestSlot(SX, SY);
-	if (Idx < 0) return;
-	if (Style.IsEmpty()) GMCSTooltipStyles.Remove(Idx);
-	else GMCSTooltipStyles.Add(Idx, Style);
-}
-
 void MCLang_TickEffects()
 {
-	// Duration tick-down; expiry at 0 (MobEffectInstance tick). Duration < 0 = infinite
-	// (MobEffectUtil.java:18-20 isInfiniteDuration -> "effect.duration.infinite").
 	for (int32 i = GMCLEffects.Num() - 1; i >= 0; --i)
 	{
 		FMCLangEffect& E = GMCLEffects[i];
@@ -281,26 +244,8 @@ void MCLang_TickEffects()
 			const int32 EffectId = MCLang_FindEffectId(*Name);
 			if (EffectId >= 0)
 				MCLang_ApplyEffect(EffectId, FCString::Atoi(*AmpStr), FCString::Atoi(*DurStr),
-					/*flags*/ 6); // VISIBLE|SHOW_ICON (ClientboundUpdateMobEffectPacket.java:17,:19-21)
+					/*flags*/ 6);
 		}
-	}
-
-	// mc.lang.customname cvar: apply to the hovered slot on change.
-	static FString LastCustomName;
-	const FString CustomName = CVarLangCustomName.GetValueOnGameThread();
-	if (CustomName != LastCustomName)
-	{
-		LastCustomName = CustomName;
-		MCLang_SetCustomNameForHoveredSlot(CustomName);
-	}
-
-	// Q87: mc.lang.tooltipstyle cvar: apply to the hovered slot on change (same gate as custom name).
-	static FString LastTooltipStyle;
-	const FString TooltipStyle = CVarLangTooltipStyle.GetValueOnGameThread();
-	if (TooltipStyle != LastTooltipStyle)
-	{
-		LastTooltipStyle = TooltipStyle;
-		MCLang_SetTooltipStyleForHoveredSlot(TooltipStyle);
 	}
 }
 

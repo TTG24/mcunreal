@@ -1,64 +1,4 @@
-"""C1 — Block-state -> model table generator for MCUnreal (Minecraft 26.4).
-
-Reads, from G:/minecraftunreal/mc264-data/client-26.4.jar:
-  assets/minecraft/blockstates/*.json   (variants + multipart definitions)
-  assets/minecraft/models/**/*.json     (model geometry, #parent chains, texture maps)
-and G:/minecraftunreal/mc264-data/blockstatedump.tsv (live Paper 26.4 registry dump:
-  stateId \t networkId \t minecraft:name \t Block{minecraft:name}[prop=val,...]).
-
-Semantics implemented 1:1 from the Mojang-mapped client source under
-G:/minecraftunreal/java-src/:
-  c264/net/minecraft/client/renderer/block/dispatch/BlockStateModelDispatcher.java
-      - blockstate JSON = optional "variants" map + optional "multipart" list.
-      - multipart states: MultiPartModel collects EVERY selector whose when matches
-        (dispatch/multipart/MultiPartModel.java SharedBakedState.selectModels).
-      - variants take precedence: instantiate() puts simpleModels first, multipart
-        via putIfAbsent (BlockStateModelDispatcher.instantiate).
-  c264/.../dispatch/VariantSelector.java
-      - variant key "p=v,q=w": comma-separated prop=value pairs, ALL must equal.
-  c264/.../dispatch/BlockStateModel.java + WeightedVariants.java + SingleVariant.java
-      - variant/apply value = single {model,x,y,z,uvlock,weight?} OR a list of those
-        (weighted random pick, weight defaults to 1).
-  c264/.../dispatch/multipart/{Selector,Condition,CombinedCondition,KeyValueCondition}.java
-      - selector = optional "when" + "apply". when = key-value map (prop -> "a|b",
-        "!a", legacy bool/int) or {"AND":[...]}/{"OR":[...]}. Missing when = always.
-  c264/net/minecraft/client/resources/model/cuboid/CuboidModel.java
-      - model JSON = parent + textures + optional elements.
-  c264/.../resources/model/sprite/TextureSlots.java (+ Material.java, MaterialBaker.java)
-      - texture map slots: "#ref" reference or Material (sprite id string, or
-        {sprite, force_translucent}). Child map overrides parent (resolved chain).
-      - face "texture" value: slot lookup (strip leading '#'; a bare name is looked
-        up as a slot key too — MaterialBaker.resolveSlot -> TextureSlots.getMaterial).
-  c264/.../resources/model/cuboid/CuboidModelElement.java
-      - element = from/to (0..16), rotation {origin(*0.0625 -> 0..1), axis+angle or
-        x/y/z euler, rescale}, faces map, shade_direction_override, light_emission.
-  c264/.../resources/model/cuboid/UnbakedCuboidGeometry.java
-      - flat elements skip faces on the degenerate axis (from.x==to.x etc.).
-      - cullface null -> unculled quad.
-  c264/.../resources/model/cuboid/CuboidFace.java
-      - face defaults: tintindex=-1, rotation=0 (Quadrant), cullface=none,
-        uv=null -> FaceBakery.defaultFaceUV (c264/.../cuboid/FaceBakery.java).
-      - per-vertex uv: getU/getV via Quadrant.rotateVertexIndex (m264/com/mojang/math/Quadrant.java).
-  c264/net/minecraft/client/renderer/FaceInfo.java
-      - quad vertex order per facing (used for cross-model diagonal quads).
-  c264/.../resources/model/cuboid/CuboidRotation.java
-      - rescale: per-axis scale = 1/max-component of rotated axis unit; transform
-        applied as v' = origin + R * (s componentwise* (v - origin)).
-
-Render types:
-  MCRT_CUBE  element geometry.
-  MCRT_CROSS model has y-axis 45deg rotated element(s) (block/cross.json,
-             block/tinted_cross.json pattern); 2 diagonal quads precomputed
-             (per-element plane, FaceInfo vertex order, element rotation baked).
-  MCRT_FLUID water/lava/bubble_column: model JSON geometry is empty
-             (jar assets/minecraft/models/block/water.json has only "particle");
-             geometry is procedural in c264/net/minecraft/client/renderer/block/FluidModel.java
-             (same set as Tools/build_model_db.py FLUID_BLOCKS).
-  MCRT_VOID  nothing resolved (air etc.).
-
-Output: Source/mcunreal/Public/Generated/MCBlockModels.generated.h
-Run: PYTHONIOENCODING=utf-8 python -I Tools/build_block_models.py
-"""
+"""C1 — Block-state -> model table generator for MCUnreal (Minecraft 26.4)."""
 import io
 import json
 import math
@@ -74,15 +14,13 @@ JAR = r"G:/minecraftunreal/mc264-data/client-26.4.jar"
 DUMP = r"G:/minecraftunreal/mc264-data/blockstatedump.tsv"
 OUT = r"G:/minecraftunreal/mcunreal/Source/mcunreal/Public/Generated/MCBlockModels.generated.h"
 
-# Mojang-mapped 26.4 java source (occlusion flag extraction — FIDELITY GAP A)
 SRC = r"G:/minecraftunreal/java-src/m264/net/minecraft"
 SRC_BLOCK = SRC + r"/world/level/block"
 SRC_REFS = SRC + r"/references"
 
-FACE_ORDER = ["down", "up", "north", "south", "west", "east"]  # c264 Direction enum order
+FACE_ORDER = ["down", "up", "north", "south", "west", "east"]
 DIR_IDX = {d: i for i, d in enumerate(FACE_ORDER)}
 DIR_NONE = 255
-# FaceInfo.java vertex extents per facing: (xFace, yFace, zFace) with MIN/MAX selection
 FACE_INFO = {
     "down":  [("minX", "minY", "maxZ"), ("minX", "minY", "minZ"), ("maxX", "minY", "minZ"), ("maxX", "minY", "maxZ")],
     "up":    [("minX", "maxY", "minZ"), ("minX", "maxY", "maxZ"), ("maxX", "maxY", "maxZ"), ("maxX", "maxY", "minZ")],
@@ -93,8 +31,6 @@ FACE_INFO = {
 }
 FLUID_BLOCKS = {"water", "lava", "bubble_column"}  # Tools/build_model_db.py + block/water.json empty geometry
 
-# ColorCollection.registerBlocks / WeatheringCopperCollection.registerBlocks name generation
-# (m264/net/minecraft/world/level/block/collections/{ColorCollection,WeatheringCopperCollection}.java;
 #  verified against blockstatedump.tsv: white_wool ... black_wool, copper_block/exposed_copper/waxed_copper_block ...)
 DYE_COLORS = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
               "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
@@ -137,8 +73,7 @@ def strip_ns(s):
 
 # ---------------------------------------------------------------- texture resolution
 def resolve_texmap_slot(texmap, slot, depth=0):
-    """TextureSlots.getMaterial semantics: slot value is '#ref' (follow in merged map)
-    or a Material (sprite id string / {sprite, force_translucent}). -> (spriteName|None, forceTranslucent)."""
+    """or a Material (sprite id string / {sprite, force_translucent}). -> (spriteName|None, forceTranslucent)."""
     if depth > 8 or slot not in texmap:
         return None, False
     val = texmap[slot]
@@ -163,10 +98,7 @@ def resolve_texmap_slot(texmap, slot, depth=0):
 
 
 def face_texture_name(texmap, texval):
-    """Face 'texture' string -> slot lookup (strip '#') -> (sprite name, forceTranslucent).
-    VIS2 JOB D: the per-slot force_translucent flag (Material.java FULL_CODEC) drives
-    FaceBakery.computeMaterialTransparency (:38-49) — kept per-face, not collapsed to
-    the model-level FCBModel.Tr."""
+    """Face 'texture' string -> slot lookup (strip '#') -> (sprite name, forceTranslucent)."""
     if not isinstance(texval, str):
         return None, False
     slot = texval[1:] if texval.startswith("#") else texval
@@ -203,7 +135,6 @@ def elem_rotation(elem):
     if "axis" in rot or "angle" in rot:
         return {"mode": 1, "axis": rot.get("axis", "y").lower(), "angle": float(rot.get("angle", 0)),
                 "euler": [0.0, 0.0, 0.0], "origin": origin, "rescale": rescale}
-    # EulerXYZRotation (CuboidRotation.java): rotationZYX(z, y, x) degrees
     return {"mode": 2, "axis": "y", "angle": 0.0,
             "euler": [float(rot.get("x", 0)), float(rot.get("y", 0)), float(rot.get("z", 0))],
             "origin": origin, "rescale": rescale}
@@ -223,8 +154,7 @@ def euler_matrix(e):
 
 
 def apply_elem_rotation(point, rot):
-    """FaceBakery.rotateVertexBy + CuboidRotation rescale: v' = origin + M * (s * (v - origin)),
-    M = rotation (axis+angle or euler), s = per-axis rescale scales (CuboidRotation.computeRescale)."""
+    """Makes one of the files of the game."""
     if rot["mode"] == 0 or rot["mode"] == 2 and all(a == 0 for a in rot["euler"]):
         return point
     o = rot["origin"]
@@ -234,7 +164,6 @@ def apply_elem_rotation(point, rot):
     else:
         M = euler_matrix(rot["euler"])
     if rot["rescale"]:
-        # CuboidRotation.computeRescale: scale_i = 1 / max|component| of M * axisUnit_i
         s = []
         for i in range(3):
             unit = [0.0, 0.0, 0.0]
@@ -247,8 +176,7 @@ def apply_elem_rotation(point, rot):
 
 
 def default_face_uv(frm, to, facing):
-    """FaceBakery.defaultFaceUV — uv rect (minU,minV,maxU,maxV) in 0..16 tile space
-    when the model JSON face omits 'uv'."""
+    """when the model JSON face omits 'uv'."""
     fx, fy, fz = frm
     tx, ty, tz = to
     if facing == "down":
@@ -265,7 +193,7 @@ def default_face_uv(frm, to, facing):
 
 
 def quadrant_of(deg):
-    """Quadrant.parseJson (m264/com/mojang/math/Quadrant.java): 0/90/180/270 -> 0..3."""
+    """Makes one of the files of the game."""
     d = int(deg) % 360
     if d < 0:
         d += 360
@@ -273,7 +201,7 @@ def quadrant_of(deg):
 
 
 def face_vertex_uv(uv, q, index):
-    """CuboidFace.getU/getV + Quadrant.rotateVertexIndex. Returns (u,v) in 0..16 tile space."""
+    """Makes one of the files of the game."""
     src = (index + q) % 4
     minU, minV, maxU, maxV = uv
     u = minU if src in (0, 1) else maxU
@@ -310,7 +238,6 @@ def resolve_model(path, depth=0):
         for k, v in (m.get("textures") or {}).items():
             texmap[k] = v
 
-    # elements: leaf-most model that defines them (CuboidModel.geometry null -> parent's).
     elements = None
     for m in chain:
         if "elements" in m:
@@ -375,9 +302,7 @@ def parse_element(elem, texmap):
 
 
 def build_cross_quads(pelems):
-    """Precompute diagonal quads for cross models: per element, per present face,
-    FaceInfo vertex order (c264 FaceInfo.java), element rotation baked (0..1 units),
-    per-vertex uv via CuboidFace.getU/getV + Quadrant.rotateVertexIndex."""
+    """Precompute diagonal quads for cross models: per element, per present face,"""
     quads = []
     for e in pelems:
         frm, to = e["from"], e["to"]
@@ -402,7 +327,7 @@ def build_cross_quads(pelems):
 
 # ---------------------------------------------------------------- blockstate evaluation
 def match_variant_key(key, props):
-    """VariantSelector.predicate: all 'p=v' pairs (comma-separated) must equal."""
+    """Makes one of the files of the game."""
     if key == "":
         return 0
     n = 0
@@ -487,7 +412,6 @@ def resolve_state(name, props):
                     parts.append((spec, w))
         if parts:
             return parts, None
-        # MultiPartModel.selectModels returns an empty list when no selector matches
         # (e.g. wall up=false with no sides) -> empty baked model, renders nothing.
         # This is a valid resolved state (PartCount=0), not an error.
         return [], "EMPTY_OK"
@@ -495,21 +419,10 @@ def resolve_state(name, props):
 
 
 # ---------------------------------------------------------------- vanilla occlusion flags (FIDELITY GAP A)
-# Extracted from the Mojang-mapped 26.4 source under SRC (m264 = server/common):
-#   world/level/block/Blocks.java            — every registration: factory class(es) + Properties chain
-#   world/level/block/state/BlockBehaviour.java
-#       getShape default = Shapes.block()            (line ~319)
 #       getOcclusionShape default = state.getShape   (line ~283)
 #       propagatesSkylightDown = !isShapeFullBlock(getShape) && fluidState.isEmpty (line 403-405)
-#       initCache: occlusionShape = canOcclude ? getOcclusionShape : Shapes.empty() (line ~514)
-#   world/level/block/Block.java
 #       shouldRenderFace (line 303-334): occluder = neighbor.getFaceOcclusionShape(dir.getOpposite());
-#         occluder == Shapes.block() -> cull; neighbor.skipRendering -> cull; occluder empty -> render;
-#         else cull iff Shapes.joinIsNotEmpty(state.getFaceOcclusionShape(dir), occluder, ONLY_FIRST).
-#       isShapeFullBlock (line 90-97): shape == Shapes.block().
-#   world/level/block/{HalfTransparentBlock,IceBlock,LeavesBlock,LiquidBlock,AirBlock}.java — skipRendering
 #       / getRenderShape overrides.
-# NOTE: Properties.isViewBlocking governs ENTITY view-blocking (isSuffocating default, BlockBehaviour.java
 #       ~1046), NOT face culling — face culling is fully governed by the shape/skipRendering rules above.
 def read_java(path):
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -546,9 +459,7 @@ def match_brace(txt, i):
 
 
 def parse_block_ids():
-    """BlockItemIds.java / BlockIds.java: CONST -> registry name.
-    Forms: BlockItemId.create("name"[, item]), createSimpleColored("base") (ColorCollection),
-    createSimpleCopper("base") (WeatheringCopperCollection), prefixWithState(...ByState("base",...))."""
+    """Makes one of the files of the game."""
     ids = {}
     colstate = {}  # collection CONST -> [fresh, exposed, weathered, oxidized] base names (ByState)
     for fn in ("BlockItemIds.java", "BlockIds.java"):
@@ -598,7 +509,7 @@ def find_method_body(txt, meth):
 
 
 def scan_block_classes():
-    """Every .java under world/level/block: extends link + shape/skip/render method bodies."""
+    """Makes one of the files of the game."""
     classes = {}
     for root, _dirs, files in os.walk(SRC_BLOCK):
         for fn in files:
@@ -619,7 +530,7 @@ def scan_block_classes():
 
 
 def parse_blocks_java():
-    """Blocks.java field -> (callname, args). Also field -> create("name") base."""
+    """Makes one of the files of the game."""
     txt = read_java(os.path.join(SRC_BLOCK, "Blocks.java"))
     create_names = {}
     for m in re.finditer(r'(\w+)\s*=\s*(?:[\w.]+\.)?create\w*\("([^"]+)"', txt):
@@ -656,7 +567,6 @@ def resolve_call_names(callname, args, ids, create_names, field_args, depth=0, c
             return [c + "_" + base for c in DYE_COLORS]
         # WeatheringCopperCollection: ByState(unaffected, exposed, weathered, oxidized) bases;
         # names = state prefix + base, e.g. copper_block -> copper_block, exposed_copper,
-        # weathered_copper, oxidized_copper (+ waxed_ variants). WeatheringCopperCollection.java:23-24,130.
         if m and m.group(1) in colstate:
             bases = colstate[m.group(1)]
             names = [COPPER_PREFIXES[i] + bases[i] for i in range(min(4, len(bases)))]
@@ -758,10 +668,7 @@ def touch_mask(boxes):
 
 
 def classify_shape(body, file_text):
-    """-> (kind, union touchmask). kind: full / empty / partial.
-    full/empty only for a whole-body simple return (SlabBlock switches half->DOUBLE->Shapes.block()
-    is a partial per-state shape). partial: union of every `new AABB(...)` literal in the shape
-    method + defining class file (Slab/Stair/Wall keep their shapes in static SHAPE_* fields)."""
+    """-> (kind, union touchmask). kind: full / empty / partial."""
     norm = re.sub(r'\s+', ' ', body).strip()
     if re.fullmatch(r'\{\s*return\s+Shapes\.block\(\)\s*;\s*\}', norm):
         return "full", 0x3F
@@ -787,13 +694,13 @@ def skip_category(chain, classes):
             continue
         b = m["skipRendering"]
         if "FACE_OCCLUDING_ICE_BLOCKS" in b:
-            return 2  # IceBlock.java:32-34 — neighbor in BlockTags.FACE_OCCLUDING_ICE_BLOCKS
+            return 2
         if "instanceof LeavesBlock" in b:
-            return 3  # LeavesBlock.java:46-48 — !cutoutLeaves && neighbor is LeavesBlock
+            return 3
         if "getFluidState().is(this.fluid)" in b:
-            return 4  # LiquidBlock.java:117-119 — same fluid
+            return 4
         if "neighborState.is(this)" in b:
-            return 1  # HalfTransparentBlock.java:19-21 — same block (glass/pane)
+            return 1
         norm = re.sub(r'\s+', ' ', b)
         if "return false" in norm or "super.skipRendering" in norm:
             return 0  # BlockBehaviour default / pure super delegation
@@ -840,7 +747,6 @@ def build_block_info(cls_list, props, classes):
         for c in chain:
             m = classes.get(c, {}).get("methods", {})
             body = m.get("getOcclusionShape")
-            # BlockBehaviour.getOcclusionShape default is a pure delegation to getShape (~:283)
             if body and "getShape" in body and not re.search(r'Shapes\.|AABB', body):
                 body = None
             if not body:
@@ -857,9 +763,7 @@ def build_block_info(cls_list, props, classes):
 
 
 def state_shape_mask(info, props):
-    """Per-state touch mask: when the shape method switches on a property whose value matches
-    a case label (SlabBlock: half=top/bottom/double -> SHAPE_TOP/SHAPE_BOTTOM/Shapes.block()),
-    use that branch's mask; else the class union."""
+    """Per-state touch mask: when the shape method switches on a property whose value matches"""
     body = info.get("_shape_body")
     if not body or info["shape"] != "partial":
         return info["mask"]
@@ -1007,7 +911,6 @@ def main():
             parts_out.append((mid, x, y, z, 1 if uvl else 0, w))
         if note == "EMPTY_OK":
             # multipart evaluated, no selector matched -> empty model (PartCount=0),
-            # exactly what MultiPartModel.selectModels produces. Resolved.
             n_resolved_states += 1
         elif not part_refs:
             unresolved.append((sid, name, note))
@@ -1016,13 +919,8 @@ def main():
         state_parts.append((len(part_refs), start))
 
     # ---------------------------------------------------------------- VIS2 JOB D: translucent layer
-    # ChunkSectionLayer.byTransparency (c264 .../renderer/chunk/ChunkSectionLayer.java:30-36):
     #   hasTranslucent -> TRANSLUCENT, else hasTransparent -> CUTOUT, else SOLID.
-    # Per-face (cuboid/FaceBakery.java:38-49 computeMaterialTransparency): slot
     # force_translucent -> TRANSLUCENT directly; else the sprite pixel class over the face
-    # uv rect (texture/SpriteContents.java:224-252: uv/16 -> px rect via floor/ceil, OR over
-    # every unique frame; full 0..1 rect -> whole-sprite cached class, SpriteContents.java:83).
-    # Pixel class (blaze3d/platform/NativeImage.java:490-505): alpha==0 -> hasTransparent,
     # 0<alpha<255 -> hasTranslucent. A state gets MCOF_TRANSLUCENT when ANY face of ANY
     # resolved part is translucent (vanilla buckets per quad; the mesher routes per state —
     # equivalent for glass/ice/slime/honey, coarser for mixed models like redstone dust).
@@ -1062,8 +960,7 @@ def main():
         return g
 
     def _rect_has_translucent(px, W, H, x0, y0, x1, y1):
-        """NativeImage.computeTransparency rect scan: any 0<alpha<255 pixel.
-        Rect clamped to the strip image (mcmeta frame indices can exceed the grid)."""
+        """Rect clamped to the strip image (mcmeta frame indices can exceed the grid)."""
         x0 = max(0, min(x0, W)); x1 = max(0, min(x1, W))
         y0 = max(0, min(y0, H)); y1 = max(0, min(y1, H))
         for yy in range(y0, y1):
@@ -1076,7 +973,7 @@ def main():
     _face_tr_cache = {}
 
     def face_translucent(tname, uv, force):
-        """FaceBakery.computeMaterialTransparency -> bool (TRANSLUCENT layer?)."""
+        """Makes one of the files of the game."""
         if force:
             return True
         if not tname:
@@ -1090,7 +987,6 @@ def main():
             px, W, H, fw, fh, nfx, nfy, frames_idx = g
             u0, v0, u1, v1 = uv[0] / 16.0, uv[1] / 16.0, uv[2] / 16.0, uv[3] / 16.0
             if u0 == 0.0 and v0 == 0.0 and u1 == 1.0 and v1 == 1.0:
-                # whole sprite incl. every strip cell (SpriteContents.java:83 cached class)
                 res = _rect_has_translucent(px, W, H, 0, 0, nfx * fw, nfy * fh)
             else:
                 x0 = int(math.floor(u0 * fw))
@@ -1150,7 +1046,6 @@ def main():
         if info is None:
             n_unmatched += 1
             unmatched_names[name] = unmatched_names.get(name, 0) + 1
-            # conservative default: solid full-cube occluder (BlockBehaviour.getShape default)
             state_flags.append((1 | 2, 0x3F, 0, 0))
             continue
         fluid = info["fluid"] or name in FLUID_BLOCKS
@@ -1177,7 +1072,7 @@ def main():
         # A partial-dyn state whose refined per-state mask is full (e.g. DOUBLE slab) has a
         # full shape for that state -> no skylight propagation.
         if shape != "full" and mask != 0x3F and not fluid:
-            flags |= 64   # MCOF_SKY_DOWN (BlockBehaviour.java:403-405)
+            flags |= 64
         skipb = (info["skip"] & 7) | (info["fam"] << 3) | (64 if info["leaves"] else 0)
         # VIS2 JOB D: ChunkSectionLayer.TRANSLUCENT routing bit (any translucent face).
         if state_is_translucent(len(state_flags)):
@@ -1197,8 +1092,6 @@ def main():
         pass
     # also faces of models referenced: iterate elems_out covers all cube models; quads cover cross.
 
-    # VIS2 JOB B: fluid flowing sprites (FluidModel.java flowingMaterial / FluidRenderer.java
-    # :295 sides + :152-166 flowing top). Fluids render procedurally so these never appear in
     # block-model JSON; appended AFTER collection so existing tex_idx values stay stable.
     # MCChunkMesher.cpp looks tiles up by key ("block/water_flow"/"block/lava_flow").
     for _t in ("block/water_flow", "block/lava_flow"):
@@ -1257,7 +1150,6 @@ def main():
 
 if __name__ == "__main__":
     main()
-    # RULE (TASK-VIS3 2026-12-21): MCBlockModels.generated.h and mcatlas.png/MCAtlas.generated.h
     # belong together. The atlas packs textures in GCBTextureNames order; regenerating the model
     # header without repacking the atlas silently shifts every index (VIS2 16:20 run: 1271 textures
     # vs a 1232-texture atlas -> everything above index 122 drew the wrong picture). Always repack.

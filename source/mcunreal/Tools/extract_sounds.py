@@ -2,7 +2,6 @@
 # Tools/extract_sounds.py — TASK C5B: offline ogg payload extraction.
 #
 # Copies every DISTINCT ogg object referenced by G:/minecraftunreal/mc264-data/soundfiles.tsv
-# (kind=file rows; 5,211 distinct per C5 run 2026-12-20, QWEN4-REPORT.md) from the Prism
 # Launcher object store:
 #   %APPDATA%/PrismLauncher/assets/objects/<hash[:2]>/<hash>
 # to:
@@ -136,7 +135,6 @@ def main():
     print("sha1-verified dest files: %d/%d, 0 missing, 0 mismatches" % (copied + recopied + skipped, len(objects)))
     print("expected distinct payload total: %d bytes" % total_expected)
 
-    # G3-style spot checks: 5 random files, sha1 re-verify + OGG magic.
     picks = random.sample(sorted(objects), 5)
     print("--- random spot-check (5):")
     ok = 0

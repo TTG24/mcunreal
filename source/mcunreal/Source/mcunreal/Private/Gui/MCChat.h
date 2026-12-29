@@ -1,19 +1,4 @@
-// MCChat.h — P6M (TASK-P6M): boot-state machine + chat ring buffer.
-//
-// Boot flow (JOB 1): default launch lands in Menu (no connection). cvar mc.net.autojoin 1
-// restores the pre-P6 behavior (BeginPlay immediately connects, boot state skips to Playing
-// on join). States:
-//   Menu          -> main menu (or server list / direct-connect screen), no socket
-//   ServerStarting-> bundled Paper server process spawning, waiting for "Done" in stdout
-//   Joining       -> TCP connect + handshake/login/config in flight
-//   Playing       -> JoinGame received, world running
-//
-// Chat store (JOB 4): fed by UMCConnection::HandlePlayCb cases
-//   0x7D SYSTEM_CHAT   (GameProtocols.java:266 -> 266-141)
-//   0x22 DISGUISED_CHAT (:175)
-//   0x41 PLAYER_CHAT   (:208)
-//   0x20 DELETE_CHAT   (:173) — removes the signed message by signature id
-// Read every frame by UMCHudWidget's bottom-left chat area (ChatComponent.java layout).
+// Opens and closes the chat, and says whether it takes what is typed.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -38,7 +23,7 @@ struct FMCChatLine
 {
 	FString Text;            // §-coded, newlines already split into separate store entries
 	int64 GlobalIndex = -1;  // 0x41 globalIndex; -1 for system/disguised chat (never deletable)
-	int32 SigId = -1;        // 0x41 MessageSignature id (wire value - 1, MessageSignature.java:84-86); -1 = unsigned
+	int32 SigId = -1;
 	double ReceivedAtMs = 0.0;
 };
 
@@ -59,9 +44,6 @@ extern FMCChatStore GMCChatStore;
 // F3 debug overlay toggle (PC binds F3; MCHudWidget draws the left column while Playing).
 extern bool GMCF3Open;
 
-// Split a legacy §-coded string into colored segments (§0-§f, §r reset; §l/§o/§m/... ignored —
-// the font atlas carries no variant fonts, documented TASK-P6M approximation). Shared by the
-// server-list MOTD render and the HUD chat lines.
 struct FMCLegacySegment
 {
 	FString Text;

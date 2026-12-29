@@ -88,7 +88,7 @@ namespace
 		FMatrix44d R = FMatrix44d::Identity; const FVector3d X = Q.RotateVector(FVector3d(1, 0, 0)), Y = Q.RotateVector(FVector3d(0, 1, 0)), Z = Q.RotateVector(FVector3d(0, 0, 1));
 		for (int32 r = 0; r < 3; ++r) { R.M[r][0] = X[r]; R.M[r][1] = Y[r]; R.M[r][2] = Z[r]; } return R;
 	}
-	FMatrix44d MCPackI_Local(const FMatrix44d& Parent, const FObj& O) // Transformation.compose(parent, transformation): translation, left_rotation, scale, right_rotation
+	FMatrix44d MCPackI_Local(const FMatrix44d& Parent, const FObj& O)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* A = nullptr;
 		if (O->TryGetArrayField(TEXT("transformation"), A) && A->Num() == 16) { FMatrix44d M; for (int32 i = 0; i < 16; ++i) M.M[i / 4][i % 4] = (*A)[i]->AsNumber(); return MCPackI_Mul(Parent, M); } // MATRIX4F: row by row
@@ -217,7 +217,7 @@ namespace
 			for (int32 V : T->FireworkColors) { C[0] += V >> 16 & 255; C[1] += V >> 8 & 255; C[2] += V & 255; }
 			return A | (uint32)(C[0] / N) << 16 | (uint32)(C[1] / N) << 8 | (uint32)(C[2] / N);
 		}
-		if (Ty == TEXT("grass")) return T && T->Grass >= 0 ? (uint32)T->Grass | A : 0xFF7CBD6Bu; // GrassColor.get(0.5, 1.0), the values all of the game's files use
+		if (Ty == TEXT("grass")) return T && T->Grass >= 0 ? (uint32)T->Grass | A : 0xFF7CBD6Bu;
 		if (Ty == TEXT("team")) return (T && T->Team >= 0 ? (uint32)T->Team : Def) | A;
 		return 0xFFFFFFFFu;
 	}
@@ -311,7 +311,6 @@ TSharedPtr<FMCPackItemState> MCPackItem_Make(int32 ItemId, int32 Count, int32 Da
 	TSharedPtr<FMCPackItemState> S = MakeShared<FMCPackItemState>(); S->ItemId = ItemId; S->Count = Count; S->Damage = Damage; S->MaxDamage = MaxDamage > 0 ? MaxDamage : (ItemId >= 0 && ItemId < (int32)MCItemIcons::GItemCount ? MCItemIcons::GItemMaxDamage[ItemId] : 0); S->Charged = Charged; S->Trim = Trim; S->Comps = Comps; return S;
 }
 
-// ItemStack.hasFoil: the component decides, else an enchantment or the item itself (its own ENCHANTMENT_GLINT_OVERRIDE)
 static bool MCPackI_Foil(bool bFoil, int32 ItemId, const TSharedPtr<FMCPackComps>& C) { return C && C->Values.Contains(TEXT("enchantment_glint_override")) ? bFoil : bFoil || MCItemModels::HasFoil(ItemId); }
 FMCItemTints MCPackItem_Tints(const FMCEquipItem& It) { return MCPackItem_With(MCItemModels::TintsOf(It.Dye, It.bHasPotion, It.PotionColor, It.FireworkExplosion, It.bFoil, It.BannerPatterns, It.BaseColor), It); }
 FMCItemTints MCPackItem_Tints(const FMCMetaValue& It) { return MCPackItem_With(MCItemModels::TintsOf(It.Dye, It.bHasPotion, It.PotionColor, It.FireworkExplosion, It.bFoil, It.BannerPatterns, It.BaseColor), It); }
@@ -329,7 +328,7 @@ FMCItemTints MCPackItem_With(FMCItemTints T, const FMCHudState::FSlot& It, bool 
 	if (bUse && GMCHand.bUsing) { S.UseTicks = GMCHand.UsedTicks(); S.UseLeft = GMCHand.UseRemaining; }
 	const auto Same = [&It](const FMCHudState::FSlot& O) { return &O == &It || (O.ItemId == It.ItemId && O.Count == It.Count && O.Damage == It.Damage && O.Ext == It.Ext); };
 	S.bSelected = !bCarried && Same(MCHandItem(0));
-	if (GMCHand.bFishing) S.bRodCast = Same(MCHandItem(MCItemModels::NameOf(MCHandItem(0).ItemId) == TEXT("fishing_rod") ? 0 : 1)); // FishingHookRenderer.getHoldingArm
+	if (GMCHand.bFishing) S.bRodCast = Same(MCHandItem(MCItemModels::NameOf(MCHandItem(0).ItemId) == TEXT("fishing_rod") ? 0 : 1));
 	S.Cooldown = GMCHud.Cooldowns.Percent(MCItemCooldownGroup(MCPackI_Full(MCItemModels::NameOf(It.ItemId)), MCItemCooldownPatchGroup(It.Ext.Patch)), 0.0f); return T;
 }
 
@@ -353,10 +352,9 @@ FString MCPackItem_EquipSlot(const FMCEquipItem& It, const FString& ItemSlot)
 	return It.Pack && It.Pack->bEquip ? FString(Names[FMath::Clamp(It.Pack->EquipSlot, 0, 7)]) : ItemSlot;
 }
 
-// The use data of one stack: its own components over those of the item (ItemStack.getUseAnimation / getUseDuration / getSwingAnimation).
 FMCItemUse FMCItemUse::OfSlot(const FMCHudState::FSlot& S)
 {
-	FMCItemUse U = Of(S.ItemId); if (U.Use == TootHorn) if (const FNbtTag* D = MCReg_At(TEXT("instrument"), S.Ext.Instrument)) U.UseTicks = FMath::FloorToInt32((float)MCReg_Num(D, TEXT("use_duration"), 7.0) * 20.0f); // InstrumentItem.getUseDuration
+	FMCItemUse U = Of(S.ItemId); if (U.Use == TootHorn) if (const FNbtTag* D = MCReg_At(TEXT("instrument"), S.Ext.Instrument)) U.UseTicks = FMath::FloorToInt32((float)MCReg_Num(D, TEXT("use_duration"), 7.0) * 20.0f);
 	const FMCPackComps* C = S.Ext.Pack.Get(); if (!C) return U;
 	if (C->bConsume) { U.Use = (uint8)C->ConsumeAnim; U.UseTicks = (int32)(C->ConsumeSeconds * 20.0f); }
 	else if (C->Gone.Contains(TEXT("consumable")) && (U.Use == Eat || U.Use == Drink)) { U.Use = None; U.UseTicks = 0; }

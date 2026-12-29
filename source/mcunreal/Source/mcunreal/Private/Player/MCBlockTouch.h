@@ -1,5 +1,4 @@
-// What a right click on a block does on the client before the held item is asked: useItemOn and useWithoutItem of the block classes (MultiPlayerGameMode.performUseItemOn), for all of them that
-// McStartUse (Player/MCActions.cpp) does not play out itself. Pass is the important answer: only then a torch goes to the fence, and one can eat, draw a bow or lift the shield while looking at it.
+// What happens when a block is clicked with an empty hand or an item: opens, turns, takes, or nothing.
 #pragma once
 #include "CoreMinimal.h"
 #include "Gui/MCHudState.h"

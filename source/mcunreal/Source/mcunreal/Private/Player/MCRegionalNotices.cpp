@@ -16,7 +16,7 @@ namespace
 {
 	struct FRegionalNotice { int64 Delay = 0, Period = 0; FString Title, Message; };
 
-	FString RegionalCountry() // Locale.getDefault().getISO3Country(): the display language, with the region of the user when both are the same language
+	FString RegionalCountry()
 	{
 		const LCID User = ::GetUserDefaultLCID(); LCID Use = MAKELCID(::GetUserDefaultUILanguage(), SORT_DEFAULT);
 		if (PRIMARYLANGID(LANGIDFROMLCID(User)) == PRIMARYLANGID(LANGIDFROMLCID(Use))) Use = User;
@@ -47,7 +47,7 @@ void MCRegionalNotices_Tick()
 		Elapsed = Delay; Next = FPlatformTime::Seconds() + Delay * 60.0;
 	}
 	if (!Notices.Num() || Period <= 0) return;
-	while (FPlatformTime::Seconds() >= Next) // NotificationTask.run at a fixed rate
+	while (FPlatformTime::Seconds() >= Next)
 	{
 		Next += Period * 60.0; const int64 Current = Elapsed, After = Elapsed += Period;
 		for (const FRegionalNotice& N : Notices) if (Current >= N.Delay && Current / N.Period != After / N.Period)

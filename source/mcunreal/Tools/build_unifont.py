@@ -1,8 +1,5 @@
-# Builds Content/MCUnreal/Data/unifont.bin from the game's unifont files (port of UnihexProvider.java).
 # Inputs: mc264-data/fontassets/include/unifont.json + unifont_pua.json (providers), unifont.zip, unifont_jp.zip, unifont_pua.zip (hex files).
 # Output entries, per code point: the "main" glyph = first provider that is not filtered out (unifont.zip, then unifont_pua.zip,
-# FontSet.selectProviders FontSet.java:91-116) and the "jp" glyph from the provider whose filter is {"jp": true} (only drawn with
-# the japaneseGlyphVariants option, FontOption.java:34-42) — both stored, MCGuiDraw.cpp picks at run time.
 import json, struct, zipfile
 
 SRC = r"G:/minecraftunreal/mc264-data/fontassets"
@@ -10,7 +7,6 @@ OUT = r"G:/minecraftunreal/mcunreal/Content/MCUnreal/Data/unifont.bin"
 
 
 def decode_hex(line, b):
-    # UnihexProvider.decodeHex (UnihexProvider.java:126-146): only 0-9 and A-F, anything else throws
     if 48 <= b <= 57:
         return b - 48
     if 65 <= b <= 70:
@@ -19,7 +15,6 @@ def decode_hex(line, b):
 
 
 def parse_contents(line, buf):
-    # UnihexProvider.java:107-115 switch on the digit count; returns (16 aligned 32-bit lines, bit width)
     n = len(buf)
     pos = 0
     lines = []
@@ -29,8 +24,8 @@ def parse_contents(line, buf):
             n0 = decode_hex(line, buf[pos]); pos += 1
             v = (n1 << 4) | n0
             if v > 127:
-                v -= 256  # Java byte is signed (UnihexProvider.java:176)
-            lines.append((v << 24) & 0xFFFFFFFF)  # ByteContents.line: contents[i] << 24 (:166)
+                v -= 256
+            lines.append((v << 24) & 0xFFFFFFFF)
         return lines, 8
     if n == 64:
         for i in range(16):
@@ -40,28 +35,27 @@ def parse_contents(line, buf):
             n0 = decode_hex(line, buf[pos]); pos += 1
             v = (n3 << 12) | (n2 << 8) | (n1 << 4) | n0
             if v > 32767:
-                v -= 65536  # Java short is signed (UnihexProvider.java:462)
-            lines.append((v << 16) & 0xFFFFFFFF)  # ShortContents.line: contents[i] << 16 (:450)
+                v -= 65536
+            lines.append((v << 16) & 0xFFFFFFFF)
         return lines, 16
     if n == 96:
         for i in range(16):
             v = 0
             for _ in range(6):
                 v = (v << 4) | decode_hex(line, buf[pos]); pos += 1
-            lines.append((v << 8) & 0xFFFFFFFF)  # IntContents.read24: content[i] = v << 8 (:366)
+            lines.append((v << 8) & 0xFFFFFFFF)
         return lines, 24
     if n == 128:
         for i in range(16):
             v = 0
             for _ in range(8):
                 v = (v << 4) | decode_hex(line, buf[pos]); pos += 1
-            lines.append(v & 0xFFFFFFFF)  # IntContents.read32: content[i] = v (:388)
+            lines.append(v & 0xFFFFFFFF)
         return lines, 32
     raise ValueError("Invalid entry at line %d: expected hex number describing (8,16,24,32) x 16 bitmap, followed by a new line" % line)
 
 
 def read_from_stream(data):
-    # UnihexProvider.readFromStream (UnihexProvider.java:82-120): "HHHH:DATA\n" per line, 4-6 code point digits, 32/64/96/128 data digits
     line = 0
     out = {}
     pos = 0
@@ -69,7 +63,7 @@ def read_from_stream(data):
     while True:
         buf = bytearray()
         found_colon = False
-        while pos < n:  # copyUntil(input, buffer, 58) (:148-161)
+        while pos < n:
             b = data[pos]; pos += 1
             if b == 58:
                 found_colon = True
@@ -77,39 +71,37 @@ def read_from_stream(data):
             buf.append(b)
         digits = len(buf)
         if digits == 0 and not found_colon:
-            return out  # end of stream (:89-91)
+            return out
         if not found_colon or digits not in (4, 5, 6):
             raise ValueError("Invalid entry at line %d: expected 4, 5 or 6 hex digits followed by a colon" % line)
         cp = 0
         for i in range(digits):
-            cp = (cp << 4) | decode_hex(line, buf[i])  # (:97-101)
+            cp = (cp << 4) | decode_hex(line, buf[i])
         buf2 = bytearray()
-        while pos < n:  # copyUntil(input, buffer, 10) (:104)
+        while pos < n:
             b = data[pos]; pos += 1
             if b == 10:
                 break
             buf2.append(b)
         lines, bw = parse_contents(line, buf2)
-        out[cp] = (lines, bw)  # bits::put (:116, :223)
+        out[cp] = (lines, bw)
         line += 1
 
 
 def calculate_width(lines, bit_width):
-    # LineData.calculateWidth (UnihexProvider.java:411-425) -> Dimensions.pack (:272-274)
     mask = 0
     for l in lines:
         mask |= l
     if mask == 0:
         left, right = 0, bit_width
     else:
-        left = 32 - mask.bit_length()  # Integer.numberOfLeadingZeros
-        ntz = (mask & -mask).bit_length() - 1  # Integer.numberOfTrailingZeros
+        left = 32 - mask.bit_length()
+        ntz = (mask & -mask).bit_length() - 1
         right = 32 - ntz - 1
     return ((left & 0xFF) << 8) | (right & 0xFF)
 
 
 def dim(packed):
-    # Dimensions.left/right unpack with a signed byte cast (UnihexProvider.java:276-282)
     l = (packed >> 8) & 0xFF
     r = packed & 0xFF
     if l > 127:
@@ -120,22 +112,21 @@ def dim(packed):
 
 
 def load_provider(zip_name, size_overrides):
-    # UnihexProvider.Definition.loadData (UnihexProvider.java:221-258): every *.hex entry into bits, then the size
     # overrides replace the measured dimensions, then the rest are measured from the bits
     bits = {}
     with zipfile.ZipFile(SRC + "/" + zip_name) as z:
-        for name in z.namelist():  # ZipInputStream order (UnihexProvider.java:225-233)
-            if name.endswith(".hex"):  # (:229)
+        for name in z.namelist():
+            if name.endswith(".hex"):
                 bits.update(read_from_stream(z.read(name)))
     glyphs = {}
     for frm, to, l, r in size_overrides:
         for c in range(frm, to + 1):
             if c in bits:
-                lines, bw = bits.pop(c)  # bits.remove(c) (:243)
-                glyphs[c] = (lines, bw, l, r)  # the override dimensions win (:245)
+                lines, bw = bits.pop(c)
+                glyphs[c] = (lines, bw, l, r)
     for cp, (lines, bw) in bits.items():
         l, r = dim(calculate_width(lines, bw))
-        glyphs[cp] = (lines, bw, l, r)  # (:250-255)
+        glyphs[cp] = (lines, bw, l, r)
     return glyphs
 
 

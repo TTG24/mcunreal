@@ -1,3 +1,4 @@
+// Asks servers how they are: their words, how many play, how far away they are. Several at once.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -7,35 +8,31 @@
 
 class FMCTransport;
 
-// One ServerStatus.Players.sample entry: NameAndId (NameAndId.java:11-13, id UUID string + name).
 struct FMCStatusSample
 {
 	FString Id;
 	FString Name;
 };
 
-// The ServerStatus record of ClientboundStatusResponsePacket (ServerStatus.java:17-24).
 struct FMCServerStatus
 {
 	bool bOk = false;
-	FString ErrorTextKey;               // failure: "multiplayer.status.cannot_connect", drawn in red -65536 (ServerStatusPinger.java:46)
-	bool bUnreachable = false;          // the connect itself failed: state UNREACHABLE (ServerSelectionList.pingIfNeeded catch); else Java leaves the state at PINGING
-	FMCRichText Description;            // description Component, lenientOptional default CommonComponents.EMPTY (ServerStatus.java:27)
-	bool bHasPlayers = false;           // players lenientOptionalFieldOf (ServerStatus.java:28)
-	int32 MaxPlayers = 0;               // Players.CODEC INT fieldOf "max" (ServerStatus.java:57)
-	int32 OnlinePlayers = 0;            // Players.CODEC INT fieldOf "online" (ServerStatus.java:58)
-	TArray<FMCStatusSample> Sample;     // Players.CODEC lenientOptionalFieldOf "sample", default empty (ServerStatus.java:59)
-	bool bHasVersion = false;           // version lenientOptionalFieldOf (ServerStatus.java:29); absent client-side means "multiplayer.status.old", protocol 0 (ServerStatusPinger.java:83-84)
-	FString VersionName;                // Version.CODEC STRING fieldOf "name" (ServerStatus.java:67)
-	int32 VersionProtocol = 0;          // Version.CODEC INT fieldOf "protocol" (ServerStatus.java:67)
-	TArray<uint8> Favicon;              // favicon "data:image/png;base64," prefix stripped, base64-decoded to PNG bytes (ServerStatus.java:37-52)
-	bool bEnforcesSecureChat = false;   // Codec.BOOL lenientOptionalFieldOf default false (ServerStatus.java:31)
-	FString Contact;                    // Codec.STRING lenientOptionalFieldOf (ServerStatus.java:32)
-	int64 PingMs = -1;                  // pong: data.ping = now - pingStart (ServerStatusPinger.java:134-136)
+	FString ErrorTextKey;
+	bool bUnreachable = false;
+	FMCRichText Description;
+	bool bHasPlayers = false;
+	int32 MaxPlayers = 0;
+	int32 OnlinePlayers = 0;
+	TArray<FMCStatusSample> Sample;
+	bool bHasVersion = false;
+	FString VersionName;
+	int32 VersionProtocol = 0;
+	TArray<uint8> Favicon;
+	bool bEnforcesSecureChat = false;
+	FString Contact;
+	int64 PingMs = -1;
 };
 
-// Non-blocking server list ping, several at once with one FMCTransport each (ServerStatusPinger.java:52,63-64).
-// Ping() resolves, connects, sends handshake + status request; Tick() drives the reads and pong; the game never waits.
 class FMCServerPinger
 {
 public:
@@ -43,7 +40,7 @@ public:
 
 	void Ping(const FString& Address, TFunction<void(const FMCServerStatus&)> Done);
 	void Tick();
-	void Cancel(); // removeAll (ServerStatusPinger.java:212-224): disconnect and drop, no callback
+	void Cancel();
 
 private:
 	struct FJob { std::atomic<bool> bReady{ false }; bool bResolved = false; TUniquePtr<FMCTransport> Transport; ~FJob(); }; // the background part
@@ -51,14 +48,14 @@ private:
 	{
 		TSharedPtr<FJob, ESPMode::ThreadSafe> Job; // look up and connect, never on the game thread
 		TUniquePtr<FMCTransport> Transport;
-		double LastData = 0;            // read timeout 30 s (Connection.java ReadTimeoutHandler)
+		double LastData = 0;
 		FString Host;
-		uint16 Port = 25565;            // ServerAddress.parseString withDefaultPort(25565) (ServerAddress.java:72)
+		uint16 Port = 25565;
 		TArray<uint8> Buf;              // received bytes not yet consumed as packets
-		bool bReceivedPing = false;     // receivedPing (ServerStatusPinger.java:73,76)
-		bool bSuccess = false;          // success (ServerStatusPinger.java:120)
+		bool bReceivedPing = false;
+		bool bSuccess = false;
 		bool bDone = false;
-		int64 PingStart = 0;            // pingStart (ServerStatusPinger.java:118)
+		int64 PingStart = 0;
 		FMCServerStatus Status;
 		TFunction<void(const FMCServerStatus&)> Done;
 	};

@@ -1,558 +1,400 @@
-// See MCParticles.h. Java: c264 client/particle/{Particle,SingleQuadParticle,ParticleEngine,ParticleGroup,TrackingEmitter}.java, ClientLevel.java, ClientExplosionTracker.java.
+// See MCParticles.h. First what a mote asks about the world, then their life, then the ways they come into the world, then drawing.
 #include "World/MCParticles.h"
-#include "Materials/MaterialInstanceDynamic.h"
-#include "Render/MCUltraFx.h"
-#include "Entity/MCGpuModels.h"
-#include "Render/MCAtlasLayout.h"
-#include "Render/MCSectionGraph.h"
-
-#include "Entity/MCEntityActor.h"
-#include "Entity/MCEntityShadow.h" // MCEntityShadow_Build / FMCShadowQuad: the flying icon's ground shadow (ItemPickupParticleGroup.java:44)
-#include "Entity/MCEntityStore.h"
-#include "Entity/MCEyeHeight.h" // Q485b: MCEntity_EyeHeight — EntityTypes eye height table
-#include "Entity/MCVisualCtx.h" // MCVis_Quad: shadow quads into the item mesh map
-#include "World/MCEnvironment.h"
-#include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
-#include "Engine/World.h" // UWorld definition (W->GetSubsystem / GetFirstPlayerController / SpawnActor at MCParticles.cpp:447,466,474; MCEntityHitboxes.cpp:6 precedent)
+#include "Engine/World.h"
+#include "Entity/MCEntityActor.h"
+#include "Entity/MCEntityShadow.h"
+#include "Entity/MCEntityStore.h"
+#include "Entity/MCEyeHeight.h"
+#include "Entity/MCGpuModels.h"
+#include "Entity/MCVisualCtx.h"
+#include "GameFramework/PlayerController.h"
 #include "MCUnreal.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Net/MCBuffer.h"
 #include "Net/MCConnection.h"
+#include "Player/MCActions.h"
 #include "Player/MCOptions.h"
 #include "Player/MCPhysics.h"
 #include "ProceduralMeshComponent.h"
+#include "Render/MCAtlasLayout.h"
+#include "Render/MCSectionGraph.h"
+#include "Render/MCUltraFx.h"
 #include "Sound/MCSoundLoops.h"
 #include "Sound/MCSoundManager.h"
 #include "World/MCBlockRegistry.h"
-#include "Player/MCActions.h"
+#include "World/MCEnvironment.h"
 #include "World/MCModels.h"
 #include "World/MCWorldManager.h"
+using namespace MCDice;
 
-void MCPart_RegisterDrips(mcp::FRegister Reg);
-void MCPart_RegisterSmoke(mcp::FRegister Reg);
-void MCPart_RegisterWater(mcp::FRegister Reg);
-void MCPart_RegisterMagic(mcp::FRegister Reg);
-void MCPart_RegisterBlocks(mcp::FRegister Reg);
-void MCPart_RegisterBlasts(mcp::FRegister Reg);
-void MCPart_RegisterFireworks(mcp::FRegister Reg);
-void MCPart_Add(mcp::Particle* P) { MCParticles::AddRaw(P); }
-mcp::Particle* MCPart_Terrain(mcp::ClientLevel& level, double X, double Y, double Z, double XA, double YA, double ZA, uint32 State, int32 BlockX, int32 BlockY, int32 BlockZ);
+FRandomStream& MCDice::Stream() { static FRandomStream S((int32)FPlatformTime::Cycles()); return S; }
+float MCDice::Bell() { float X, Y, S; do { X = Swing(1); Y = Swing(1); S = X * X + Y * Y; } while (S >= 1 || S == 0); return X * FMath::Sqrt(-2 * FMath::Loge(S) / S); }
 
-using namespace mcp;
+// ---------------------------------------------------------------------- kinds, pictures and block looks: files made from the player's own copy
 
 namespace
 {
-	TWeakObjectPtr<UMCConnection> GConn; TWeakObjectPtr<UMCWorldManager> GWM; ClientLevel GLevel; Camera GCam;
-	int32 FloorI(double V) { return FMath::FloorToInt32(V); }
+	TWeakObjectPtr<UMCConnection> GConn; TWeakObjectPtr<UMCWorldManager> GOurWorld; FVector GEye = FVector::ZeroVector;
 
-	// ------------------------------------------------------------------ data files
-	struct FType { FString Name; bool bOverride = false; SpriteSet Sprites; ParticleProvider Provider = nullptr; };
-	struct FLook { const TextureAtlasSprite* Sprite = nullptr; uint8 Flags = 0, Tint = 0; int32 Color = 0xFFFFFF, Dust = 0; };
-	struct FData
+	enum EForm : uint8 { FormNone, FormState, FormItem, FormDust, FormDust2, FormColor, FormEffect, FormPower, FormRoll, FormDelay, FormSignal, FormTrail, FormGeyser, FormSteam, FormRadius, FormPop }; // what a server writes behind the number of the kind
+	struct FListed { FString Name; bool bAnyway = false; FMCMoteFilm Film; const FMCMoteKind* Kind = nullptr; EForm Form = FormNone; };
+	struct FBlockLook { const FMCMotePicture* Picture = nullptr; uint8 Flags = 0, TintBy = 0; int32 Color = 0xFFFFFF, Dust = 0xFFFFFF; }; // TintBy: 0 none, 1 Color, 2 grass, 3 leaves, 4 dry leaves, 5 water, 6 grass of the block below
+	enum : uint8 { LookCrumbles = 1, LookUnseen = 2, LookPiston = 4, LookAir = 8 };
+
+	EForm FormOf(const FString& N)
 	{
-		TMap<FString, TextureAtlasSprite> Particle; TextureAtlasSprite Missing; TArray<TextureAtlasSprite> Tex; TArray<const TextureAtlasSprite*> TexPtr; TMap<const TextureAtlasSprite*, FString> TexNames;
-		TArray<FType> Types; TMap<FString, int32> Ids; TArray<FLook> Looks; TArray<TArray<const TextureAtlasSprite*, TInlineAllocator<2>>> Items;
+		static const TMap<FString, EForm> Of = { { TEXT("block"), FormState }, { TEXT("block_marker"), FormState }, { TEXT("falling_dust"), FormState }, { TEXT("dust_pillar"), FormState }, { TEXT("block_crumble"), FormState }, { TEXT("item"), FormItem }, { TEXT("dust"), FormDust },
+			{ TEXT("dust_color_transition"), FormDust2 }, { TEXT("entity_effect"), FormColor }, { TEXT("tinted_leaves"), FormColor }, { TEXT("flash"), FormColor }, { TEXT("effect"), FormEffect }, { TEXT("instant_effect"), FormEffect }, { TEXT("dragon_breath"), FormPower },
+			{ TEXT("sculk_charge"), FormRoll }, { TEXT("shriek"), FormDelay }, { TEXT("vibration"), FormSignal }, { TEXT("trail"), FormTrail }, { TEXT("geyser"), FormGeyser }, { TEXT("geyser_plume"), FormGeyser }, { TEXT("geyser_base"), FormSteam }, { TEXT("geyser_poof"), FormSteam }, { TEXT("current_down"), FormRadius }, { TEXT("bubble_column_up"), FormPop } };
+		const EForm* F = Of.Find(N); return F ? *F : FormNone;
+	}
+
+	struct FBytes // little-endian numbers and names
+	{
+		TArray<uint8> B; int32 At = 0; bool Load(const TCHAR* File) { return FFileHelper::LoadFileToArray(B, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/") + File)); }
+		template <class T> T Get() { T V{}; if (At + (int32)sizeof(T) <= B.Num()) FMemory::Memcpy(&V, &B[At], sizeof(T)); At += sizeof(T); return V; }
+		FString Name() { const int32 N = Get<uint8>(); if (At + N > B.Num()) return FString(); FString S(FUTF8ToTCHAR((const ANSICHAR*)B.GetData() + At, N)); At += N; return S; }
+		int32 Rgb() { const int32 R = Get<uint8>(), G = Get<uint8>(); return R << 16 | G << 8 | Get<uint8>(); }
 	};
-	void LoadLooks(FData& D)
-	{
-		TArray<uint8> B; const FString Dir = FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/");
-		if (!FFileHelper::LoadFileToArray(B, *(Dir + TEXT("mcparticlelooks.bin"))) || B.Num() < 16 || FMemory::Memcmp(B.GetData(), "MCT1", 4) != 0) { UE_LOG(LogMCUnreal, Error, TEXT("PARTICLES: no mcparticlelooks.bin (run Tools/java/run_dump_particles.sh)")); return; }
-		// where the item sprites sit: names in mcitemmodels.bin, rectangles in mcitemsprites.bin
-		TMap<FString, FVector4f> ItemRect; TArray<uint8> IM, IS;
-		if (FFileHelper::LoadFileToArray(IM, *(Dir + TEXT("mcitemmodels.bin"))) && FFileHelper::LoadFileToArray(IS, *(Dir + TEXT("mcitemsprites.bin"))))
-		{
-			int32 H[3]; FMemory::Memcpy(H, IS.GetData(), 12); const uint16* R = reinterpret_cast<const uint16*>(IS.GetData() + 12); int32 O = 8;
-			for (int32 i = 0; i < H[2]; ++i, R += 4) { const int32 N = IM[O++]; const FString Name(FUTF8ToTCHAR((const ANSICHAR*)&IM[O], N)); O += N; ItemRect.Add(Name, FVector4f((float)R[0] / H[0], (float)R[1] / H[1], (float)(R[0] + R[2]) / H[0], (float)(R[1] + R[3]) / H[1])); }
-		}
-		TMap<FString, int32> Tiles; for (int32 i = 0; i < GMCBlockRegistry.Tiles.Num(); ++i) Tiles.Add(GMCBlockRegistry.Tiles[i].Key, i);
-		int32 O = 4; auto I32 = [&] { int32 V; FMemory::Memcpy(&V, &B[O], 4); O += 4; return V; }; auto U16 = [&] { uint16 V; FMemory::Memcpy(&V, &B[O], 2); O += 2; return V; }; auto Rgb = [&] { const int32 V = B[O] << 16 | B[O + 1] << 8 | B[O + 2]; O += 3; return V; };
-		int32 Lost = 0; const int32 NS = I32(); D.Tex.SetNum(NS); D.TexPtr.Init(&D.Missing, NS);
-		for (int32 i = 0; i < NS; ++i)
-		{
-			const int32 N = B[O++]; const FString Name(FUTF8ToTCHAR((const ANSICHAR*)&B[O], N)); O += N; TextureAtlasSprite& S = D.Tex[i]; D.TexNames.Add(&S, Name);
-			const bool bItem = Name.StartsWith(TEXT("item/")); const int32* T = Tiles.Find(Name); const FVector4f* R = ItemRect.Find(Name);
-			if (T && !(bItem && R)) { S.Atlas = ETexture::Blocks; MCAtlas().FrameUV((uint16)*T, 0, S.U0, S.V0, S.U1, S.V1); }
-			else if (R) { S.Atlas = ETexture::Items; S.U0 = R->X; S.V0 = R->Y; S.U1 = R->Z; S.V1 = R->W; }
-			else { ++Lost; continue; }
-			D.TexPtr[i] = &S;
-		}
-		auto Of = [&](uint16 I) -> const TextureAtlasSprite* { return D.TexPtr.IsValidIndex(I) ? D.TexPtr[I] : nullptr; };
-		D.Looks.SetNum(I32()); for (FLook& L : D.Looks) { L.Sprite = Of(U16()); L.Flags = B[O++]; L.Tint = B[O++]; L.Color = Rgb(); L.Dust = Rgb(); }
-		D.Items.SetNum(I32()); for (auto& It : D.Items) for (int32 N = B[O++]; N > 0; --N) It.Add(Of(U16()));
-		if (Lost) UE_LOG(LogMCUnreal, Warning, TEXT("PARTICLES: %d block or item sprites are in no atlas"), Lost);
-	}
-	FData& Data()
-	{
-		static FData D; static bool bLoaded = false; if (bLoaded) return D;
-		bLoaded = true; TArray<FString> Lines; FFileHelper::LoadFileToStringArray(Lines, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcparticles.txt"))); const float Size = 512.0f;
-		TArray<FString> W, Sp;
-		for (int32 Pass = 0; Pass < 2; ++Pass) for (const FString& L : Lines) // the map must not grow while types point into it
-		{
-			L.ParseIntoArray(W, TEXT(" "));
-			if (Pass == 0 && W.Num() == 8 && W[0] == TEXT("S"))
-			{
-				const int32 X = FCString::Atoi(*W[2]), Y = FCString::Atoi(*W[3]), Wd = FCString::Atoi(*W[4]), Ht = FCString::Atoi(*W[5]); TextureAtlasSprite S; S.Frames = FCString::Atoi(*W[6]); S.bTranslucent = W[7] == TEXT("1");
-				S.U0 = X / Size; S.V0 = Y / Size; S.U1 = (X + Wd) / Size; S.V1 = (Y + Ht) / Size; S.FrameV = Ht / Size; D.Particle.Add(W[1], S);
-			}
-			else if (Pass == 1 && W.Num() == 4 && W[0] == TEXT("T"))
-			{
-				FType T; T.Name = W[1]; T.bOverride = W[2] == TEXT("1"); if (W[3] != TEXT("-")) { W[3].ParseIntoArray(Sp, TEXT(",")); for (const FString& N : Sp) if (const TextureAtlasSprite* S = D.Particle.Find(N)) T.Sprites.Sprites.Add(S); }
-				if (!T.Sprites.Sprites.Num()) T.Sprites.Sprites.Add(&D.Missing);
-				const FString Key = T.Name; D.Ids.Add(Key, D.Types.Add(MoveTemp(T))); // the arguments may be evaluated right to left: T is empty after the move
-			}
-		}
-		LoadLooks(D);
-		auto Reg = [&D = D](const TCHAR* Name, ParticleProvider P) { if (const int32* I = D.Ids.Find(Name)) D.Types[*I].Provider = P; else UE_LOG(LogMCUnreal, Warning, TEXT("PARTICLES: unknown type %s"), Name); };
-		MCPart_RegisterDrips(Reg); MCPart_RegisterSmoke(Reg); MCPart_RegisterWater(Reg); MCPart_RegisterMagic(Reg); MCPart_RegisterBlocks(Reg); MCPart_RegisterBlasts(Reg); MCPart_RegisterFireworks(Reg);
-		FString None; for (const FType& T : D.Types) if (!T.Provider) None += T.Name + TEXT(" ");
-		UE_LOG(LogMCUnreal, Log, TEXT("PARTICLES: %d types, %d sprites, %d block states, without a provider: %s"), D.Types.Num(), D.Particle.Num(), D.Looks.Num(), None.IsEmpty() ? TEXT("none") : *None);
-		return D;
-	}
-	const FLook& Look(uint32 State) { static const FLook None; const FData& D = Data(); return D.Looks.IsValidIndex((int32)State) ? D.Looks[(int32)State] : None; }
 
-	const FMCPhysWorld& PhysWorld()
+	struct FLibrary
 	{
-		static FMCPhysWorld W; if (!W.GetState)
+		TMap<FString, FMCMotePicture> Own; FMCMotePicture Missing; TArray<FMCMotePicture> Shared; TArray<FString> SharedNames; TArray<const FMCMotePicture*> SharedOf; // SharedOf: null-safe
+		TArray<FListed> Kinds; TMap<FString, int32> Numbers; TArray<FBlockLook> Blocks; TArray<TArray<const FMCMotePicture*, TInlineAllocator<2>>> Items;
+
+		FLibrary()
 		{
-			W.GetState = [](int32 X, int32 Y, int32 Z) -> uint32 { const UMCConnection* C = GConn.Get(); return C ? C->GetBlockStateAt(X, Y, Z) : 0; };
-			W.IsChunkLoaded = [](int32 CX, int32 CZ) { const UMCConnection* C = GConn.Get(); return C && C->Chunks.Contains(((int64)CX << 32) | (uint32)CZ); };
+			TArray<FString> Lines, W; FFileHelper::LoadFileToStringArray(Lines, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcparticles.txt"))); constexpr float Sheet = 512;
+			for (const FString& L : Lines) if (L.ParseIntoArray(W, TEXT(" ")); W.Num() == 8 && W[0] == TEXT("S")) // a picture: name, x, y, width, height, frames, see-through
+			{
+				FMCMotePicture P; const FVector2f A(FCString::Atof(*W[2]), FCString::Atof(*W[3])), D(FCString::Atof(*W[4]), FCString::Atof(*W[5])); P.Lo = A / Sheet; P.Hi = (A + D) / Sheet; P.Frames = FCString::Atoi(*W[6]); P.FrameStep = D.Y / Sheet; P.bSoft = W[7] == TEXT("1"); Own.Add(W[1], P);
+			}
+			FString Unknown;
+			for (const FString& L : Lines) if (L.ParseIntoArray(W, TEXT(" ")); W.Num() == 4 && W[0] == TEXT("T")) // a kind: name, shown at any distance, its pictures
+			{
+				FListed K; K.Name = W[1]; K.bAnyway = W[2] == TEXT("1"); K.Kind = MCMote_Kind(K.Name); K.Form = FormOf(K.Name); if (!K.Kind) Unknown += K.Name + TEXT(" ");
+				TArray<FString> Names; W[3].ParseIntoArray(Names, TEXT(",")); for (const FString& N : Names) if (const FMCMotePicture* P = Own.Find(N)) K.Film.Add(P); if (!K.Film.Num()) K.Film.Add(&Missing);
+				Numbers.Add(K.Name, Kinds.Num()); Kinds.Add(MoveTemp(K));
+			}
+			ReadLooks(); UE_LOG(LogMCUnreal, Log, TEXT("PARTICLES: %d kinds, %d pictures, %d block states, unknown: %s"), Kinds.Num(), Own.Num(), Blocks.Num(), Unknown.IsEmpty() ? TEXT("none") : *Unknown);
 		}
+		void ReadLooks()
+		{
+			FBytes F, IM, IS; if (!F.Load(TEXT("mcparticlelooks.bin")) || F.Get<uint32>() != 0x3154434D) { UE_LOG(LogMCUnreal, Error, TEXT("PARTICLES: mcparticlelooks.bin is missing")); return; } // "MCT1"
+			TMap<FString, FBox2f> ItemAt; if (IM.Load(TEXT("mcitemmodels.bin")) && IS.Load(TEXT("mcitemsprites.bin")))
+			{
+				const float Wd = IS.Get<int32>(), Ht = IS.Get<int32>(); IM.At = 8;
+				for (int32 N = IS.Get<int32>(); N > 0; --N) { const FString Name = IM.Name(); const float X = IS.Get<uint16>(), Y = IS.Get<uint16>(), W = IS.Get<uint16>(), H = IS.Get<uint16>(); ItemAt.Add(Name, FBox2f(FVector2f(X / Wd, Y / Ht), FVector2f((X + W) / Wd, (Y + H) / Ht))); }
+			}
+			const int32 N = F.Get<int32>(); int32 Lost = 0; Shared.SetNum(N); SharedOf.Init(&Missing, N); for (int32 I = 0; I < N; ++I) SharedNames.Add(F.Name());
+			for (int32 I = 0; I < N; ++I)
+			{
+				const FBox2f* Item = ItemAt.Find(SharedNames[I]); FMCMotePicture& P = Shared[I]; const bool bPreferItem = Item && SharedNames[I].StartsWith(TEXT("item/"));
+				if (!bPreferItem && PlaceBlock(I)) SharedOf[I] = &P; else if (Item) { P.Sheet = FMCMotePicture::Items; P.Lo = Item->Min; P.Hi = Item->Max; SharedOf[I] = &P; } else ++Lost;
+			}
+			auto Next = [&]() -> const FMCMotePicture* { const int32 I = F.Get<uint16>(); return SharedOf.IsValidIndex(I) ? SharedOf[I] : nullptr; };
+			Blocks.SetNum(F.Get<int32>()); for (FBlockLook& L : Blocks) { L.Picture = Next(); L.Flags = F.Get<uint8>(); L.TintBy = F.Get<uint8>(); L.Color = F.Rgb(); L.Dust = F.Rgb(); }
+			Items.SetNum(F.Get<int32>()); for (auto& I : Items) for (int32 C = F.Get<uint8>(); C > 0; --C) I.Add(Next()); if (Lost) UE_LOG(LogMCUnreal, Warning, TEXT("PARTICLES: %d pictures are in no sheet"), Lost);
+		}
+		bool PlaceBlock(int32 I) { const int32 Tile = MCAtlas().Find(SharedNames[I]); if (Tile < 0) return false; FMCMotePicture& P = Shared[I]; P.Sheet = FMCMotePicture::Blocks; MCAtlas().FrameUV((uint16)Tile, 0, P.Lo.X, P.Lo.Y, P.Hi.X, P.Hi.Y); return true; }
+		const FBlockLook& Look(uint32 State) const { static const FBlockLook None; return Blocks.IsValidIndex((int32)State) ? Blocks[(int32)State] : None; }
+	};
+	FLibrary& Library() { static FLibrary L; return L; }
+
+	const FMCPhysWorld& Solid()
+	{
+		static const FMCPhysWorld W = [] { FMCPhysWorld N; N.GetState = [](int32 X, int32 Y, int32 Z) -> uint32 { const UMCConnection* C = GConn.Get(); return C ? C->GetBlockStateAt(X, Y, Z) : 0; }; N.IsChunkLoaded = [](int32 CX, int32 CZ) { const UMCConnection* C = GConn.Get(); return C && C->Chunks.Contains(((int64)CX << 32) | (uint32)CZ); }; return N; }();
 		return W;
 	}
-	int32 BiomeColor(int32 Kind, int32 X, int32 Y, int32 Z) // ClientLevel.calculateBlockTint, blend radius 2
+	FIntVector Cell(const FVector& P) { return FIntVector(FMath::FloorToInt32(P.X), FMath::FloorToInt32(P.Y), FMath::FloorToInt32(P.Z)); }
+	const FMCPhysState& PhysAt(const FVector& P) { return FMCPhysicsData::Get().State(MCMoteWorld::State(P)); }
+	int32 Colour(const FBlockLook& L, const FVector& P)
 	{
-		const UMCWorldManager* WM = GWM.Get(); const auto Colors = MCBiomeColors(); if (!WM || !Colors) return 0xFFFFFF; int32 R = 0, G = 0, B = 0;
-		for (int32 DZ = -2; DZ <= 2; ++DZ) for (int32 DX = -2; DX <= 2; ++DX)
+		if (L.TintBy < 2) return L.TintBy ? L.Color : 0xFFFFFF; const UMCWorldManager* WM = GOurWorld.Get(); const auto Biomes = MCBiomeColors(); if (!WM || !Biomes) return 0xFFFFFF;
+		FIntVector C = Cell(P); if (L.TintBy == 6) --C.Y; const int32 Here = WM->GetBiomeId(C.X, C.Y, C.Z); FIntVector Sum(0);
+		for (int32 I = 0; I < 25; ++I) // the average of 5 x 5 blocks
 		{
-			int32 Id = WM->GetBiomeId(X + DX, Y, Z + DZ); if (Id < 0) Id = WM->GetBiomeId(X, Y, Z); FColor C(145, 189, 89);
-			if (Colors->Grass.IsValidIndex(Id)) C = Kind == 2 ? MCBiome_GrassAt(*Colors, Id, X + DX, Z + DZ) : Kind == 3 ? Colors->Foliage[Id] : Kind == 4 ? Colors->Dry[Id] : Colors->Water[Id];
-			R += C.R; G += C.G; B += C.B;
+			const int32 X = C.X + I % 5 - 2, Z = C.Z + I / 5 - 2, Id = FMath::Max(WM->GetBiomeId(X, C.Y, Z), -1), B = Id < 0 ? Here : Id; FColor K(145, 189, 89);
+			if (Biomes->Grass.IsValidIndex(B)) K = L.TintBy == 3 ? Biomes->Foliage[B] : L.TintBy == 4 ? Biomes->Dry[B] : L.TintBy == 5 ? Biomes->Water[B] : MCBiome_GrassAt(*Biomes, B, X, Z); Sum += FIntVector(K.R, K.G, K.B);
 		}
-		return (R / 25) << 16 | (G / 25) << 8 | (B / 25);
+		return Sum.X / 25 << 16 | Sum.Y / 25 << 8 | Sum.Z / 25;
 	}
-	int32 TintOf(const FLook& L, double X, double Y, double Z) { return L.Tint == 0 ? 0xFFFFFF : L.Tint == 1 ? L.Color : L.Tint == 6 ? BiomeColor(2, FloorI(X), FloorI(Y) - 1, FloorI(Z)) : BiomeColor(L.Tint, FloorI(X), FloorI(Y), FloorI(Z)); }
-
-	// ------------------------------------------------------------------ ParticleEngine
-	using FOwned = TUniquePtr<Particle>;
-	struct FEmitter { int32 Eid, Life, LifeTime; ParticleOptions Options; float W, H; RandomSource Random; };
-	struct FBlast { FVector Center; float Radius; int32 Blocks; TArray<FMCExplosionParticle> Particles; };
-	TArray<FOwned> Groups[(int32)ParticleRenderType::Num]; TArray<FOwned> ToAdd; TArray<FEmitter> Emitters; int32 Limits[(int32)ParticleLimit::Num] = {}; TArray<FBlast> Blasts;
-	RandomSource& EngineRandom() { static RandomSource R; static bool b = false; if (!b) { b = true; R.SetSeed((int32)(FPlatformTime::Cycles() * 31u + 7u)); } return R; }
-
-	void EmitterTick(FEmitter& E)
-	{
-		FVector P, D; bool bSilent; if (!MCSound_Entity(E.Eid, P, D, bSilent)) { E.Life = E.LifeTime; return; }
-		for (int32 i = 0; i < 16; ++i)
-		{
-			const double XA = E.Random.NextFloat() * 2.0f - 1.0f; const double YA = E.Random.NextFloat() * 2.0f - 1.0f; const double ZA = E.Random.NextFloat() * 2.0f - 1.0f;
-			if (XA * XA + YA * YA + ZA * ZA > 1.0) continue;
-			MCParticles::Add(E.Options, FVector(P.X + E.W * (XA / 4.0), P.Y + E.H * (0.5 + YA / 4.0), P.Z + E.W * (ZA / 4.0)), FVector(XA, YA + 0.2, ZA));
-		}
-		++E.Life;
-	}
-
-	class FItemPickup : public MeshParticle // ItemPickupParticle
-	{
-	public:
-		int32 Target, Life = 0; int32 ItemId = 0, Count = 1; float Age = 0, Offs = 0; FVector2D Light = FVector2D(240, 240); FVector To, ToO;
-		FItemPickup(ClientLevel& L, const FVector& P, const FVector& V, int32 T) : MeshParticle(L, P.X, P.Y, P.Z, V.X, V.Y, V.Z), Target(T) { Aim(); ToO = To; }
-		void Aim() { FVector P, D; bool bSilent; if (!MCSound_Entity(Target, P, D, bSilent)) return; const UMCConnection* C = GConn.Get(); const FMCEntityRecord* E = C ? C->EntityStore.Find(Target) : nullptr; const float Eye = E ? MCEntity_EyeHeight(*E) : GMCPlayer.EyeHeight(); // getEyeHeight (Entity.java:3588); Q485b MCEyeHeight.cpp table replaces EntitySize.Y * 0.85f
-			To = FVector(P.X, (P.Y + P.Y + Eye) / 2.0, P.Z); }
-		void tick() override { if (++Life == 3) remove(); ToO = To; Aim(); }
-		ParticleRenderType getGroup() const override { return ParticleRenderType::ITEM_PICKUP; }
-		void extractMesh(FMCItemMeshes& Out, const Camera& Cam, float Pt) override
-		{
-			float T = (Life + Pt) / 3.0f; T *= T; const FVector WPos = FMath::Lerp(FVector(x, y, z), FMath::Lerp(ToO, To, (double)Pt), (double)T); const FVector A = WPos - Cam.Position;
-			FMCPose P; P.Translate(A.X, A.Y, A.Z); MCItemEntity_Emit(ItemId, Count, Age, Offs, Light, P, Out);
-			// ItemPickupParticleGroup.java:44 extractShadow(state, level): every flying icon carries the item entity's
-			// small ground shadow — ItemEntityRenderer.java:27-28 radius 0.15 / strength 0.75, entityShadows option gate
-			// (EntityRenderer.java:285); distanceToCameraSq from camera.position (:43, ItemPickupParticleGroup.java).
-			if (GMCOptions.Get(TEXT("entityShadows")) >= 0.5) if (const UMCWorldManager* WM = GWM.Get())
-			{
-				const UMCConnection* C = GConn.Get(); TArray<FMCShadowQuad> Sq;
-				MCEntityShadow_Build(WPos, 0.15f, 0.75f, FVector::DistSquared(WPos, Cam.Position),
-					[&](int32 X, int32 Y, int32 Z) -> uint32 { return C ? C->GetBlockStateAt(X, Y, Z) : 0; },
-					[&](int32 X, int32 Y, int32 Z) -> int32 { return FMath::Max<int32>((int32)WM->GetBlockLight(X, Y, Z), FMCEnvironment::Get().HasSkyLight() ? (int32)WM->GetSkyLight(X, Y, Z) : 0); }, Sq);
-				FMCModelMesh& SM = Out.FindOrAdd(TEXT("misc/shadow|a"));
-				for (FMCShadowQuad& S : Sq)
-				{
-					// Same edge cut as AMCEntityActor::Shadow (MCEntityActor.cpp:569-573): shadow.png is clamped at its
-					// edge, only the part of the quad inside 0..1 shows; quads are camera-relative like the icon (A).
-					FVector2D Lo = S.UV[0], Hi = S.UV[0]; const FVector P0 = S.P[0]; for (int32 K = 1; K < 4; ++K) { Lo = FVector2D::Min(Lo, S.UV[K]); Hi = FVector2D::Max(Hi, S.UV[K]); }
-					if (Hi.X <= 0 || Hi.Y <= 0 || Lo.X >= 1 || Lo.Y >= 1 || Hi.X <= Lo.X || Hi.Y <= Lo.Y) continue;
-					const FVector2D U0 = S.UV[0]; double DX = 0, DZ = 0; for (int32 K = 1; K < 4; ++K) { if (S.UV[K].X != U0.X) DX = (S.P[K].X - P0.X) / (S.UV[K].X - U0.X); if (S.UV[K].Y != U0.Y) DZ = (S.P[K].Z - P0.Z) / (S.UV[K].Y - U0.Y); }
-					for (int32 K = 0; K < 4; ++K) { S.UV[K].X = FMath::Clamp(S.UV[K].X, 0.0, 1.0); S.UV[K].Y = FMath::Clamp(S.UV[K].Y, 0.0, 1.0); S.P[K] = FVector(P0.X + (S.UV[K].X - U0.X) * DX + A.X, P0.Y + 0.004 + A.Y, P0.Z + (S.UV[K].Y - U0.Y) * DZ + A.Z); }
-					MCVis_Quad(SM, S.P, S.UV, FVector(0, 1, 0), FColor(255, 255, 255, (uint8)(FMath::Clamp(S.Alpha, 0.0f, 1.0f) * 255.0f)), FVector2D(240, 240), false);
-				}
-			}
-		}
-	};
 }
 
-// ---------------------------------------------------------------------- options
+FMCMoteSpec::FMCMoteSpec(const TCHAR* Name) { FString N(Name); N.RemoveFromStart(TEXT("minecraft:")); const int32* I = Library().Numbers.Find(N); Type = I ? *I : -1; }
+FString MCParticles::SpriteName(uint32 State) { const FLibrary& L = Library(); const FMCMotePicture* P = L.Look(State).Picture; return P && P != &L.Missing ? L.SharedNames[(int32)(P - L.Shared.GetData())] : FString(); }
+void MCParticles_AtlasChanged() { FLibrary& L = Library(); for (int32 I = 0; I < L.Shared.Num(); ++I) if (L.Shared[I].Sheet == FMCMotePicture::Blocks) L.PlaceBlock(I); }
 
-int32 mcp::TypeId(const FString& Name) { const int32* I = Data().Ids.Find(Name.StartsWith(TEXT("minecraft:")) ? Name.Mid(10) : Name); return I ? *I : -1; }
-int32 mcp::TypeCount() { return Data().Types.Num(); }
-ParticleOptions::ParticleOptions(const TCHAR* Name) : Type(TypeId(Name)) {}
-
-bool MCParticles::Read(FMCReader& R, ParticleOptions& O, UMCConnection& Conn)
+namespace MCMoteWorld
 {
-	O = ParticleOptions(); O.Type = R.ReadVarInt(); const TArray<FType>& Ts = Data().Types; if (!Ts.IsValidIndex(O.Type)) return false;
-	enum EForm : uint8 { None, State, Item, Dust, Dust2, Color, Effect, Power, Roll, Delay, Vibration, Trail, Geyser, GeyserBase, Radius, Pop };
-	static TArray<EForm> Forms; if (!Forms.Num())
+	uint32 State(const FVector& P) { const FIntVector C = Cell(P); return Solid().GetState(C.X, C.Y, C.Z); }
+	bool IsAir(uint32 S) { return !S || (Library().Look(S).Flags & LookAir); } bool IsAir(const FVector& P) { return IsAir(State(P)); }
+	bool Crumbles(uint32 S) { return Library().Look(S).Flags & LookCrumbles; } bool Unseen(uint32 S) { return Library().Look(S).Flags & LookUnseen; } bool Piston(uint32 S) { return Library().Look(S).Flags & LookPiston; }
+	bool Is(uint32 S, const TCHAR* Name) { const FMCBlockState* B = GMCBlockRegistry.GetState(S); return B && B->Name == Name; }
+	int32 Fluid(const FVector& P) { return PhysAt(P).Fluid; }
+	bool FluidSource(const FVector& P) { const FMCPhysState& S = PhysAt(P); return S.Fluid && S.Amount == 8 && !S.Falling; }
+	float FluidTop(const FVector& P) { const FMCPhysState& S = PhysAt(P); return !S.Fluid ? 0 : PhysAt(P + FVector(0, 1, 0)).Fluid == S.Fluid ? 1.0f : S.Amount / 9.0f; }
+	double SolidTop(const FVector& P)
 	{
-		static const TMap<FString, EForm> M = { { TEXT("block"), State }, { TEXT("block_marker"), State }, { TEXT("falling_dust"), State }, { TEXT("dust_pillar"), State }, { TEXT("block_crumble"), State }, { TEXT("item"), Item }, { TEXT("dust"), Dust }, { TEXT("dust_color_transition"), Dust2 },
-			{ TEXT("entity_effect"), Color }, { TEXT("tinted_leaves"), Color }, { TEXT("flash"), Color }, { TEXT("effect"), Effect }, { TEXT("instant_effect"), Effect }, { TEXT("dragon_breath"), Power }, { TEXT("sculk_charge"), Roll }, { TEXT("shriek"), Delay }, { TEXT("vibration"), Vibration }, { TEXT("trail"), Trail },
-			{ TEXT("geyser"), Geyser }, { TEXT("geyser_plume"), Geyser }, { TEXT("geyser_base"), GeyserBase }, { TEXT("geyser_poof"), GeyserBase }, { TEXT("current_down"), Radius }, { TEXT("bubble_column_up"), Pop } };
-		for (const FType& T : Ts) { const EForm* F = M.Find(T.Name); Forms.Add(F ? *F : None); }
+		const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& S = PhysAt(P); const FMCVoxelShape& V = D.Shape(S.Collision); if (V.IsEmpty()) return -1;
+		const FIntVector C = Cell(P); const FVector Off = S.Has(MCPHYS_COLLISION_OFFSET) ? FMCPhysicsData::ShapeOffset(S, C.X, C.Z) : FVector::ZeroVector, In = P - FVector(C) - Off;
+		const int32 X = Algo::UpperBound(V.C[0], In.X) - 1, Z = Algo::UpperBound(V.C[2], In.Z) - 1; for (int32 Y = V.C[1].Num() - 2; Y >= 0; --Y) if (V.IsFull(X, Y, Z)) return V.C[1][Y + 1] + Off.Y; return -1;
 	}
-	switch (Forms[O.Type])
+	int32 Light(const FVector& P)
 	{
-	case State: O.State = (uint32)R.ReadVarInt(); break;
-	case Item: O.ItemId = R.ReadVarInt(); R.ReadVarInt(); return FMCEntityStore::SkipDataComponentPatch(R, Conn.EntityStore.Registries);
-	case Dust: O.Color = R.ReadInt(); O.Scale = R.ReadFloat(); break;
-	case Dust2: O.Color = R.ReadInt(); O.ToColor = R.ReadInt(); O.Scale = R.ReadFloat(); break;
-	case Color: O.Color = R.ReadInt(); break;
-	case Effect: O.Color = R.ReadInt(); O.Power = R.ReadFloat(); break;
-	case Power: O.Power = R.ReadFloat(); break;
-	case Roll: O.Roll = R.ReadFloat(); break;
-	case Delay: O.Delay = R.ReadVarInt(); break;
-	case Vibration:
-		if (R.ReadVarInt() == 0) { const int64 P = R.ReadLong(); O.Target = FVector((double)(P >> 38) + 0.5, (double)(int64)(((uint64)P << 52)) / 4503599627370496.0 + 0.5, (double)((int64)((uint64)P << 26) >> 38) + 0.5); }
-		else { O.TargetEntity = R.ReadVarInt(); O.TargetYOffset = R.ReadFloat(); }
+		const FIntVector C = Cell(P); const UMCWorldManager* WM = GOurWorld.Get(); if (!WM || !Solid().IsChunkLoaded(C.X >> 4, C.Z >> 4)) return 240 << 16; // nothing there yet: daylight
+		const FMCRenderState& S = FMCModelStore::Get().State(WM->GetStateId(C.X, C.Y, C.Z)); if (S.Flags & FMCRenderState::Emissive) return 240 << 16 | 240;
+		return FMath::Max<int32>(WM->GetBlockLight(C.X, C.Y, C.Z), S.LightEmission) << 4 | (FMCEnvironment::Get().HasSkyLight() ? (int32)WM->GetSkyLight(C.X, C.Y, C.Z) : 0) << 20;
+	}
+	FVector Bump(const FVector& P, float Width, const FVector& Way) { const double H = Width / 2; return FMCPlayerPhysics::CollideBox(Solid(), FBox3d(P - FVector(H, 0, H), P + FVector(H, Width, H)), Way); }
+	bool Entity(int32 Id, FVector& P) { FVector Speed; bool bSilent; return MCSound_Entity(Id, P, Speed, bSilent); }
+	bool Player(const FVector& P, double Within, FVector& At, FVector& Speed)
+	{
+		double Best = Within * Within; bool bAny = false; auto See = [&](const FVector& Q, const FVector& V) { if (const double D = FVector::DistSquared(P, Q); D < Best) { Best = D; At = Q; Speed = V; bAny = true; } };
+		if (!GMCPlayer.bSpectator) See(GMCPlayer.Pos, GMCPlayer.Delta); if (const UMCConnection* C = GConn.Get()) for (const auto& E : C->EntityStore.Entities) if (E.Value.TypeName.EndsWith(TEXT(":player"))) See(E.Value.GetRenderPos(), E.Value.Delta);
+		return bAny;
+	}
+	int32 BlockTint(uint32 S, const FVector& P) { return Colour(Library().Look(S), P); } int32 DustTint(uint32 S, const FVector& P) { const FBlockLook& L = Library().Look(S); return L.TintBy > 1 ? Colour(L, P) : L.Dust; }
+	const FMCMotePicture* Picture(uint32 S) { const FMCMotePicture* P = Library().Look(S).Picture; return P ? P : &Library().Missing; }
+	const FMCMotePicture* ItemPicture(int32 Id) { const FLibrary& L = Library(); const FMCMotePicture* P = L.Items.IsValidIndex(Id) && L.Items[Id].Num() ? L.Items[Id][Int(0, L.Items[Id].Num() - 1)] : nullptr; return P ? P : &L.Missing; }
+	void Sound(const FVector& P, const TCHAR* Name, EMCSoundSource Source, float Volume, float Pitch, bool bLate) { MCSoundManager::Play(Name, Source, P, Volume, Pitch, bLate); }
+}
+
+// ---------------------------------------------------------------------- their life
+
+namespace
+{
+	constexpr int32 Crowd = 16384; // more than this never fly at once
+	TArray<FMCMote> Flying[(int32)EMCMoteGroup::Num], Coming; TMap<const FMCMoteKind*, int32> Alive; uint32 NextId = 0; // Alive: only of kinds with a limit
+	struct FCloud { int32 Eid, Left; FMCMoteSpec Spec; float Width, Height; }; TArray<FCloud> Clouds;
+	struct FBang { FVector At; float Radius; int32 Blocks; TArray<FMCExplosionParticle> Kinds; }; TArray<FBang> Bangs;
+
+	void Move(FMCMote& M)
+	{
+		const FMCMoteKind& K = *M.Kind; M.V.Y -= M.Fall; const FVector Want = M.V; const double Far = Want.SizeSquared();
+		if (!M.bBlocked)
+		{
+			const FVector Got = K.bGhost || Far == 0 || Far > 10000 ? Want : MCMoteWorld::Bump(M.P, M.Box, Want); M.P += Got; M.bGrounded = Want.Y < 0 && Got.Y != Want.Y; if (Got.X != Want.X) M.V.X = 0; if (Got.Z != Want.Z) M.V.Z = 0;
+			if (FMath::Abs(Want.Y) >= 1e-5 && FMath::Abs(Got.Y) < 1e-5) M.bBlocked = true; // it lies: from now on it costs nothing
+		}
+		const double Side = M.Keep * (K.bSpreads && M.P.Y == M.Was.Y ? 1.1 : 1.0) * (M.bGrounded ? K.Rub : 1.0); M.V *= FVector(Side, M.Keep, Side);
+	}
+	void Live(FMCMote& M)
+	{
+		const FMCMoteKind& K = *M.Kind; M.Was = M.P; M.TurnWas = M.Turn; if (++M.Age > M.Life) { M.bDead = true; return; } if (K.Fly) K.Fly(M); else Move(M);
+		if (K.Film == EMCFilm::Play) M.Picture = (*M.Film)[FMath::Clamp((int32)((int64)M.Age * (M.Film->Num() - 1) / FMath::Max(M.Life, 1)), 0, M.Film->Num() - 1)]; if (K.Step) K.Step(M);
+	}
+	void Swarm(FCloud& C) // around the middle of the entity, thrown outwards and up
+	{
+		FVector P; if (!MCMoteWorld::Entity(C.Eid, P)) { C.Left = 0; return; } --C.Left; const FVector Size(C.Width, C.Height, C.Width);
+		for (int32 I = 0; I < 16; ++I) if (const FVector D = Swing3(1); D.SizeSquared() <= 1) MCParticles::Add(C.Spec, P + FVector(0, C.Height / 2, 0) + D * Size / 4, D + FVector(0, 0.2, 0));
+	}
+	template <class T, class F> const T* Lot(const TArray<T>& From, F Weight) // one of them, by weight
+	{
+		int32 Sum = 0; for (const T& X : From) Sum += Weight(X); if (Sum <= 0) return nullptr; int32 N = Int(0, Sum - 1); for (const T& X : From) if ((N -= Weight(X)) < 0) return &X; return nullptr;
+	}
+	void Bang()
+	{
+		int32 All = 0; for (const FBang& B : Bangs) All += B.Blocks;
+		for (int32 I = FMath::Min(All, 512); I > 0; --I)
+		{
+			const FBang* B = Lot(Bangs, [](const FBang& X) { return X.Blocks; }); const FMCExplosionParticle* K = B ? Lot(B->Kinds, [](const FMCExplosionParticle& X) { return X.Weight; }) : nullptr; if (!K) continue;
+			const FVector Way = Stream().GetUnitVector(); const float Out = FMath::Pow(Unit(), 1.0f / 3.0f); const FVector Local = Way * Out * B->Radius; // evenly within the ball; close to the middle it is thrown harder
+			if (MCMoteWorld::IsAir(B->At + Local)) MCParticles::Add(K->Particle, B->At + Local * K->Scaling, Way * (0.5f * Unit() * Unit() / (Out + 0.1f) + 0.3f) * K->Speed);
+		}
+		Bangs.Reset();
+	}
+	bool Full(const FMCMoteKind& K) { return K.Most && Alive.FindRef(&K) >= K.Most; }
+}
+
+bool MCParticles::Make(const FMCMoteSpec& Spec, const FVector& Pos, const FVector& Vel, FMCMote& M)
+{
+	const FLibrary& L = Library(); if (!L.Kinds.IsValidIndex(Spec.Type) || !GConn.IsValid()) return false; const FListed& Of = L.Kinds[Spec.Type]; const FMCMoteKind* K = Of.Kind; if (!K || Full(*K)) return false;
+	M.Kind = K; M.Film = &Of.Film; M.Picture = Of.Film[K->Film == EMCFilm::One ? Int(0, Of.Film.Num() - 1) : 0]; M.P = M.Was = M.Home = Pos; M.Fall = K->Fall; M.Keep = K->Keep; M.Box = K->Box; M.Size = Range(0.1f, 0.2f); M.Life = (int32)(4 / Range(0.1f, 1));
+	if (K->Start) K->Start(M, { Spec, Vel }); M.Was = M.P; M.TurnWas = M.Turn; return !M.bDead;
+}
+void MCParticles::Put(FMCMote&& M) { if (!M.Kind || Full(*M.Kind)) return; if (M.Kind->Most) ++Alive.FindOrAdd(M.Kind); M.Id = ++NextId; Coming.Add(MoveTemp(M)); }
+
+void MCParticles::Tick(UWorld* W, UMCConnection* C)
+{
+	if (GConn.Get() != C) { Clear(); GConn = C; } GOurWorld = W ? W->GetSubsystem<UMCWorldManager>() : nullptr; if (!C) return; Bang();
+	for (TArray<FMCMote>& G : Flying) { for (FMCMote& M : G) Live(M); G.RemoveAll([](const FMCMote& M) { if (M.bDead && M.Kind->Most) --Alive.FindOrAdd(M.Kind); return M.bDead; }); }
+	for (int32 I = 0, N = Clouds.Num(); I < N; ++I) { FCloud Now = Clouds[I]; Swarm(Now); Clouds[I].Left = Now.Left; } Clouds.RemoveAll([](const FCloud& X) { return X.Left <= 0; });
+	TArray<FMCMote> New = MoveTemp(Coming); Coming.Reset();
+	for (FMCMote& M : New) // the last quarter of the room fills up more and more slowly
+	{
+		TArray<FMCMote>& G = Flying[(int32)M.Kind->Group]; const float Room = 4.0f * (Crowd - G.Num()) / Crowd; if (Room >= 1 || Unit() < Room * FMath::Max(Room, 0.0f)) G.Add(MoveTemp(M)); else if (M.Kind->Most) --Alive.FindOrAdd(M.Kind);
+	}
+}
+void MCParticles::Clear() { for (auto& G : Flying) G.Reset(); Coming.Reset(); Clouds.Reset(); Bangs.Reset(); Alive.Reset(); }
+int32 MCParticles::Count(EMCMoteGroup G) { return Flying[(int32)G].Num(); }
+int32 MCParticles::Count() { int32 N = 0; for (const auto& G : Flying) N += G.Num(); return N; }
+
+// ---------------------------------------------------------------------- ways into the world
+
+void MCParticles::Add(const FMCMoteSpec& Spec, const FVector& P, const FVector& V, bool bAnyway, bool bImportant)
+{
+	const FLibrary& L = Library(); if (!L.Kinds.IsValidIndex(Spec.Type)) return; const FListed& K = L.Kinds[Spec.Type];
+	static const TMap<FString, const TCHAR*> Fire = { { TEXT("large_smoke"), TEXT("large_smoke") }, { TEXT("campfire_cosy_smoke"), TEXT("campfire_smoke") }, { TEXT("campfire_signal_smoke"), TEXT("campfire_smoke") }, { TEXT("lava"), TEXT("lava") } };
+	if (const TCHAR* const* Real = Fire.Find(K.Name)) MCUltraFx_Particle(*Real, P, V); // real smoke and sparks, only on Realistic
+	if (!bAnyway && !K.bAnyway)
+	{
+		int32 Less = (int32)GMCOptions.Get(TEXT("particles")); if (Less == 2 && bImportant && Unit() < 0.1f) Less = 1; if (Less == 2 || (Less == 1 && Unit() < 1 / 3.0f) || FVector::DistSquared(GEye, P) > 1024) return; // All, Decreased, Minimal; within 32 blocks
+	}
+	FMCMote M; if (Make(Spec, P, V, M)) Put(MoveTemp(M));
+}
+void MCParticles::Add(const FString& Kind, const FVector& P, const FVector& V) { Add(FMCMoteSpec(*Kind), P, V); }
+
+void MCParticles::Emitter(int32 Eid, const FMCMoteSpec& Spec, int32 Ticks)
+{
+	const UMCConnection* C = GConn.Get(); if (!C) return; const FMCEntityRecord* E = C->EntityStore.Find(Eid); const FVector2f S = E ? FMCGameplayData::Get().EntitySize(E->TypeName) : FVector2f(0.6f, GMCPlayer.Height());
+	FCloud N{ Eid, Ticks, Spec, S.X, S.Y }; Swarm(N); if (N.Left > 0) Clouds.Add(N);
+}
+
+namespace
+{
+	struct FOutline { const FMCVoxelShape* Shape; FVector Off; explicit FOutline(uint32 State, const FIntVector& At) { const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& S = D.State(State); Shape = &D.Outline(State); Off = S.Has(MCPHYS_OUTLINE_OFFSET) ? FMCPhysicsData::ShapeOffset(S, At.X, At.Z) : FVector::ZeroVector; }
+		FVector Lo() const { return FVector(Shape->C[0][0], Shape->C[1][0], Shape->C[2][0]) + Off; } FVector Hi() const { return FVector(Shape->C[0].Last(), Shape->C[1].Last(), Shape->C[2].Last()) + Off; } };
+	void Crumb(uint32 State, const FVector& P, const FVector& V, float Weaker = 1)
+	{
+		static const FMCMoteSpec Kind(TEXT("block")); FMCMoteSpec S = Kind; S.State = State; FMCMote M; if (!MCParticles::Make(S, P, V, M)) return;
+		if (Weaker != 1) { M.V = (M.V - FVector(0, 0.1, 0)) * Weaker + FVector(0, 0.1, 0); M.Size *= 0.6f; M.Box *= 0.6f; } MCParticles::Put(MoveTemp(M));
+	}
+	int32 CrumbBox(uint32 State, const FIntVector& At, const FVector& Lo, const FVector& Hi, TFunctionRef<bool(const FVector&)> Inside) // a grid of crumbs a quarter of a block apart, at least two in each direction; how many
+	{
+		const FVector Size = Hi - Lo; FIntVector N; for (int32 A = 0; A < 3; ++A) N[A] = FMath::Clamp(FMath::CeilToInt32(Size[A] * 4 - 1e-6), 2, 4); int32 Made = 0;
+		for (int32 I = 0; I < N.X * N.Y * N.Z; ++I) { const FVector Share = (FVector(I % N.X, I / N.X % N.Y, I / N.X / N.Y) + 0.5) / FVector(N), P = Lo + Share * Size; if (Inside(P)) { Crumb(State, FVector(At) + P, Share - 0.5); ++Made; } }
+		return Made;
+	}
+}
+void MCParticles::DestroyBlock(const FIntVector& At, uint32 State)
+{
+	if (MCMoteWorld::IsAir(State) || !MCMoteWorld::Crumbles(State)) return; const FOutline O(State, At); const FMCVoxelShape& S = *O.Shape; if (S.IsEmpty()) return;
+	const int32 Made = CrumbBox(State, At, O.Lo(), O.Hi(), [&](const FVector& P) { const FVector Q = P - O.Off; return S.IsFull(Algo::UpperBound(S.C[0], Q.X) - 1, Algo::UpperBound(S.C[1], Q.Y) - 1, Algo::UpperBound(S.C[2], Q.Z) - 1); });
+	if (Made >= 12) return; // a thin shape slips through the grid: then every part of it gives its own
+	for (int32 X = 0; X + 1 < S.C[0].Num(); ++X) for (int32 Y = 0; Y + 1 < S.C[1].Num(); ++Y) for (int32 Z = 0; Z + 1 < S.C[2].Num(); ++Z) if (S.IsFull(X, Y, Z)) CrumbBox(State, At, FVector(S.C[0][X], S.C[1][Y], S.C[2][Z]) + O.Off, FVector(S.C[0][X + 1], S.C[1][Y + 1], S.C[2][Z + 1]) + O.Off, [](const FVector&) { return true; });
+}
+void MCParticles::HitBlock(const FIntVector& At, int32 Face, uint32 State) // one small crumb just before the side that is hit
+{
+	if (MCMoteWorld::IsAir(State) || MCMoteWorld::Unseen(State) || !MCMoteWorld::Crumbles(State)) return; const FOutline O(State, At); if (O.Shape->IsEmpty()) return;
+	const FVector Lo = O.Lo(), Hi = O.Hi(); FVector P; for (int32 A = 0; A < 3; ++A) P[A] = Range(Lo[A] + 0.1f, Hi[A] - 0.1f); const int32 Axis = Face < 2 ? 1 : Face < 4 ? 2 : 0; P[Axis] = Face & 1 ? Hi[Axis] + 0.1 : Lo[Axis] - 0.1; Crumb(State, FVector(At) + P, FVector::ZeroVector, 0.2f);
+}
+void MCParticles::Brush(const FVector& At, int32 Face, uint32 State, const FVector& View, bool bRightArm) // dust to the side the brush sweeps to
+{
+	if (MCMoteWorld::Unseen(State) || !MCMoteWorld::Crumbles(State)) return; FVector Side(View.Z, 0, -View.X); // on the floor and the ceiling: across the view
+	if (Face >= 2 && Face < 6) { static const FVector Along[] = { FVector(1, 0, -0.1), FVector(-1, 0, 0.1), FVector(-0.1, 0, -1), FVector(0.1, 0, 1) }; Side = Along[Face - 2]; }
+	FMCMoteSpec S(TEXT("block")); S.State = State; for (int32 N = Int(7, 11); N > 0; --N) Add(S, At, Side * FVector(Unit(), 0, Unit()) * (bRightArm ? 3 : -3));
+}
+void MCParticles::Explosion(const FVector& At, float Radius, int32 Blocks, const TArray<FMCExplosionParticle>& Kinds) { MCUltraFx_Explosion(At, Radius); if (Kinds.Num()) Bangs.Add({ At, Radius, Blocks, Kinds }); }
+
+void MCParticles::PickupItem(int32 ItemEid, int32 Taker)
+{
+	const UMCConnection* C = GConn.Get(); const FMCEntityRecord* E = C ? C->EntityStore.Find(ItemEid) : nullptr; FVector To; if (!E || !E->TypeName.EndsWith(TEXT(":item")) || !MCMoteWorld::Entity(Taker, To)) return;
+	const FMCMetaValue* Stack = nullptr; for (const auto& V : E->Metadata) if (V.Value.SerializerId == 7) Stack = &V.Value; if (!Stack || Stack->ItemCount <= 0) return; // 7: an item
+	static const FMCMoteKind Kind = [] { FMCMoteKind K; K.Group = EMCMoteGroup::Items; K.Fly = [](FMCMote& M)
+	{
+		FMCMoteMore& X = *M.More; X.AimWas = X.Aim; FVector P; if (!MCMoteWorld::Entity(X.Taker, P)) return; const UMCConnection* Cn = GConn.Get(); const FMCEntityRecord* Who = Cn ? Cn->EntityStore.Find(X.Taker) : nullptr; X.Aim = P + FVector(0, (Who ? MCEntity_EyeHeight(*Who) : GMCPlayer.EyeHeight()) / 2, 0);
+	}; return K; }();
+	FMCMote M; M.Kind = &Kind; M.P = M.Was = E->GetRenderPos(); M.Life = 2; M.More = MakeShared<FMCMoteMore>(); FMCMoteMore& X = *M.More; X.Taker = Taker; X.Item = Stack->ItemId; X.Count = Stack->ItemCount; X.ItemAge = E->Anim.AgeTicks + 1.0f; X.ItemBob = E->Anim.BobOffset;
+	const int32 L = MCMoteWorld::Light(M.P + FVector(0, 0.2, 0)); X.Light = FVector2D(L & 255, L >> 16); Kind.Fly(M); X.AimWas = X.Aim; Put(MoveTemp(M));
+}
+
+bool MCParticles::Read(FMCReader& R, FMCMoteSpec& O, UMCConnection& Conn)
+{
+	O = FMCMoteSpec(); O.Type = R.ReadVarInt(); const FLibrary& L = Library(); if (!L.Kinds.IsValidIndex(O.Type)) return false;
+	switch (L.Kinds[O.Type].Form)
+	{
+	case FormState: O.State = (uint32)R.ReadVarInt(); break;
+	case FormItem: O.ItemId = R.ReadVarInt(); R.ReadVarInt(); return FMCEntityStore::SkipDataComponentPatch(R, Conn.EntityStore.Registries);
+	case FormDust2: O.Color = R.ReadInt(); O.ToColor = R.ReadInt(); O.Scale = R.ReadFloat(); break;
+	case FormDust: O.Color = R.ReadInt(); O.Scale = R.ReadFloat(); break;
+	case FormEffect: O.Color = R.ReadInt(); O.Power = R.ReadFloat(); break;
+	case FormColor: O.Color = R.ReadInt(); break;
+	case FormPower: O.Power = R.ReadFloat(); break;
+	case FormRoll: O.Roll = R.ReadFloat(); break;
+	case FormRadius: O.Radius = R.ReadFloat(); break;
+	case FormPop: O.PopChance = R.ReadFloat(); break;
+	case FormDelay: O.Delay = R.ReadVarInt(); break;
+	case FormSteam: O.WaterBlocks = R.ReadInt(); O.BaseScale = R.ReadFloat(); break;
+	case FormGeyser: O.WaterBlocks = R.ReadInt(); break;
+	case FormTrail: { double At[3]; for (double& A : At) A = R.ReadDouble(); O.Target = FVector(At[0], At[1], At[2]); O.Color = R.ReadInt(); O.Duration = R.ReadVarInt(); break; }
+	case FormSignal:
+		if (R.ReadVarInt()) { O.TargetEntity = R.ReadVarInt(); O.TargetYOffset = R.ReadFloat(); }
+		else { const int64 B = R.ReadLong(); O.Target = FVector((double)(B >> 38), (double)(B << 52 >> 52), (double)(B << 26 >> 38)) + 0.5; } // a block: 26 bits x, 26 bits z, 12 bits y
 		O.Duration = R.ReadVarInt(); break;
-	case Trail: { const double X = R.ReadDouble(), Y = R.ReadDouble(), Z = R.ReadDouble(); O.Target = FVector(X, Y, Z); O.Color = R.ReadInt(); O.Duration = R.ReadVarInt(); break; }
-	case Geyser: O.WaterBlocks = R.ReadInt(); break;
-	case GeyserBase: O.WaterBlocks = R.ReadInt(); O.BaseScale = R.ReadFloat(); break;
-	case Radius: O.Radius = R.ReadFloat(); break;
-	case Pop: O.PopChance = R.ReadFloat(); break;
 	default: break;
 	}
 	return true;
 }
-
-// ---------------------------------------------------------------------- ClientLevel
-
-uint32 ClientLevel::getBlockState(double X, double Y, double Z) const { return PhysWorld().GetState(FloorI(X), FloorI(Y), FloorI(Z)); }
-bool ClientLevel::isAirState(uint32 S) const { return S == 0 || (Look(S).Flags & 8) != 0; }
-bool ClientLevel::isAir(double X, double Y, double Z) const { return isAirState(getBlockState(X, Y, Z)); }
-int32 ClientLevel::getFluid(double X, double Y, double Z) const { return FMCPhysicsData::Get().State(getBlockState(X, Y, Z)).Fluid; }
-bool ClientLevel::isFluidSource(double X, double Y, double Z) const { const FMCPhysState& S = FMCPhysicsData::Get().State(getBlockState(X, Y, Z)); return S.Fluid != 0 && S.Amount == 8 && !S.Falling; }
-float ClientLevel::getFluidHeight(double X, double Y, double Z) const
+void MCParticles::Packet(FMCReader& R, UMCConnection& Conn)
 {
-	const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& S = D.State(getBlockState(X, Y, Z)); if (!S.Fluid) return 0.0f;
-	return D.State(getBlockState(X, FMath::FloorToDouble(Y) + 1.0, Z)).Fluid == S.Fluid ? 1.0f : S.Amount / 9.0f;
-}
-double ClientLevel::getCollisionTop(double X, double Y, double Z) const // VoxelShape.max(Y, x, z): highest full cell in the column
-{
-	const uint32 Id = getBlockState(X, Y, Z); const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& St = D.State(Id); const FMCVoxelShape& S = D.Shape(St.Collision); if (S.IsEmpty()) return -INFINITY;
-	const FVector Off = St.Has(MCPHYS_COLLISION_OFFSET) ? FMCPhysicsData::ShapeOffset(St, FloorI(X), FloorI(Z)) : FVector::ZeroVector; const double FX = X - FloorI(X) - Off.X, FZ = Z - FloorI(Z) - Off.Z;
-	auto Find = [](const TArray<double>& C, double V) { int32 I = 0; while (I < C.Num() && !(V < C[I])) ++I; return I - 1; }; const int32 IX = Find(S.C[0], FX), IZ = Find(S.C[2], FZ);
-	for (int32 Iy = S.C[1].Num() - 2; Iy >= 0; --Iy) if (S.IsFull(IX, Iy, IZ)) return S.C[1][Iy + 1] + Off.Y;
-	return -INFINITY;
-}
-bool ClientLevel::hasChunkAt(double X, double Z) const { return PhysWorld().IsChunkLoaded(FloorI(X) >> 4, FloorI(Z) >> 4); }
-int32 ClientLevel::getLightCoords(double X, double Y, double Z) const
-{
-	const UMCWorldManager* WM = GWM.Get(); if (!WM) return FULL_SKY; const int32 IX = FloorI(X), IY = FloorI(Y), IZ = FloorI(Z);
-	const FMCRenderState& S = FMCModelStore::Get().State(WM->GetStateId(IX, IY, IZ)); if (S.Flags & FMCRenderState::Emissive) return FULL_BRIGHT;
-	return FMath::Max<int32>(WM->GetBlockLight(IX, IY, IZ), S.LightEmission) << 4 | (FMCEnvironment::Get().HasSkyLight() ? WM->GetSkyLight(IX, IY, IZ) : 0) << 20;
-}
-FVector ClientLevel::collide(const FVector& M, const AABB& B) const { return FMCPlayerPhysics::CollideBox(PhysWorld(), FBox3d(FVector(B.minX, B.minY, B.minZ), FVector(B.maxX, B.maxY, B.maxZ)), M); }
-void ClientLevel::playLocalSound(double X, double Y, double Z, const TCHAR* Sound, EMCSoundSource Source, float Volume, float Pitch, bool bDelay) const { MCSoundManager::Play(Sound, Source, FVector(X, Y, Z), Volume, Pitch, bDelay); }
-bool ClientLevel::getNearestPlayer(double X, double Y, double Z, double Dist, FVector& Pos, FVector& Delta) const
-{
-	const FVector At(X, Y, Z); double Best = Dist < 0 ? MAX_dbl : Dist * Dist; bool b = false;
-	auto Try = [&](const FVector& P, const FVector& D) { const double S = FVector::DistSquared(P, At); if (S < Best) { Best = S; Pos = P; Delta = D; b = true; } };
-	if (!GMCPlayer.bSpectator) Try(GMCPlayer.Pos, GMCPlayer.Delta);
-	if (const UMCConnection* C = GConn.Get()) for (const auto& KV : C->EntityStore.Entities) if (KV.Value.TypeName.EndsWith(TEXT(":player"))) Try(KV.Value.GetRenderPos(), KV.Value.Delta);
-	return b;
-}
-bool ClientLevel::getEntityPosition(int32 Id, FVector& Pos) const { FVector D; bool bSilent; return MCSound_Entity(Id, Pos, D, bSilent); }
-void ClientLevel::addParticle(const ParticleOptions& O, double X, double Y, double Z, double XD, double YD, double ZD) { MCParticles::Add(O, FVector(X, Y, Z), FVector(XD, YD, ZD)); }
-void ClientLevel::addAlwaysVisibleParticle(const ParticleOptions& O, double X, double Y, double Z, double XD, double YD, double ZD) { MCParticles::Add(O, FVector(X, Y, Z), FVector(XD, YD, ZD), false, true); }
-RandomSource& ClientLevel::getRandom() const { return MCSound_Random(); }
-FString MCParticles::SpriteName(uint32 State) { return Data().TexNames.FindRef(Look(State).Sprite); }
-const TextureAtlasSprite* ClientLevel::getParticleSprite(uint32 S) const { const TextureAtlasSprite* T = Look(S).Sprite; return T ? T : &Data().Missing; }
-bool ClientLevel::shouldSpawnTerrainParticles(uint32 S) const { return (Look(S).Flags & 1) != 0; }
-bool ClientLevel::isInvisibleShape(uint32 S) const { return (Look(S).Flags & 2) != 0; }
-bool ClientLevel::isMovingPiston(uint32 S) const { return (Look(S).Flags & 4) != 0; }
-bool ClientLevel::isBlock(uint32 S, const TCHAR* Name) const { const FMCBlockState* B = GMCBlockRegistry.GetState(S); return B && B->Name == Name; }
-bool ClientLevel::hasParticleTint(uint32 S) const { return Look(S).Tint != 0; }
-int32 ClientLevel::getParticleTint(uint32 S, double X, double Y, double Z) const { return TintOf(Look(S), X, Y, Z); }
-int32 ClientLevel::getDustColor(uint32 S, double X, double Y, double Z) const { const FLook& L = Look(S); return L.Tint >= 2 ? TintOf(L, X, Y, Z) : L.Dust; }
-const TextureAtlasSprite* ClientLevel::getItemSprite(int32 Id, RandomSource& R) const { const FData& D = Data(); if (!D.Items.IsValidIndex(Id) || !D.Items[Id].Num()) return &D.Missing; const TextureAtlasSprite* S = D.Items[Id][R.NextIntBound(D.Items[Id].Num())]; return S ? S : &D.Missing; }
-
-// ---------------------------------------------------------------------- Particle
-
-Particle::Particle(ClientLevel& L, double X, double Y, double Z) : level(L)
-{
-	random.SetSeed(EngineRandom().NextInt()); setSize(0.2f, 0.2f); setPos(X, Y, Z); xo = X; yo = Y; zo = Z;
-	lifetime = (int32)(4.0f / (random.NextFloat() * 0.9f + 0.1f));
-}
-Particle::Particle(ClientLevel& L, double X, double Y, double Z, double XA, double YA, double ZA) : Particle(L, X, Y, Z)
-{
-	xd = XA + (random.NextFloat() * 2.0f - 1.0f) * 0.4f; yd = YA + (random.NextFloat() * 2.0f - 1.0f) * 0.4f; zd = ZA + (random.NextFloat() * 2.0f - 1.0f) * 0.4f;
-	const float A = random.NextFloat(), B = random.NextFloat(); const double Speed = (A + B + 1.0f) * 0.15f, DD = FMath::Sqrt(xd * xd + yd * yd + zd * zd);
-	xd = xd / DD * Speed * 0.4f; yd = yd / DD * Speed * 0.4f + 0.1f; zd = zd / DD * Speed * 0.4f;
-}
-void Particle::tick()
-{
-	xo = x; yo = y; zo = z; if (age++ >= lifetime) { remove(); return; }
-	yd -= 0.04 * gravity; move(xd, yd, zd);
-	if (speedUpWhenYMotionIsBlocked && y == yo) { xd *= 1.1; zd *= 1.1; }
-	xd *= friction; yd *= friction; zd *= friction; if (onGround) { xd *= 0.7f; zd *= 0.7f; }
-}
-void Particle::setSize(float W, float H)
-{
-	if (W == bbWidth && H == bbHeight) return;
-	bbWidth = W; bbHeight = H; const double X0 = (bb.minX + bb.maxX - W) / 2.0, Z0 = (bb.minZ + bb.maxZ - W) / 2.0; bb = { X0, bb.minY, Z0, X0 + W, bb.minY + H, Z0 + W };
-}
-void Particle::setPos(double X, double Y, double Z) { x = X; y = Y; z = Z; const float W = bbWidth / 2.0f, H = bbHeight; bb = { X - W, Y, Z - W, X + W, Y + H, Z + W }; }
-void Particle::move(double XA, double YA, double ZA)
-{
-	if (stoppedByCollision) return;
-	const double OX = XA, OY = YA, OZ = ZA; const double Sq = XA * XA + YA * YA + ZA * ZA;
-	if (hasPhysics && Sq != 0.0 && Sq < 10000.0) { const FVector M = level.collide(FVector(XA, YA, ZA), bb); XA = M.X; YA = M.Y; ZA = M.Z; }
-	if (XA != 0.0 || YA != 0.0 || ZA != 0.0) { bb = bb.move(XA, YA, ZA); setLocationFromBoundingbox(); }
-	if (FMath::Abs(OY) >= 1.0e-5f && FMath::Abs(YA) < 1.0e-5f) stoppedByCollision = true;
-	onGround = OY != YA && OY < 0.0; if (OX != XA) xd = 0.0; if (OZ != ZA) zd = 0.0;
-}
-int32 Particle::getLightCoords(float) { return level.hasChunkAt(x, z) ? level.getLightCoords(x, y, z) : FULL_SKY; }
-
-SingleQuadParticle::SingleQuadParticle(ClientLevel& L, double X, double Y, double Z, const TextureAtlasSprite* S) : Particle(L, X, Y, Z), sprite(S) { quadSize = 0.1f * (random.NextFloat() * 0.5f + 0.5f) * 2.0f; }
-SingleQuadParticle::SingleQuadParticle(ClientLevel& L, double X, double Y, double Z, double XA, double YA, double ZA, const TextureAtlasSprite* S) : Particle(L, X, Y, Z, XA, YA, ZA), sprite(S) { quadSize = 0.1f * (random.NextFloat() * 0.5f + 0.5f) * 2.0f; }
-
-struct mcp::QuadParticleRenderState { FMCModelMesh Mesh[6]; FVector Shift = FVector::ZeroVector; int64 Time = 0; }; // atlas * 2 + translucent; Shift: camera - mesh origin, Unreal axes and units
-
-void SingleQuadParticle::extract(QuadParticleRenderState& State, const Camera& Cam, float Pt)
-{
-	FQuat Q = Cam.Rotation; if (getFacingCameraMode() == FacingCameraMode::LOOKAT_Y) { Q = FQuat(0, Q.Y, 0, Q.W); Q.Normalize(); }
-	if (roll != 0.0f) Q = Q * rotationZ(lerpf(Pt, oRoll, roll));
-	extractRotatedQuad(State, Cam, Q, Pt);
-}
-void SingleQuadParticle::extractRotatedQuad(QuadParticleRenderState& State, const Camera& Cam, const FQuat& Q, float Pt) { extractRotatedQuad(State, Q, (float)(lerp(Pt, xo, x) - Cam.Position.X), (float)(lerp(Pt, yo, y) - Cam.Position.Y), (float)(lerp(Pt, zo, z) - Cam.Position.Z), Pt); }
-void SingleQuadParticle::extractRotatedQuad(QuadParticleRenderState& State, const FQuat& Q, float PX, float PY, float PZ, float Pt)
-{
-	const Layer La = getLayer(); const bool bTr = La == Layer::TRANSLUCENT_LAYER || (La == Layer::BY_SPRITE && sprite->bTranslucent); if (alpha < 0.1f) return; // particle.fsh discards
-	const float S = getQuadSize(Pt), U0 = getU0(), U1 = getU1(); float V0 = getV0(), V1 = getV1(); if (sprite->Frames > 1) { const float F = (float)(((State.Time % sprite->Frames) + sprite->Frames) % sprite->Frames) * sprite->FrameV; V0 += F; V1 += F; }
-	const int32 L = getLightCoords(Pt); auto As8 = [](float V) { return (uint8)(int32)FMath::Floor(clampf(V, 0.0f, 1.0f) * 255.0f); }; // ARGB.as8BitChannel
-	FMCModelMesh& M = State.Mesh[(int32)sprite->Atlas * 2 + (bTr ? 1 : 0)]; const int32 B = M.P.Num(); const FColor C(As8(rCol), As8(gCol), As8(bCol), bTr ? As8(alpha) : 255); const FVector2D Lt(L & 255, L >> 16 & 255);
-	const FVector N = Q.RotateVector(FVector(0, 0, 1)); static const float Cx[4] = { 1, 1, -1, -1 }, Cy[4] = { -1, 1, 1, -1 };
-	for (int32 k = 0; k < 4; ++k)
+	GConn = &Conn; FMCMoteSpec O; if (!Read(R, O, Conn)) return; const bool bAnyway = R.ReadBool(), bImportant = R.ReadBool(); double At[3]; for (double& A : At) A = R.ReadDouble(); float F[6]; for (float& X : F) X = R.ReadFloat(); // place, how far around it, speed
+	const FVector P(At[0], At[1], At[2]), Around(F[0], F[1], F[2]), Speed(F[3], F[4], F[5]); const int32 N = R.ReadVarInt(), Way = R.ReadVarInt(); if (!N) { Add(O, P, Speed * Around, bAnyway, bImportant); return; } // none: one, and the first three numbers are its direction
+	for (int32 I = FMath::Min(N, Crowd); I > 0; --I) // Way 0: a cloud, thicker in the middle, flying anywhere; 1 and 2: evenly in a box, 2 at different speeds
 	{
-		const FVector P = Q.RotateVector(FVector(Cx[k], Cy[k], 0)) * S + FVector(PX, PY, PZ);
-		M.P.Add(FVector(P.X, P.Z, P.Y) * 100.0 + State.Shift); M.N.Add(FVector(N.X, N.Z, N.Y)); M.UV.Add(FVector2D(Cx[k] > 0 ? U1 : U0, 1.0 - (Cy[k] > 0 ? V0 : V1))); M.C.Add(C); M.L.Add(Lt);
+		const FVector Bells(Bell(), Bell(), Bell()), Evens(Unit(), Unit(), Unit()); Add(O, P + (Way ? Evens : Bells) * Around, Way == 0 ? Speed * FVector(Bell(), Bell(), Bell()) : Way == 1 ? Speed : Speed * FVector(Unit(), Unit(), Unit()), bAnyway, bImportant);
 	}
-	M.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
 }
 
-RisingParticle::RisingParticle(ClientLevel& L, double X, double Y, double Z, double XD, double YD, double ZD, const TextureAtlasSprite* S) : SingleQuadParticle(L, X, Y, Z, XD, YD, ZD, S)
+// ---------------------------------------------------------------------- drawing
+
+void FMCMoteDraw::Quad(const FMCMote& M, const FQuat& Q, const FVector& At, float Pt)
 {
-	friction = 0.96f; xd = xd * 0.01f + XD; yd = yd * 0.01f + YD; zd = zd * 0.01f + ZD;
-	auto J = [this] { const float A = random.NextFloat(), B = random.NextFloat(); return (A - B) * 0.05f; }; x += J(); y += J(); z += J();
-	lifetime = (int32)(8.0 / (random.NextFloat() * 0.8 + 0.2)) + 4;
-}
-BaseAshSmokeParticle::BaseAshSmokeParticle(ClientLevel& L, double X, double Y, double Z, float DirX, float DirY, float DirZ, double XA, double YA, double ZA, float Scale, const SpriteSet& Sp, float ColorRandom, int32 MaxLife, float Grav, bool bPhysics) : SingleQuadParticle(L, X, Y, Z, 0.0, 0.0, 0.0, Sp.first()), sprites(Sp)
-{
-	friction = 0.96f; gravity = Grav; speedUpWhenYMotionIsBlocked = true; xd *= DirX; yd *= DirY; zd *= DirZ; xd += XA; yd += YA; zd += ZA;
-	rCol = gCol = bCol = random.NextFloat() * ColorRandom; quadSize *= 0.75f * Scale; lifetime = FMath::Max((int32)(MaxLife / (random.NextFloat() * 0.8 + 0.2) * Scale), 1); setSpriteFromAge(Sp); hasPhysics = bPhysics;
-}
-float BaseAshSmokeParticle::getQuadSize(float A) { return quadSize * clampf((age + A) / lifetime * 32.0f, 0.0f, 1.0f); }
-void BaseAshSmokeParticle::tick() { SingleQuadParticle::tick(); setSpriteFromAge(sprites); }
-SimpleAnimatedParticle::SimpleAnimatedParticle(ClientLevel& L, double X, double Y, double Z, const SpriteSet& Sp, float Grav) : SingleQuadParticle(L, X, Y, Z, Sp.first()), sprites(Sp) { friction = 0.91f; gravity = Grav; }
-void SimpleAnimatedParticle::setColor(int32 C) { setColor((C >> 16 & 255) / 255.0f, (C >> 8 & 255) / 255.0f, (C & 255) / 255.0f); }
-void SimpleAnimatedParticle::setFadeColor(int32 C) { fadeR = (C >> 16 & 255) / 255.0f; fadeG = (C >> 8 & 255) / 255.0f; fadeB = (C & 255) / 255.0f; hasFade = true; }
-void SimpleAnimatedParticle::tick()
-{
-	SingleQuadParticle::tick(); setSpriteFromAge(sprites); if (age <= lifetime / 2) return;
-	setAlpha(1.0f - ((float)age - lifetime / 2) / lifetime); if (hasFade) { rCol += (fadeR - rCol) * 0.2f; gCol += (fadeG - gCol) * 0.2f; bCol += (fadeB - bCol) * 0.2f; }
+	const FMCMoteKind& K = *M.Kind; const FMCMotePicture& Pic = *M.Picture; if (M.Alpha < 0.1f) return; const bool bSoft = K.Look == EMCMoteLook::Soft || (K.Look == EMCMoteLook::AsPicture && Pic.bSoft); const float T = M.T(Pt); float Size = M.Size;
+	switch (K.Grow) { case EMCGrow::Pop: Size *= FMath::Clamp(T * 32, 0.0f, 1.0f); break; case EMCGrow::Half: Size *= 1 - T * T / 2; break; case EMCGrow::Away: Size *= 1 - T * T; break; case EMCGrow::Swell: Size *= 1 - FMath::Square(1 - T); break; case EMCGrow::Fade: Size *= 1 - T / 1.5f; break; default: break; }
+	FVector2f Lo = Pic.Lo, Hi = Pic.Hi; if (K.Step && K.Look == EMCMoteLook::AsPicture && M.More) { const FVector2f D = Hi - Lo; Lo += D * M.More->Uv; Hi = Lo + D / 4; } // crumbs show a quarter of the picture
+	if (Pic.Frames > 1) { const float Down = (float)(Time % Pic.Frames) * Pic.FrameStep; Lo.Y += Down; Hi.Y += Down; }
+	int32 L = K.Glow == EMCGlow::Bright ? 240 << 16 | 240 : K.Glow == EMCGlow::Own ? (int32)M.D : MCMoteWorld::Light(M.P); if (K.Glow == EMCGlow::Lit) L |= 240; else if (K.Glow == EMCGlow::Brighter || K.Glow == EMCGlow::Late) L = (L & 0xFF0000) | FMath::Min((L & 255) + (int32)(240 * FMath::Clamp(K.Glow == EMCGlow::Late ? FMath::Pow(M.T(), 4) : T, 0.0f, 1.0f)), 240);
+	auto Byte = [](float V) { return (uint8)(FMath::Clamp(V, 0.0f, 1.0f) * 255); }; const FColor C(Byte(M.Tint.X), Byte(M.Tint.Y), Byte(M.Tint.Z), bSoft ? Byte(M.Alpha) : 255); FMCModelMesh& Out = Mesh[Pic.Sheet * 2 + bSoft]; const int32 B = Out.P.Num();
+	auto Real = [](const FVector& V) { return FVector(V.X, V.Z, V.Y); }; const FVector X = Q.RotateVector(FVector(Size, 0, 0)), Y = Q.RotateVector(FVector(0, Size, 0)), N = Real(Q.RotateVector(FVector::ZAxisVector));
+	for (int32 I = 0; I < 4; ++I) { const bool bRight = I < 2, bUp = I == 1 || I == 2; Out.P.Add(Real(At + (bRight ? X : -X) + (bUp ? Y : -Y)) * 100 + Shift); Out.N.Add(N); Out.UV.Add(FVector2D(bRight ? Hi.X : Lo.X, 1 - (bUp ? Lo.Y : Hi.Y))); Out.C.Add(C); Out.L.Add(FVector2D(L & 255, L >> 16)); }
+	Out.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
 }
 
-// ---------------------------------------------------------------------- engine
-
-ClientLevel& MCParticles::Level() { return GLevel; }
-Particle* MCParticles::Create(const ParticleOptions& O, const FVector& P, const FVector& V)
+namespace
 {
-	const FData& D = Data(); if (!D.Types.IsValidIndex(O.Type) || !D.Types[O.Type].Provider || !GConn.IsValid()) return nullptr; const FType& T = D.Types[O.Type];
-	Particle* N = T.Provider(O, T.Sprites, GLevel, P.X, P.Y, P.Z, V.X, V.Y, V.Z, EngineRandom()); if (!N) return nullptr;
-	const int32 L = (int32)N->getParticleLimit(); if (L && Limits[L] >= 1000) { delete N; return nullptr; }
-	AddRaw(N); return N;
-}
-void MCParticles::AddRaw(Particle* P) { if (!P) return; const int32 L = (int32)P->getParticleLimit(); if (L) { if (Limits[L] >= 1000) { delete P; return; } ++Limits[L]; } ToAdd.Add(FOwned(P)); }
-void MCParticles::Add(const ParticleOptions& O, const FVector& P, const FVector& V, bool bOverride, bool bAlwaysShow) // ClientLevel.doAddParticle :925-956
-{
-	static const int32 Fire[4] = { TypeId(TEXT("large_smoke")), TypeId(TEXT("campfire_cosy_smoke")), TypeId(TEXT("campfire_signal_smoke")), TypeId(TEXT("lava")) }; if (O.Type == Fire[0]) MCUltraFx_Particle(TEXT("large_smoke"), P, V); else if (O.Type == Fire[1] || O.Type == Fire[2]) MCUltraFx_Particle(TEXT("campfire_smoke"), P, V); else if (O.Type == Fire[3]) MCUltraFx_Particle(TEXT("lava"), P, V); // our own, ULTRA only
-	const FData& D = Data(); if (!D.Types.IsValidIndex(O.Type)) return;
-	int32 Level = (int32)GMCOptions.Get(TEXT("particles")); // options.particles: 0 ALL, 1 DECREASED, 2 MINIMAL
-	if (bAlwaysShow && Level == 2 && GLevel.getRandom().NextIntBound(10) == 0) Level = 1; // calculateParticleLevel :960-962 alwaysShow upgrades MINIMAL
-	if (Level == 1 && GLevel.getRandom().NextIntBound(3) == 0) Level = 2; // :964-966 DECREASED drops to MINIMAL 2 of 3 times
-	if (bOverride || D.Types[O.Type].bOverride) Create(O, P, V); // :939-940 overrideLimiter spawns regardless of level and distance
-	else if (FVector::DistSquared(GCam.Position, P) <= 1024.0 && Level != 2) Create(O, P, V); // :941-944 within 32 blocks, not under MINIMAL
-}
-void MCParticles::Add(const FString& Type, const FVector& P, const FVector& V) { ParticleOptions O; O.Type = TypeId(Type); if (O.Type >= 0) Add(O, P, V); }
-void MCParticles::Emitter(int32 Eid, const ParticleOptions& O, int32 LifeTime)
-{
-	const UMCConnection* C = GConn.Get(); if (!C) return; const FMCEntityRecord* E = C->EntityStore.Find(Eid); const FVector2f S = E ? FMCGameplayData::Get().EntitySize(E->TypeName) : FVector2f(0.6f, GMCPlayer.Height());
-	FEmitter& N = Emitters.AddDefaulted_GetRef(); N = { Eid, 0, LifeTime, O, S.X, S.Y, RandomSource() }; N.Random.SetSeed(EngineRandom().NextInt()); FEmitter First = N; EmitterTick(First); Emitters.Last() = First;
-}
-void MCParticles::DestroyBlock(const FIntVector& At, uint32 State)
-{
-	if (GLevel.isAirState(State) || !GLevel.shouldSpawnTerrainParticles(State)) return;
-	const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& PS = D.State(State); const FMCVoxelShape& S = D.Outline(State); if (S.IsEmpty()) return; const FVector Off = PS.Has(MCPHYS_OUTLINE_OFFSET) ? FMCPhysicsData::ShapeOffset(PS, At.X, At.Z) : FVector::ZeroVector;
-	// VoxelShape.forAllBoxes: DiscreteVoxelShape merges the cells to boxes, z first, then x, then y
-	const int32 NX = S.C[0].Num() - 1, NY = S.C[1].Num() - 1, NZ = S.C[2].Num() - 1; TArray<bool> F; F.SetNum(NX * NY * NZ); auto Cell = [&](int32 X, int32 Y, int32 Z) -> bool& { return F[(X * NY + Y) * NZ + Z]; };
-	for (int32 X = 0; X < NX; ++X) for (int32 Y = 0; Y < NY; ++Y) for (int32 Z = 0; Z < NZ; ++Z) Cell(X, Y, Z) = S.IsFull(X, Y, Z);
-	auto Strip = [&](int32 Z0, int32 Z1, int32 X, int32 Y) { if (X >= NX || Y >= NY) return false; for (int32 Z = Z0; Z < Z1; ++Z) if (!Cell(X, Y, Z)) return false; return true; };
-	auto Box = [&](int32 X0, int32 Y0, int32 Z0, int32 X1, int32 Y1, int32 Z1)
+	void DrawItem(const FMCMote& M, FMCMoteDraw& Out, float Pt) // faster and faster to whoever took it, with its shadow
 	{
-		const double x1 = S.C[0][X0] + Off.X, y1 = S.C[1][Y0] + Off.Y, z1 = S.C[2][Z0] + Off.Z; const double Wx = FMath::Min(1.0, S.C[0][X1] + Off.X - x1), Wy = FMath::Min(1.0, S.C[1][Y1] + Off.Y - y1), Wz = FMath::Min(1.0, S.C[2][Z1] + Off.Z - z1);
-		const int32 Cx = FMath::Max(2, FMath::CeilToInt32(Wx / 0.25)), Cy = FMath::Max(2, FMath::CeilToInt32(Wy / 0.25)), Cz = FMath::Max(2, FMath::CeilToInt32(Wz / 0.25));
-		for (int32 X = 0; X < Cx; ++X) for (int32 Y = 0; Y < Cy; ++Y) for (int32 Z = 0; Z < Cz; ++Z)
+		const FMCMoteMore& X = *M.More; const FVector At = FMath::Lerp(M.P, FMath::Lerp(X.AimWas, X.Aim, (double)Pt), (double)FMath::Square((M.Age + Pt) / 3)); FMCPose P; const FVector Rel = At - Out.Eye; P.Translate(Rel.X, Rel.Y, Rel.Z); MCItemEntity_Emit(X.Item, X.Count, X.ItemAge, X.ItemBob, X.Light, P, *Out.Models);
+		if (const UMCWorldManager* WM = GOurWorld.Get()) { FMCModelMesh& Sh = Out.Models->FindOrAdd(TEXT("misc/shadow|a")); const int32 First = Sh.P.Num(); MCEntityShadow_Draw(WM->GetWorld(), At, Out.Eye, 0.15f, 0.75f, Sh); for (int32 I = First; I < Sh.P.Num(); ++I) Sh.P[I] += FVector(Rel.X, Rel.Z, Rel.Y) * 100; }
+	}
+	UMaterialInterface* Skin(int32 I) // three sheets, each cut out and see-through; the see-through ones with the veil of the fog
+	{
+		static const TCHAR* Files[] = { TEXT("mcparticles"), TEXT("mcblocks"), TEXT("mcitemsprites") }; static TMap<UMaterialInterface*, UMaterialInterface*> Veiled; const bool bSoft = I & 1; UMaterialInterface* M = MCWorldTextureMaterial(Files[I / 2], bSoft, bSoft); auto* D = bSoft ? Cast<UMaterialInstanceDynamic>(M) : nullptr; if (!D) return M;
+		if (UMaterialInterface** V = Veiled.Find(M)) return *V; auto* N = UMaterialInstanceDynamic::Create(D->GetMaterial(), GetTransientPackage()); N->CopyParameterOverrides(D); N->SetScalarParameterValue(TEXT("Veil"), 1.0f); N->AddToRoot(); return Veiled.Add(M, N);
+	}
+	struct FStage { TWeakObjectPtr<AActor> Actor; TWeakObjectPtr<UProceduralMeshComponent> Quads, Models; bool bUsed[6] = {}; int32 ModelSections = 0; // what stands in the level
+		bool Ready(UWorld* W)
 		{
-			const double Rx = (X + 0.5) / Cx, Ry = (Y + 0.5) / Cy, Rz = (Z + 0.5) / Cz;
-			AddRaw(MCPart_Terrain(GLevel, At.X + Rx * Wx + x1, At.Y + Ry * Wy + y1, At.Z + Rz * Wz + z1, Rx - 0.5, Ry - 0.5, Rz - 0.5, State, At.X, At.Y, At.Z));
-		}
-	};
-	for (int32 Y = 0; Y < NY; ++Y) for (int32 X = 0; X < NX; ++X)
-	{
-		int32 Start = -1;
-		for (int32 Z = 0; Z <= NZ; ++Z)
-		{
-			if (Z < NZ && Cell(X, Y, Z)) { if (Start < 0) Start = Z; continue; }
-			if (Start < 0) continue;
-			int32 X1 = X, Y1 = Y; auto Clear = [&](int32 CX, int32 CY) { for (int32 K = Start; K < Z; ++K) Cell(CX, CY, K) = false; }; Clear(X, Y);
-			while (Strip(Start, Z, X1 + 1, Y)) { Clear(X1 + 1, Y); ++X1; }
-			auto Rect = [&](int32 CY) { for (int32 K = X; K <= X1; ++K) if (!Strip(Start, Z, K, CY)) return false; return true; };
-			while (Rect(Y1 + 1)) { for (int32 K = X; K <= X1; ++K) Clear(K, Y1 + 1); ++Y1; }
-			Box(X, Y, Start, X1 + 1, Y1 + 1, Z); Start = -1;
-		}
-	}
-}
-void MCParticles::Brush(const FVector& At, int32 Face, uint32 State, const FVector& View, bool bRightArm) // BrushItem.java:67-70, :100-140
-{
-	if (GLevel.isInvisibleShape(State) || !GLevel.shouldSpawnTerrainParticles(State)) return;
-	static const double Side[4][2] = { { 1.0, -0.1 }, { -1.0, 0.1 }, { -0.1, -1.0 }, { 0.1, 1.0 } }; // DustParticlesDelta.fromDirection: north, south, west, east
-	const double XD = Face >= 2 && Face < 6 ? Side[Face - 2][0] : View.Z, ZD = Face >= 2 && Face < 6 ? Side[Face - 2][1] : -View.X; const int32 Flip = bRightArm ? 1 : -1;
-	RandomSource& R = MCSound_Random(); const int32 Num = 7 + R.NextIntBound(5); ParticleOptions O(TEXT("block")); O.State = State;
-	for (int32 i = 0; i < Num; ++i)
-	{
-		const double VX = XD * Flip * 3.0 * R.NextDouble(), VZ = ZD * Flip * 3.0 * R.NextDouble();
-		Add(O, FVector(At.X - (Face == 4 ? 1.0e-6f : 0.0f), At.Y, At.Z - (Face == 2 ? 1.0e-6f : 0.0f)), FVector(VX, 0.0, VZ));
-	}
-}
-void MCParticles::HitBlock(const FIntVector& At, int32 Face, uint32 State)
-{
-	if (GLevel.isAirState(State) || GLevel.isInvisibleShape(State) || !GLevel.shouldSpawnTerrainParticles(State)) return;
-	const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCPhysState& PS = D.State(State); const FMCVoxelShape& S = D.Outline(State); if (S.IsEmpty()) return; const FVector Off = PS.Has(MCPHYS_OUTLINE_OFFSET) ? FMCPhysicsData::ShapeOffset(PS, At.X, At.Z) : FVector::ZeroVector;
-	RandomSource& R = MCSound_Random(); FVector P; const FVector Mn = FVector(S.C[0][0], S.C[1][0], S.C[2][0]) + Off, Mx = FVector(S.C[0].Last(), S.C[1].Last(), S.C[2].Last()) + Off;
-	for (int32 a = 0; a < 3; ++a) P[a] = At[a] + R.NextDouble() * (Mx[a] - Mn[a] - 0.2f) + 0.1f + Mn[a];
-	static const int32 Ax[6] = { 1, 1, 2, 2, 0, 0 }; const int32 A = Ax[FMath::Clamp(Face, 0, 5)]; P[A] = (Face & 1) ? At[A] + Mx[A] + 0.1f : At[A] + Mn[A] - 0.1f;
-	if (Particle* N = MCPart_Terrain(GLevel, P.X, P.Y, P.Z, 0, 0, 0, State, At.X, At.Y, At.Z)) AddRaw(N->setPower(0.2f)->scale(0.6f));
-}
-void MCParticles::Explosion(const FVector& C, float Radius, int32 Blocks, const TArray<FMCExplosionParticle>& Ps) { MCUltraFx_Explosion(C, Radius); if (Ps.Num()) Blasts.Add({ C, Radius, Blocks, Ps }); }
-static void TickBlasts() // ClientExplosionTracker.tick
-{
-	int32 Total = 0; for (const FBlast& B : Blasts) Total += B.Blocks; RandomSource& R = MCSound_Random();
-	for (int32 i = 0, N = FMath::Min(Total, 512); i < N; ++i)
-	{
-		int32 Sel = R.NextIntBound(Total); const FBlast* B = nullptr; for (const FBlast& X : Blasts) if ((Sel -= X.Blocks) < 0) { B = &X; break; } if (!B) continue;
-		const float DX = R.NextFloat() * 2.0f - 1.0f; const float DY = R.NextFloat() * 2.0f - 1.0f; const float DZ = R.NextFloat() * 2.0f - 1.0f; const FVector Dir = FVector(DX, DY, DZ).GetSafeNormal(1.0e-10);
-		const float Rad = (float)FMath::Pow((double)R.NextFloat(), 1.0 / 3.0) * B->Radius; const FVector Local = Dir * Rad, P = B->Center + Local; if (!GLevel.isAir(P.X, P.Y, P.Z)) continue;
-		float Speed = 0.5f / (Rad / B->Radius + 0.1f) * R.NextFloat(); Speed = Speed * R.NextFloat() + 0.3f; int32 W = 0; for (const auto& I : B->Particles) W += I.Weight; if (W <= 0) continue;
-		int32 S2 = R.NextIntBound(W); for (const auto& I : B->Particles) if ((S2 -= I.Weight) < 0) { MCParticles::Add(I.Particle, B->Center + Local * I.Scaling, Dir * (Speed * I.Speed)); break; }
-	}
-	Blasts.Reset();
-}
-void MCParticles::PickupItem(int32 ItemEid, int32 Taker)
-{
-	UMCConnection* C = GConn.Get(); const FMCEntityRecord* E = C ? C->EntityStore.Find(ItemEid) : nullptr; FVector P, V; bool bSilent; if (!E || !MCSound_Entity(Taker, P, V, bSilent) || !E->TypeName.EndsWith(TEXT(":item"))) return;
-	const FMCMetaValue* S = nullptr; for (const auto& KV : E->Metadata) if (KV.Value.SerializerId == 7) S = &KV.Value; if (!S || S->ItemCount <= 0) return;
-	const FVector At = E->GetRenderPos(); FItemPickup* N = new FItemPickup(GLevel, At, E->Delta, Taker); N->ItemId = S->ItemId; N->Count = S->ItemCount; N->Age = E->Anim.AgeTicks + 1.0f; N->Offs = E->Anim.BobOffset; const int32 L = GLevel.getLightCoords(At.X, At.Y + 0.2, At.Z); N->Light = FVector2D(L & 255, L >> 16 & 255); AddRaw(N);
-}
-void MCParticles::Packet(FMCReader& R, UMCConnection& Conn) // ClientPacketListener.handleParticleEvent
-{
-	GConn = &Conn; ParticleOptions O; if (!Read(R, O, Conn)) return; const bool bOverride = R.ReadBool(), bAlways = R.ReadBool(); FVector P; P.X = R.ReadDouble(); P.Y = R.ReadDouble(); P.Z = R.ReadDouble();
-	FVector D, S; D.X = R.ReadFloat(); D.Y = R.ReadFloat(); D.Z = R.ReadFloat(); S.X = R.ReadFloat(); S.Y = R.ReadFloat(); S.Z = R.ReadFloat(); const int32 N = R.ReadVarInt(), Kind = R.ReadVarInt();
-	if (N == 0) { Add(O, P, S * D, bOverride, bAlways); return; }
-	RandomSource& Q = MCSound_Random();
-	for (int32 i = 0; i < FMath::Min(N, 16384); ++i)
-	{
-		FVector V, A = S;
-		if (Kind) { V.X = Q.NextDouble(); V.Y = Q.NextDouble(); V.Z = Q.NextDouble(); if (Kind == 2) { A.X *= Q.NextDouble(); A.Y *= Q.NextDouble(); A.Z *= Q.NextDouble(); } }
-		else { V.X = Q.NextGaussian(); V.Y = Q.NextGaussian(); V.Z = Q.NextGaussian(); A.X *= Q.NextGaussian(); A.Y *= Q.NextGaussian(); A.Z *= Q.NextGaussian(); }
-		Add(O, P + V * D, A, bOverride, bAlways);
-	}
-}
-
-void MCParticles::Tick(UWorld* W, UMCConnection* C)
-{
-	if (GConn.Get() != C) { Clear(); GConn = C; } GWM = W ? W->GetSubsystem<UMCWorldManager>() : nullptr; GLevel.World = W; if (!C) return;
-	TickBlasts();
-	for (auto& G : Groups)
-	{
-		for (FOwned& P : G) { P->tick(); if (!P->isAlive()) { if (const int32 L = (int32)P->getParticleLimit()) --Limits[L]; P.Reset(); } }
-		G.RemoveAll([](const FOwned& P) { return !P.IsValid(); });
-	}
-	{ TArray<FEmitter> Es = MoveTemp(Emitters); Emitters.Reset(); for (FEmitter& E : Es) EmitterTick(E); Es.RemoveAll([](const FEmitter& E) { return E.Life >= E.LifeTime; }); Es.Append(Emitters); Emitters = MoveTemp(Es); }
-	TArray<FOwned> New = MoveTemp(ToAdd); ToAdd.Reset();
-	for (FOwned& P : New) // ParticleGroup.add
-	{
-		TArray<FOwned>& G = Groups[(int32)P->getGroup()]; const int32 N = G.Num(); bool bRoom = N < 16384; // ParticleGroup.MAX_PARTICLES
-		if (bRoom && N >= 12288) { const float Free = (16384 - N) / 4096.0f; bRoom = EngineRandom().NextFloat() < Free * Free; } // ParticleGroup.add:61-66: RESERVOIR_START 12288, freeSpace = (cap - size)/RESERVOIR_SIZE 4096, keep while nextFloat < freeSpace^2
-		if (bRoom) G.Add(MoveTemp(P)); else if (const int32 L = (int32)P->getParticleLimit()) --Limits[L];
-	}
+			if (Actor.IsValid() && Actor->GetWorld() == W) return true; AActor* A = W->SpawnActor<AActor>(); if (!A) return false; *this = FStage(); Actor = A; USceneComponent* Root = NewObject<USceneComponent>(A); A->SetRootComponent(Root); Root->RegisterComponent();
+			for (TWeakObjectPtr<UProceduralMeshComponent>* Slot : { &Quads, &Models }) { UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(A); M->SetupAttachment(Root); M->SetCollisionEnabled(ECollisionEnabled::NoCollision); M->SetCastShadow(false); M->RegisterComponent(); *Slot = M; } return true;
+		} } GStage;
 }
 
 void MCParticles::Draw(UWorld* W, float Pt)
 {
-	const APlayerController* PC = W ? W->GetFirstPlayerController() : nullptr; if (!PC || !PC->PlayerCameraManager) return;
-	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation(); const FRotator Rot = PC->PlayerCameraManager->GetCameraRotation(); const FVector Fwd = Rot.Vector();
-	GCam.Position = FVector(Cam.X, Cam.Z, Cam.Y) / 100.0; GCam.Rotation = rotationY(UE_DOUBLE_PI - FMath::DegreesToRadians(Rot.Yaw - 90.0)) * rotationX(FMath::DegreesToRadians(Rot.Pitch)); // rotationYXZ(PI - yRot, -xRot, 0)
-	static TWeakObjectPtr<AActor> Act; static TWeakObjectPtr<UProceduralMeshComponent> Quads, Models; static bool bDrawn[6] = {}; static int32 ModelSections = 0;
-	const TArray<FOwned>& Q = Groups[(int32)ParticleRenderType::SINGLE_QUADS]; const int32 NM = Groups[(int32)ParticleRenderType::ITEM_PICKUP].Num() + Groups[(int32)ParticleRenderType::ELDER_GUARDIANS].Num();
-	if (!Act.IsValid() || Act->GetWorld() != W)
+	const APlayerController* PC = W ? W->GetFirstPlayerController() : nullptr; if (!PC || !PC->PlayerCameraManager) return; const FVector Cam = PC->PlayerCameraManager->GetCameraLocation(); const FRotator Rot = PC->PlayerCameraManager->GetCameraRotation(); GEye = FVector(Cam.X, Cam.Z, Cam.Y) / 100;
+	const int32 Bodies = Count(EMCMoteGroup::Items) + Count(EMCMoteGroup::Guardians); if (!GStage.Actor.IsValid() && !Count(EMCMoteGroup::Quads) && !Bodies) return; if (!GStage.Ready(W)) return;
+	const FVector Org = FVector(FMath::Floor(Cam.X / 1600), FMath::Floor(Cam.Y / 1600), FMath::Floor(Cam.Z / 1600)) * 1600; GStage.Actor->SetActorLocation(Org); FMCMoteDraw D; D.Shift = Cam - Org; D.Eye = GEye; D.Time = FMCEnvironment::Get().GetGameTime(); D.Face = FQuat(FVector::YAxisVector, FMath::DegreesToRadians(270 - Rot.Yaw)) * FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Rot.Pitch));
+	FQuat Upright(0, D.Face.Y, 0, D.Face.W); Upright.Normalize(); FMCCullFrustum See = MCView_CullFrustum(PC); See.Eye -= See.Fwd * 3.0; // a little behind the eye: a large one must not vanish at the edge
+	TArray<TPair<uint64, int32>> Whose[6]; // which corners belong to which mote: DLSS and TSR then know how it moves, without that crumbs leave ghosts
+	for (FMCMote& M : Flying[(int32)EMCMoteGroup::Quads])
 	{
-		if (!Q.Num() && !NM) return;
-		AActor* A = W->SpawnActor<AActor>(); if (!A) return; Act = A; USceneComponent* Root = NewObject<USceneComponent>(A); A->SetRootComponent(Root); Root->RegisterComponent(); for (bool& b : bDrawn) b = false; ModelSections = 0;
-		for (int32 i = 0; i < 2; ++i) { UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(A); M->SetupAttachment(Root); M->SetCollisionEnabled(ECollisionEnabled::NoCollision); M->SetCastShadow(false); M->RegisterComponent(); (i ? Models : Quads) = M; }
+		if (M.P.ContainsNaN() || M.Was.ContainsNaN() || !See.HasPoint(M.P)) continue; const FMCMoteKind& K = *M.Kind; if (K.Paint) K.Paint(M, Pt); int32 Had[6]; for (int32 I = 0; I < 6; ++I) Had[I] = D.Mesh[I].P.Num();
+		if (K.Draw) K.Draw(M, D, Pt); else { FQuat Q = K.bUpright ? Upright : D.Face; if (M.Turn != 0) Q = Q * FQuat(FVector::ZAxisVector, FMath::Lerp(M.TurnWas, M.Turn, Pt)); D.Quad(M, Q, FMath::Lerp(M.Was, M.P, (double)Pt) - D.Eye, Pt); }
+		for (int32 I = 0; I < 6; I += 2) if (const int32 N = D.Mesh[I].P.Num() - Had[I]) Whose[I].Emplace((uint64)M.Id | 1ull << 62, N);
 	}
-	const FVector Org(FMath::FloorToDouble(Cam.X / 1600.0) * 1600.0, FMath::FloorToDouble(Cam.Y / 1600.0) * 1600.0, FMath::FloorToDouble(Cam.Z / 1600.0) * 1600.0); Act->SetActorLocation(Org);
-	TArray<TPair<uint64, int32>> Each[6]; /* who each quad belongs to, so that DLSS and TSR know how it moves: without that the bits of a block were ghosts */ QuadParticleRenderState S; S.Shift = Cam - Org; S.Time = FMCEnvironment::Get().GetGameTime();
-	FMCCullFrustum F = MCView_CullFrustum(PC); F.Eye -= F.Fwd * 3.0; // LevelExtractor.java LevelExtractor.java:213
-	for (const FOwned& P : Q) if (FMath::IsFinite(P->x) && FMath::IsFinite(P->y) && FMath::IsFinite(P->z) && F.HasPoint(FVector(P->x, P->y, P->z))) // QuadParticleGroup.java:23; vibration and trail particles divide by 0 ticks left in their last tick (VibrationSignalParticle.java:81-86, TrailParticle.java:48-52), and a point that is not a number is outside every frustum
+	for (int32 I = 0; I < 6; ++I)
 	{
-		int32 N0[6]; for (int32 i = 0; i < 6; ++i) N0[i] = S.Mesh[i].P.Num();
-		SingleQuadParticle* const Sq = static_cast<SingleQuadParticle*>(P.Get()); Sq->extract(S, GCam, Pt); for (int32 i = 0; i < 6; i += 2) if (S.Mesh[i].P.Num() > N0[i]) Each[i].Emplace((uint64)(UPTRINT)Sq | 1ull << 62, S.Mesh[i].P.Num() - N0[i]);
-		for (int32 i = 0; i < 6; ++i) if (S.Mesh[i].P.Num() > N0[i] && S.Mesh[i].P.Last().ContainsNaN()) // the graphics card throws such a quad away; Unreal must not get it, its bounds would be broken
-		{
-			static int32 Told = 0; if (Told++ < 20) UE_LOG(LogMCUnreal, Warning, TEXT("PARTICLES: not a number: pos %f %f %f old %f %f %f size %f age %d of %d pt %f sprite %f %f"), P->x, P->y, P->z, P->xo, P->yo, P->zo, Sq->getQuadSize(Pt), P->age, P->lifetime, Pt, Sq->getU0(), Sq->getV0());
-			for (int32 v = N0[i]; v < S.Mesh[i].P.Num(); ++v) S.Mesh[i].P[v] = S.Shift;
-		}
+		FMCModelMesh& O = D.Mesh[I]; if (MCGpuModels::On()) { if (!(I & 1) && O.P.Num()) MCGpuModels::Each(&Whose[I]); MCGpuModels::Mesh(O, Skin(I), Org, I & 1, false); continue; }
+		UProceduralMeshComponent* C = GStage.Quads.Get(); if (!C) break; if (O.P.Num()) { C->CreateMeshSection(I, O.P, O.T, O.N, O.UV, O.L, {}, {}, O.C, TArray<FProcMeshTangent>(), false); if (!GStage.bUsed[I]) C->SetMaterial(I, Skin(I)); } else if (GStage.bUsed[I]) C->ClearMeshSection(I); GStage.bUsed[I] = O.P.Num() > 0;
 	}
-	static const TCHAR* Files[3] = { TEXT("mcparticles"), TEXT("mcblocks"), TEXT("mcitemsprites") };
-	static TMap<UMaterialInterface*, UMaterialInterface*> Veiled; const auto Of = [](int32 i) -> UMaterialInterface* // the see-through ones come after water and glass and are not seen behind them (MCChunkActor.cpp, "Veil")
+	if (UProceduralMeshComponent* C = GStage.Models.Get(); C && (Bodies || GStage.ModelSections))
 	{
-		UMaterialInterface* M = MCWorldTextureMaterial(Files[i / 2], (i & 1) != 0, (i & 1) != 0); auto* D = i & 1 ? Cast<UMaterialInstanceDynamic>(M) : nullptr; if (!D) return M; if (UMaterialInterface** V = Veiled.Find(M)) return *V;
-		auto* N = UMaterialInstanceDynamic::Create(D->GetMaterial(), GetTransientPackage()); N->CopyParameterOverrides(D); N->SetScalarParameterValue(TEXT("Veil"), 1.0f); N->AddToRoot(); return Veiled.Add(M, N);
-	};
-	if (UProceduralMeshComponent* M = Quads.Get()) for (int32 i = 0; i < 6; ++i)
-	{
-		FMCModelMesh& O = S.Mesh[i]; if (MCGpuModels::On()) { if (!(i & 1) && O.P.Num()) MCGpuModels::Each(&Each[i]); MCGpuModels::Mesh(O, Of(i), Org, i & 1, false); continue; }
-		if (!O.P.Num()) { if (bDrawn[i]) { M->ClearMeshSection(i); bDrawn[i] = false; } continue; }
-		M->CreateMeshSection(i, O.P, O.T, O.N, O.UV, O.L, {}, {}, O.C, TArray<FProcMeshTangent>(), false); if (!bDrawn[i]) M->SetMaterial(i, Of(i)); bDrawn[i] = true;
-	}
-	if (UProceduralMeshComponent* M = Models.Get()) if (NM || ModelSections)
-	{
-		FMCItemMeshes Ms; for (const ParticleRenderType T : { ParticleRenderType::ITEM_PICKUP, ParticleRenderType::ELDER_GUARDIANS }) for (const FOwned& P : Groups[(int32)T]) static_cast<MeshParticle*>(P.Get())->extractMesh(Ms, GCam, Pt);
-		for (auto& KV : Ms) for (FVector& P : KV.Value.P) P += S.Shift;
-		ModelSections = MCItemModels::Upload(M, Ms, ModelSections, 0, MCGpuModels::On() ? &Org : nullptr);
+		FMCItemMeshes Ms; D.Models = &Ms; for (const FMCMote& M : Flying[(int32)EMCMoteGroup::Items]) DrawItem(M, D, Pt); for (const FMCMote& M : Flying[(int32)EMCMoteGroup::Guardians]) if (M.Kind->Draw) M.Kind->Draw(M, D, Pt);
+		for (auto& X : Ms) for (FVector& P : X.Value.P) P += D.Shift; GStage.ModelSections = MCItemModels::Upload(C, Ms, GStage.ModelSections, 0, MCGpuModels::On() ? &Org : nullptr);
 	}
 }
-void MCParticles::Clear() { for (auto& G : Groups) G.Reset(); ToAdd.Reset(); Emitters.Reset(); Blasts.Reset(); for (int32& L : Limits) L = 0; }
-int32 MCParticles::Count(ParticleRenderType G) { return Groups[(int32)G].Num(); }
-int32 MCParticles::Count() { int32 N = 0; for (const auto& G : Groups) N += G.Num(); return N; }
-
-void MCParticles_AtlasChanged() { FData& D = Data(); for (TextureAtlasSprite& S : D.Tex) if (S.Atlas == ETexture::Blocks) { const int32 I = MCAtlas().Find(D.TexNames.FindRef(&S)); if (I >= 0) MCAtlas().FrameUV(I, 0, S.U0, S.V0, S.U1, S.V1); } }

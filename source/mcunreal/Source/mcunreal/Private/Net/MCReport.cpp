@@ -29,7 +29,7 @@ bool FMCLoggedMessage::Same(const FMCLoggedMessage& O) const // PlayerChatMessag
 FMCRichText FMCLoggedMessage::TimeText() const
 {
 	const FDateTime Utc = FDateTime::FromUnixTimestamp(0) + FTimespan(TimeMs * ETimespan::TicksPerMillisecond);
-	FMCTextRun R; R.Text = FText::AsTime(Utc, EDateTimeStyle::Short, FString(), FInternationalization::Get().GetCulture(FPlatformMisc::GetDefaultLocale())).ToString(); // Util.localizedDateFormatter(FormatStyle.SHORT) in ZoneId.systemDefault
+	FMCTextRun R; R.Text = FText::AsTime(Utc, EDateTimeStyle::Short, FString(), FInternationalization::Get().GetCulture(FPlatformMisc::GetDefaultLocale())).ToString();
 	R.bItalic = true; R.bHasColor = true; R.Color = 0xAAAAAA; return { R };
 }
 
@@ -48,13 +48,12 @@ namespace
 	enum { MCRep_ImminentHarm = 4, MCRep_Defamation = 5, MCRep_SexuallyInappropriate = 10 };
 	FMCReportingContext GMCRepContext; bool bMCRepSetForConnection = false;
 	FString MCRep_Uuid(const FGuid& G) { return G.ToString(EGuidFormats::Digits).ToLower(); } // authlib UUIDTypeAdapter
-	FString MCRep_Instant(const FDateTime& T) // Instant.toString: no, three, six or nine digits
+	FString MCRep_Instant(const FDateTime& T)
 	{
 		FString S = FString::Printf(TEXT("%04d-%02d-%02dT%02d:%02d:%02d"), T.GetYear(), T.GetMonth(), T.GetDay(), T.GetHour(), T.GetMinute(), T.GetSecond());
 		const int64 Nano = (T.GetTicks() % ETimespan::TicksPerSecond) * 100; if (Nano == 0) return S + TEXT("Z");
 		return S + (Nano % 1000000 == 0 ? FString::Printf(TEXT(".%03lldZ"), Nano / 1000000) : Nano % 1000 == 0 ? FString::Printf(TEXT(".%06lldZ"), Nano / 1000) : FString::Printf(TEXT(".%09lldZ"), Nano));
 	}
-	// ReportEnvironment.getClientVersion. Minecraft.checkModStatus reports every client that is not Mojang's signed jar as modified, so this one is.
 	const TCHAR* const MCRep_ClientVersion = MC_VERSION_NAME TEXT(" (modded)");
 }
 int32 MCReport_ReasonCount() { return UE_ARRAY_COUNT(MCRep_Reasons); }
@@ -137,9 +136,9 @@ void FMCReportCollector::CollectAll(const FMCChatLog& Log, const TSet<int32>& Ro
 }
 
 // ---- AbuseReportSender ----
-bool MCReport_Enabled() { return MCAccount().IsValid(); } // UserApiService.canSendReports: false for UserApiService.OFFLINE
+bool MCReport_Enabled() { return MCAccount().IsValid(); }
 
-static FString MCRep_SkinUrl(const FGuid& Player) // SkinReport.build: the address of a downloaded skin, none for a default one
+static FString MCRep_SkinUrl(const FGuid& Player)
 {
 	if (!MCSkin_OfPlayer(Player).Body.StartsWith(TEXT("mob/skins/"))) return FString();
 	const FMCTabList::FEntry* E = GMCHud.Tab.Find(Player); if (!E) E = GMCHud.Tab.Seen.Find(Player); FString Text; if (!E || !FBase64::Decode(E->SkinTexture, Text)) return FString();
@@ -153,8 +152,8 @@ FString MCReport_Json(const FMCReport& R)
 	FString Out; const auto W = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out); const FMCReportEnvironment& Env = GMCRepContext.Environment;
 	W->WriteObjectStart(); W->WriteValue(TEXT("version"), 1); W->WriteValue(TEXT("id"), MCRep_Uuid(R.Id));
 	W->WriteObjectStart(TEXT("report")); W->WriteValue(TEXT("opinionComments"), R.Comments); // AbuseReport; a field that is null is left out
-	if (R.Type != EMCReportType::Username && R.Reason >= 0) W->WriteValue(TEXT("reason"), FString(MCRep_Reasons[R.Reason]).ToUpper()); // ReportReason.backendName
-	if (R.Type == EMCReportType::Chat) // ChatReport.Builder.buildEvidence: the oldest first
+	if (R.Type != EMCReportType::Username && R.Reason >= 0) W->WriteValue(TEXT("reason"), FString(MCRep_Reasons[R.Reason]).ToUpper());
+	if (R.Type == EMCReportType::Chat)
 	{
 		struct FOne { const FMCLoggedMessage* M; bool bReported; }; TArray<FOne> All; FMCReportCollector::CollectAll(GMCRepContext.Log, R.Messages, [&](int32 Id, const FMCLoggedMessage& M) { All.Add({ &M, R.Messages.Contains(Id) }); });
 		W->WriteObjectStart(TEXT("evidence")); W->WriteArrayStart(TEXT("messages"));
@@ -170,7 +169,7 @@ FString MCReport_Json(const FMCReport& R)
 	if (R.Type == EMCReportType::Skin) if (const FString Url = MCRep_SkinUrl(R.Player); !Url.IsEmpty()) W->WriteValue(TEXT("skinUrl"), Url);
 	W->WriteObjectStart(TEXT("reportedEntity")); W->WriteValue(TEXT("profileId"), MCRep_Uuid(R.Player)); W->WriteObjectEnd();
 	W->WriteValue(TEXT("createdTime"), MCRep_Instant(R.Created)); W->WriteObjectEnd();
-	W->WriteObjectStart(TEXT("clientInfo")); W->WriteValue(TEXT("clientVersion"), FString(MCRep_ClientVersion)); W->WriteValue(TEXT("locale"), FPlatformMisc::GetDefaultLocale()); W->WriteObjectEnd(); // Locale.getDefault().toLanguageTag()
+	W->WriteObjectStart(TEXT("clientInfo")); W->WriteValue(TEXT("clientVersion"), FString(MCRep_ClientVersion)); W->WriteValue(TEXT("locale"), FPlatformMisc::GetDefaultLocale()); W->WriteObjectEnd();
 	if (Env.Kind == 1) { W->WriteObjectStart(TEXT("thirdPartyServerInfo")); W->WriteValue(TEXT("address"), Env.Ip); W->WriteObjectEnd(); }
 	if (Env.Kind == 2) { W->WriteObjectStart(TEXT("realmInfo")); W->WriteValue(TEXT("realmId"), LexToString(Env.RealmId)); W->WriteValue(TEXT("slotId"), Env.Slot); W->WriteObjectEnd(); }
 	W->WriteValue(TEXT("reportType"), FString(R.Type == EMCReportType::Chat ? TEXT("CHAT") : R.Type == EMCReportType::Skin ? TEXT("SKIN") : TEXT("USERNAME")));
@@ -179,8 +178,6 @@ FString MCReport_Json(const FMCReport& R)
 
 struct FMCReportCall { TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> Request; bool bCancelled = false; };
 
-// UserApiService.reportAbuse -> MinecraftClient.post. authlib 13 asks a discovery service for the address; the path below is the one that authlib 6.0.54 has written
-// into it (YggdrasilUserApiService.routeReport, "/player/report"), on the same host as the other requests of MCAccount.cpp.
 TSharedPtr<FMCReportCall> MCReport_Send(const FMCReport& R, TFunction<void(const FString&)> Done)
 {
 	if (!MCReport_Enabled() || R.CannotBuild()) return nullptr; // the Send button is inactive then
@@ -191,7 +188,7 @@ TSharedPtr<FMCReportCall> MCReport_Send(const FMCReport& R, TFunction<void(const
 	{
 		FString Error; const int32 Code = A ? A->GetResponseCode() : 0;
 		if (!bOk || Code == 0) Error = MCLang(TEXT("gui.abuseReport.send.service_unavailable"));
-		else if (Code >= 400) // MinecraftClientHttpException.getErrorMessage: errorMessage, else error, else the number
+		else if (Code >= 400)
 		{
 			FString Text; TSharedPtr<FJsonObject> J; if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(A->GetContentAsString()), J) && J && (!J->TryGetStringField(TEXT("errorMessage"), Text) || Text.IsEmpty())) J->TryGetStringField(TEXT("error"), Text);
 			Error = MCNarrate_Text(TEXT("gui.abuseReport.send.error_message"), { Text.IsEmpty() ? FString::Printf(TEXT("Status: %d"), Code) : Text });

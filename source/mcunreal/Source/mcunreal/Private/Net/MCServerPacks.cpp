@@ -1,7 +1,5 @@
-// MCServerPacks.cpp: the resource packs in use and everything made from them. The server's packs: ServerPackManager.java, DownloadedPackSource.java,
-// DownloadQueue + HttpUtil.java and the PackConfirmScreen result (ClientCommonPacketListenerImpl.java:445-469). The stack and its reload:
-// Minecraft.reloadResourcePacks, PackRepository, LoadingOverlay.java. The atlases of the packs are in MCPackAtlas.cpp.
 #include "Net/MCServerPacks.h"
+#include "Net/MCZipFile.h"
 #include "Net/MCPackAtlas.h"
 #include "Algo/Reverse.h"
 #include "Async/ParallelFor.h"
@@ -20,7 +18,7 @@
 #include "Gui/MCTooltip.h"
 #include "Internationalization/Regex.h"
 #include "Player/MCOptions.h"
-#include "MCUnreal.h"           // LogMCUnreal (Q266: the rejected-lang-key warning)
+#include "MCUnreal.h"
 #include "Net/MCConnection.h"
 #include "Net/MCProtocol.h"      // MC264::ProtocolVersion = 778 (MCProtocol.h:10), the X-Minecraft-Version-ID header
 #include "Gui/MCGameScreens.h"   // GMCGameScreens: the RulesDiscard ConfirmScreen stands in for PackConfirmScreen
@@ -33,15 +31,15 @@
 #include "Misc/SecureHash.h"     // FSHA1::HashBuffer -> FSHAHash::ToString (SecureHash.h:376,243)
 #include "HAL/FileManager.h"     // IFileManager::Get().MakeDirectory / FileExists / Delete
 #include "Async/Async.h"         // AsyncTask(ENamedThreads::GameThread, ...) off the HTTP thread
-#include "Render/MCTextureUtil.h" // Q265: MCDecodePngToBGRA + MCApplyPackAtlasOverrides (block atlas rebuild)
-#include "Dom/JsonObject.h"      // Q266: sounds.json + lang/en_us.json parsing (FJsonSerializer, same as MCServerPinger.cpp:108)
+#include "Render/MCTextureUtil.h"
+#include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
-#include "Gui/MCGuiDraw.h"       // Q265: MCGui_ReloadPackTextures (gui texture reload)
-#include "Gui/MCItemIcon.h"      // Q265: MCItemIcon::ReloadPackTextures (item icon reload)
+#include "Gui/MCGuiDraw.h"
+#include "Gui/MCItemIcon.h"
 #include "World/MCPackItems.h"
-#include "World/MCPackModels.h"  // Q515: MCPackModels_Clear drops the baked pack model cache when the packs change
-#include "zlib.h"                // Q265: raw inflate for the pack zip reader (same pattern as MCConnection.cpp:41)
+#include "World/MCPackModels.h"
+#include "zlib.h"
 
 FMCGMCServerPacks GMCServerPacks;
 TMap<FString, FString> GMCServerPackMeta; TMap<FString, FMCGPackTexture> GMCServerPackTextures; // what the packs give, the highest pack wins (MCPacks_Apply)
@@ -51,17 +49,14 @@ TMap<FString, FString> GMCServerPackLangOwn; TMap<FString, FString> GMCServerPac
 static TArray<FString> GMCPacksSkipped; // packs of the options this start leaves out
 static void MCGPackParseSoundsJson(const TArray<uint8>& Json, const FString& NS, TMap<FString, TArray<FMCGPackSoundReg>>& Out); FString MCGPackLangFormat(const FString& S); void MCPacks_Reload();
 int32 GMCServerPackLangVersion = 0;                          // counts the reloads; drops the MCLang_ItemName cache
-TMap<FString, TArray<FMCGPackFontProv>> GMCServerPackFontJson; // assets/<ns>/font/<name>.json (filled by MCGui_ApplyPackFonts, declared in Gui/MCGuiDraw.h)
 TMap<FString, FString> GMCServerPackModelJson; // assets/<ns>/{items,models,equipment,blockstates}/**.json as text
 
-// ServerData.getResourcePackStatus: a server with no entry defaults to PROMPT (ServerData.java:31,56).
 uint8 FMCGMCServerPacks::GetStatus(const FString& Key) const
 {
 	const uint8* Found = ServerStatus.Find(Key);
 	return Found ? *Found : (uint8)EMCServerPackStatus::Prompt;
 }
 
-// ServerData.setResourcePackStatus (called by the confirm result, ClientCommonPacketListenerImpl.java:450,459).
 void FMCGMCServerPacks::SetStatus(const FString& Key, const uint8 Status)
 {
 	ServerStatus.Add(Key, Status);
@@ -69,117 +64,38 @@ void FMCGMCServerPacks::SetStatus(const FString& Key, const uint8 Status)
 
 // ---- one pack: zip or folder
 
-// Zip central-directory entry, little-endian (APPNOTE 4.3.12 cdor / 4.3.3 local header).
-struct FMCGMCZipEntry
+static bool MCGMCZip_Load(const TArray<uint8>& File, TMap<FString, TArray<uint8>>& Out) // what the client can use of it; no path that leads out of the pack, and not more than 1 GB in all
 {
-	FString Name;
-	int32 LocalOfs = 0, CompSize = 0, UncompSize = 0, Method = 0;
-};
-
-// Read the whole zip: scan the back for the EOCD (sig 0x06054b50, APPNOTE 4.3.16), walk the central
-// directory (sig 0x02014b50, :4.3.12), decompress each entry (method 0 stored, 8 deflate raw per
-// RFC1951 via inflateInit2(-15), same zlib as MCConnection.cpp DecompressPayload).
-static bool MCGMCZip_Load(const TArray<uint8>& Zip, TMap<FString, TArray<uint8>>& Out)
-{
-	Out.Empty();
-	int32 Eocd = -1;
-	for (int32 i = Zip.Num() - 22; i >= FMath::Max(0, Zip.Num() - 22 - 65536); --i)
+	Out.Empty(); const FMCZipIn Zip(File); int64 Room = 1ll << 30; for (const FMCZipIn::FPart& P : Zip.Parts)
 	{
-		if (Zip[i] == 0x50 && Zip[i + 1] == 0x4b && Zip[i + 2] == 0x05 && Zip[i + 3] == 0x06) { Eocd = i; break; }
+		const FString& N = P.Name; if ((!N.StartsWith(TEXT("assets/")) && !N.Contains(TEXT("/assets/")) && N != TEXT("pack.mcmeta")) || N.Contains(TEXT("..")) || N.Contains(TEXT("\\")) || N.Contains(TEXT(":")) || N.StartsWith(TEXT("/"))) continue;
+		if (const int64 Needs = FMath::Max(P.Size, P.Packed); Needs <= Room) if (TArray<uint8> Data; Zip.Take(P, Data)) { Room -= Needs; Out.Add(N, MoveTemp(Data)); }
 	}
-	if (Eocd < 0) return false;
-	auto U16 = [&](const uint8* P) { return (int32)(P[0] | (P[1] << 8)); };
-	auto U32 = [&](const uint8* P) { return (int32)(P[0] | (P[1] << 8) | (P[2] << 16) | ((uint32)P[3] << 24)); };
-	const int32 Count = U16(&Zip[Eocd + 10]);
-	int64 O = (uint32)U32(&Zip[Eocd + 16]); // central directory offset
-	// The file comes from a server: every size and offset is checked before use, and what comes out is limited.
-	constexpr int64 MaxEntry = 64ll << 20, MaxTotal = 1024ll << 20; int64 Total = 0;
-	for (int32 N = 0; N < Count && O + 46 <= Zip.Num(); ++N)
-	{
-		if (!(Zip[O] == 0x50 && Zip[O + 1] == 0x4b && Zip[O + 2] == 0x01 && Zip[O + 3] == 0x02)) break;
-		FMCGMCZipEntry E;
-		E.Method = U16(&Zip[O + 10]);
-		E.CompSize = U32(&Zip[O + 20]);
-		E.UncompSize = U32(&Zip[O + 24]); // uncompressed size (APPNOTE 4.3.12) — the inflate buffer hint
-		E.LocalOfs = U32(&Zip[O + 42]);
-		const int32 NLen = U16(&Zip[O + 28]), ELen = U16(&Zip[O + 30]), CLen = U16(&Zip[O + 32]);
-		if (O + 46 + NLen > Zip.Num()) break;
-		E.Name = FString(FUTF8ToTCHAR((const ANSICHAR*)(Zip.GetData() + O + 46), NLen)); // same UTF-8 name decode as MCGuiDraw.cpp:309
-		O += 46 + NLen + ELen + CLen;
-		// Zip-slip guard (card): no "..", no drive letters, no backslashes, no absolute paths.
-		if (E.Name.Contains(TEXT("..")) || E.Name.Contains(TEXT("\\")) || E.Name.StartsWith(TEXT("/")) || (E.Name.Len() >= 2 && E.Name[1] == TEXT(':'))) continue;
-		if (E.LocalOfs < 0 || E.CompSize < 0 || E.UncompSize < 0 || E.UncompSize > MaxEntry || E.CompSize > MaxEntry || Total + FMath::Max(E.UncompSize, E.CompSize) > MaxTotal) continue;
-		if (E.Name.EndsWith(TEXT("/")) || (!E.Name.StartsWith(TEXT("assets/")) && !E.Name.Contains(TEXT("/assets/")) && E.Name != TEXT("pack.mcmeta"))) continue; // only the client resources are used, overlays included
-		if ((int64)E.LocalOfs + 30 > Zip.Num()) continue;
-		if (!(Zip[E.LocalOfs] == 0x50 && Zip[E.LocalOfs + 1] == 0x4b && Zip[E.LocalOfs + 2] == 0x03 && Zip[E.LocalOfs + 3] == 0x04)) continue;
-		const int32 LLen = U16(&Zip[E.LocalOfs + 26]), LELen = U16(&Zip[E.LocalOfs + 28]);
-		const int64 DataOfs = (int64)E.LocalOfs + 30 + LLen + LELen; // local header 4.3.2: name + extra after the 30-byte fixed part
-		if (DataOfs + E.CompSize > Zip.Num()) continue;
-		const uint8* Src = Zip.GetData() + DataOfs;
-		Total += FMath::Max(E.UncompSize, E.CompSize);
-		if (E.Method == 0)
-		{
-			Out.Add(E.Name, TArray<uint8>(Src, E.CompSize)); // TArray(const ElementType* Ptr, SizeType Count) — Array.h:811; the (first,last) pair form does not exist
-		}
-		else if (E.Method == 8)
-		{
-			TArray<uint8> Raw;
-			Raw.SetNumUninitialized(E.UncompSize + 64); // the declared size (checked above); an entry that holds more fails
-			z_stream S{};
-			S.next_in = const_cast<Bytef*>(Src);
-			S.avail_in = (uInt)E.CompSize;
-			S.next_out = Raw.GetData();
-			S.avail_out = (uInt)Raw.Num();
-			bool bOk = false;
-			if (inflateInit2(&S, -15) == Z_OK) // -15: raw deflate, no zlib header (zip stores raw)
-			{
-				const int R = inflate(&S, Z_FINISH);
-				bOk = R == Z_STREAM_END;
-				Raw.SetNum((int32)S.total_out);
-				inflateEnd(&S);
-			}
-			if (bOk) Out.Add(E.Name, MoveTemp(Raw));
-		}
-	}
-	return true; // an empty zip is not an error; the caller just gets no overrides from it
+	return Zip.bZip;
 }
 
-// PackFormat.IntermediaryFormat: the declared versions of a "pack" section (bPack) or an overlay entry as major << 32 | minor. False = an error, bNone = nothing declared.
-bool MCPacks_Range(const FJsonObject& O, const int32 LastPre, const bool bPack, const bool bNeedOld, int64& Lo, int64& Hi, bool* bNone, int32* LowestMajor)
+// The versions that a pack (bPack) or an overlay in it says it fits, as major << 32 | minor. It may say so in the new way (min_format, max_format), in the old one (a range of whole numbers) and, a pack, with one number.
+// LastOld: the last version that knew only the old way: what still wants to fit there must say it both ways, and the same. False: it contradicts itself.
+bool MCPacks_Range(const FJsonObject& O, const int32 LastOld, const bool bPack, const bool bNeedOld, int64& Lo, int64& Hi, bool* bNone, int32* LowestMajor)
 {
-	const TCHAR* const Old = bPack ? TEXT("supported_formats") : TEXT("formats"); TOptional<int64> Min, Max; TOptional<int32> A, B, Format; bool bBad = false; const auto Of = [](int64 Major, int64 Minor) { return Major << 32 | Minor; };
-	const auto Int = [&bBad](const TSharedPtr<FJsonValue>& V) { if (!V || V->Type != EJson::Number) { bBad = true; return 0; } return (int32)V->AsNumber(); };
-	const auto Full = [&](const TCHAR* K, int32 Minor, TOptional<int64>& Out) { const TSharedPtr<FJsonValue> V = O.TryGetField(K); if (!V) return; int32 J = 0, N = Minor; if (V->Type == EJson::Array) { const auto& L = V->AsArray(); if (!L.Num()) { bBad = true; return; } J = Int(L[0]); if (L.Num() > 1) N = Int(L[1]); } else J = Int(V); if (J < 0 || N < 0) bBad = true; else Out = Of(J, N); };
-	Full(TEXT("min_format"), 0, Min); Full(TEXT("max_format"), MAX_int32, Max); // BOTTOM_CODEC, TOP_CODEC
-	if (const TSharedPtr<FJsonValue> V = O.TryGetField(Old)) // InclusiveRange.codec: a number, [a, b] or {min_inclusive, max_inclusive}
+	bool bWrong = false; struct FSpan { int32 A, B; }; auto Whole = [&bWrong](const TSharedPtr<FJsonValue>& V) { const bool bIs = V && V->Type == EJson::Number; bWrong |= !bIs; return bIs ? (int32)V->AsNumber() : 0; };
+	auto Version = [&](const TCHAR* Key, int32 Minor) -> TOptional<int64> { const TSharedPtr<FJsonValue> V = O.TryGetField(Key); if (!V) return {}; TArray<TSharedPtr<FJsonValue>> L = { V }; if (V->Type == EJson::Array) L = V->AsArray(); const int32 Major = Whole(L.Num() ? L[0] : nullptr); if (L.Num() > 1) Minor = Whole(L[1]); bWrong |= Major < 0 || Minor < 0; return (int64)Major << 32 | (uint32)Minor; };
+	const TOptional<int64> First = Version(TEXT("min_format"), 0), Last = Version(TEXT("max_format"), MAX_int32); TOptional<FSpan> Old; TOptional<int32> One; if (const TSharedPtr<FJsonValue> V = O.TryGetField(bPack ? TEXT("supported_formats") : TEXT("formats")))
 	{
-		if (V->Type == EJson::Array) { const auto& L = V->AsArray(); if (L.Num() != 2) bBad = true; else { A = Int(L[0]); B = Int(L[1]); } }
-		else if (V->Type == EJson::Object) { A = Int(V->AsObject()->TryGetField(TEXT("min_inclusive"))); B = Int(V->AsObject()->TryGetField(TEXT("max_inclusive"))); } else A = B = Int(V);
-		if (A && B && *A > *B) bBad = true;
+		TArray<TSharedPtr<FJsonValue>> L = { V, V }; if (V->Type == EJson::Array) L = V->AsArray(); else if (V->Type == EJson::Object) L = { V->AsObject()->TryGetField(TEXT("min_inclusive")), V->AsObject()->TryGetField(TEXT("max_inclusive")) }; if (L.Num() == 2) Old = FSpan{ Whole(L[0]), Whole(L[1]) }; bWrong |= !Old || Old->A > Old->B;
 	}
-	if (bPack) { if (const TSharedPtr<FJsonValue> V = O.TryGetField(TEXT("pack_format"))) Format = Int(V); } else if (Min) Format = (int32)(*Min >> 32);
-	if (LowestMajor) *LowestMajor = Min ? (A ? FMath::Min((int32)(*Min >> 32), *A) : (int32)(*Min >> 32)) : A ? *A : MAX_int32; // effectiveMinMajorVersion
-	if (bNone) *bNone = !Min && !Max && !A; if (bBad) return false;
-	const auto FormatOk = [&Format](int32 Mn, int32 Mx) { return *Format >= Mn && *Format <= Mx && *Format >= 15; }; // validatePackFormatForRange
-	if (Min.IsSet() != Max.IsSet() || (bNeedOld && !A)) return false;
-	if (Min) // validateNewFormat
-	{
-		const int32 Mn = (int32)(*Min >> 32), Mx = (int32)(*Max >> 32); if (*Min > *Max) return false;
-		if (Mn > LastPre && !bNeedOld) { if (A || (bPack && Format && !FormatOk(Mn, Mx))) return false; }
-		else if (!A || *A != Mn || (*B != Mx && *B != LastPre) || (bPack && (!Format || !FormatOk(Mn, Mx)))) return false;
-		Lo = *Min; Hi = *Max; return true;
-	}
-	if (A) { if (*B > LastPre || (bPack && (!Format || !FormatOk(*A, *B)))) return false; Lo = Of(*A, 0); Hi = Of(*B, 0); return true; } // validateOldFormat
-	if (!bPack || !Format || *Format > LastPre) return false; Lo = Hi = Of(*Format, 0); return true;
+	if (bPack) if (const TSharedPtr<FJsonValue> V = O.TryGetField(TEXT("pack_format"))) One = Whole(V); const int32 A = First ? (int32)(*First >> 32) : 0, B = Last ? (int32)(*Last >> 32) : 0; if (LowestMajor) *LowestMajor = FMath::Min(First ? A : MAX_int32, Old ? Old->A : MAX_int32); if (bNone) *bNone = !First && !Last && !Old;
+	if (bWrong || First.IsSet() != Last.IsSet() || (bNeedOld && !Old)) return false; auto OneIn = [&](int32 From, int32 To, bool bMayLack) { return !bPack || (One ? *One >= FMath::Max(From, 15) && *One <= To : bMayLack); }; // the single number must lie in the range
+	if (First) { const bool bNewOnly = A > LastOld && !bNeedOld, bSame = Old && Old->A == A && (Old->B == B || Old->B == LastOld); Lo = *First; Hi = *Last; return Lo <= Hi && (bNewOnly ? !Old : bSame) && OneIn(A, B, bNewOnly); }
+	if (!Old && One) Old = FSpan{ *One, *One }; else if (!Old || !OneIn(Old->A, Old->B, false)) return false; Lo = (int64)Old->A << 32; Hi = (int64)Old->B << 32; return Old->B <= LastOld;
 }
 
 namespace
 {
 	constexpr int64 MCPacks_Now = 104ll << 32; // SharedConstants: resource pack format 104.0
 	TSharedPtr<FJsonObject> MCPacks_Json(const TArray<uint8>& B) { TSharedPtr<FJsonObject> R; FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString::ConstructFromPtrSize((const UTF8CHAR*)B.GetData(), B.Num())), R); return R; }
-	bool MCPacks_ValidPath(const FString& S) { for (const TCHAR C : S) if (!((C >= 'a' && C <= 'z') || (C >= '0' && C <= '9') || C == '_' || C == '-' || C == '.' || C == '/')) return false; return true; } // Identifier.isValidPath
+	bool MCPacks_ValidPath(const FString& S) { for (const TCHAR C : S) if (!((C >= 'a' && C <= 'z') || (C >= '0' && C <= '9') || C == '_' || C == '-' || C == '.' || C == '/')) return false; return true; }
 
-	// OverlayMetadataSection.overlaysForVersion: one broken entry breaks the whole pack.mcmeta (Pack.readPackMetadata returns null)
 	bool MCPacks_Overlays(const TSharedPtr<FJsonObject>& Root, TArray<FString>& Out)
 	{
 		const TSharedPtr<FJsonObject>* Sec = nullptr; const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (!Root->TryGetObjectField(TEXT("overlays"), Sec)) return true; if (!(*Sec)->TryGetArrayField(TEXT("entries"), L)) return false;
@@ -204,7 +120,7 @@ namespace
 		else { TArray<uint8> Zip; if (!FFileHelper::LoadFileToArray(Zip, *Path) || !MCGMCZip_Load(Zip, All)) { UE_LOG(LogMCUnreal, Warning, TEXT("PACK: cannot open %s"), *Name); return nullptr; } }
 		TSharedRef<FMCPackFiles> R = MakeShared<FMCPackFiles>(); R->Name = Name; TArray<FString> Overlays; TSharedPtr<FJsonObject> Root; const TSharedPtr<FJsonObject>* Sec = nullptr; const TArray<TSharedPtr<FJsonValue>>* L = nullptr;
 		if (const TArray<uint8>* M = All.Find(TEXT("pack.mcmeta"))) Root = MCPacks_Json(*M);
-		if (Root) // Pack.readPackMetadata: a description is needed; broken versions make it "unknown", broken overlays make it unreadable
+		if (Root)
 		{
 			R->bMeta = Root->TryGetObjectField(TEXT("pack"), Sec) && (*Sec)->HasField(TEXT("description")); R->bMeta &= MCPacks_Overlays(Root, Overlays); int64 A = 0, B = 0; R->bFits = R->bMeta && MCPacks_Range(**Sec, 64, true, false, A, B, nullptr, nullptr) && A <= MCPacks_Now && MCPacks_Now <= B;
 			if (Root->TryGetObjectField(TEXT("filter"), Sec) && (*Sec)->TryGetArrayField(TEXT("block"), L)) for (const auto& V : *L) { const TSharedPtr<FJsonObject>* O = nullptr; if (!V->TryGetObject(O)) continue; FString N, P; (*O)->TryGetStringField(TEXT("namespace"), N); (*O)->TryGetStringField(TEXT("path"), P); R->Filter.Emplace(N, P); }
@@ -233,7 +149,6 @@ static FString MCPacks_PathOf(const FString& Id) // the repository: the built-in
 	if (!Id.StartsWith(TEXT("file/")) || Id.Contains(TEXT("..")) || Id.Mid(5).Contains(TEXT("/")) || Id.Contains(TEXT("\\")) || Id.Contains(TEXT(":"))) return FString(); const FString P = FPaths::ProjectSavedDir() / TEXT("resourcepacks") / Id.Mid(5); return FPaths::FileExists(P) || FPaths::DirectoryExists(P) ? P : FString();
 }
 
-// Options.loadSelectedResourcePacks, once at the start: packs that are gone or no longer fit leave the option (in memory, it is written with the next save).
 static void MCPacks_LoadSelected()
 {
 	TArray<FString> Ids = MCPacks_Selected(), Keep, Bad, Skip; TSharedPtr<FJsonValue> V; if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(GMCOptions.Strings.FindRef(TEXT("incompatibleResourcePacks"))), V) && V && V->Type == EJson::Array) for (const auto& E : V->AsArray()) { FString S; if (E->TryGetString(S)) Bad.Add(S); }
@@ -246,8 +161,6 @@ static void MCPacks_LoadSelected()
 	}
 	if (Keep != Ids) GMCOptions.Strings.Add(TEXT("resourcePacks"), MCPacks_ListText(Keep)); if (Skip.Num()) GMCOptions.Strings.Add(TEXT("incompatibleResourcePacks"), MCPacks_ListText(Bad)); GMCPacksSkipped = Skip;
 }
-
-// ---- everything the game takes from the stack (ReloadableResourceManager.createReload)
 
 namespace
 {
@@ -266,20 +179,20 @@ namespace
 		for (const FString& P : GMCServerPacks.Source) W.Packs.Emplace(P, TEXT("server")); return W; // DownloadedPackSource: fixed at the top, the newest highest
 	}
 
-	void MCPacks_Lang(const TArray<uint8>& B, const FString& Pack, TMap<FString, FString>& Out) // ClientLanguage.appendFrom
+	void MCPacks_Lang(const TArray<uint8>& B, const FString& Pack, TMap<FString, FString>& Out)
 	{
 		const TSharedPtr<FJsonObject> Root = MCPacks_Json(B); if (!Root) { UE_LOG(LogMCUnreal, Warning, TEXT("PACK: Failed to load translations from pack %s"), *Pack); return; }
 		for (const TPair<FString, TSharedPtr<FJsonValue>>& KV : Root->Values)
 		{
-			if (KV.Key.StartsWith(TEXT("menu.custom_options")) || KV.Key.StartsWith(TEXT("menu.custom_screen_info"))) { UE_LOG(LogMCUnreal, Warning, TEXT("Rejected language key %s from pack %s - this key cannot be replaced"), *KV.Key, *Pack); continue; } // ClientLanguage.java:23,62-63
-			FString V; if (KV.Value->Type == EJson::String) V = KV.Value->AsString(); else if (KV.Value->Type == EJson::Number) V = FString::SanitizeFloat(KV.Value->AsNumber(), 0); else if (KV.Value->Type == EJson::Boolean) V = KV.Value->AsBool() ? TEXT("true") : TEXT("false"); else continue; // GsonHelper.convertToString
+			if (KV.Key.StartsWith(TEXT("menu.custom_options")) || KV.Key.StartsWith(TEXT("menu.custom_screen_info"))) { UE_LOG(LogMCUnreal, Warning, TEXT("Rejected language key %s from pack %s - this key cannot be replaced"), *KV.Key, *Pack); continue; }
+			FString V; if (KV.Value->Type == EJson::String) V = KV.Value->AsString(); else if (KV.Value->Type == EJson::Number) V = FString::SanitizeFloat(KV.Value->AsNumber(), 0); else if (KV.Value->Type == EJson::Boolean) V = KV.Value->AsBool() ? TEXT("true") : TEXT("false"); else continue;
 			Out.Add(FString(KV.Key), MCGPackLangFormat(V));
 		}
 	}
 
 	void MCPacks_Make(const FMCPackWant& W, FMCPackMade& M, std::atomic<float>& Progress) // any thread
 	{
-		M.LangCode = W.Lang; for (const auto& P : W.Packs) if (TSharedPtr<const FMCPackFiles> F = MCPacks_OpenFile(P.Key, P.Value); F && F->bMeta) M.Stack.Add(F); // PackRepository.reload: without a readable pack.mcmeta there is no such pack
+		M.LangCode = W.Lang; for (const auto& P : W.Packs) if (TSharedPtr<const FMCPackFiles> F = MCPacks_OpenFile(P.Key, P.Value); F && F->bMeta) M.Stack.Add(F);
 		 Progress = 0.2f; FMCPackStack& R = M.Stack;
 		for (int32 i = 1; i < R.Num(); ++i) if (R[i]->Filter.Num()) for (int32 k = 0; k < i; ++k) // ResourceFilterSection: hides files of the packs below
 		{
@@ -293,9 +206,9 @@ namespace
 			{
 				const FString& Key = E.Key; FString Ns, Rest; if (!Key.Mid(7).Split(TEXT("/"), &Ns, &Rest)) continue; const auto Text = [&E] { return FString::ConstructFromPtrSize((const UTF8CHAR*)E.Value.GetData(), E.Value.Num()); };
 				if (Key.EndsWith(TEXT(".png.mcmeta"))) { if (Rest.StartsWith(TEXT("textures/"))) M.Meta.Add(Key.LeftChop(7), Text()); }
-				else if (Rest == TEXT("sounds.json")) MCGPackParseSoundsJson(E.Value, Ns, M.Sounds); // SoundManager.java:43,81
+				else if (Rest == TEXT("sounds.json")) MCGPackParseSoundsJson(E.Value, Ns, M.Sounds);
 				else if (Rest.StartsWith(TEXT("sounds/")) && Rest.EndsWith(TEXT(".ogg"))) M.Ogg.Add(Ns + TEXT("/") + Rest, E.Value); // Sound.SOUND_LISTER
-				else if (Rest == TEXT("lang/en_us.json")) MCPacks_Lang(E.Value, P->Name, M.Lang); else if (Rest == TEXT("lang/") + W.Lang + TEXT(".json")) MCPacks_Lang(E.Value, P->Name, M.LangOwn); // LanguageManager.java:58-66
+				else if (Rest == TEXT("lang/en_us.json")) MCPacks_Lang(E.Value, P->Name, M.Lang); else if (Rest == TEXT("lang/") + W.Lang + TEXT(".json")) MCPacks_Lang(E.Value, P->Name, M.LangOwn);
 				else if (Rest.EndsWith(TEXT(".json"))) for (const auto& D : { MakeTuple(TEXT("models/"), TEXT("")), MakeTuple(TEXT("items/"), TEXT("items|")), MakeTuple(TEXT("equipment/"), TEXT("equipment|")), MakeTuple(TEXT("blockstates/"), TEXT("blockstates|")) })
 					if (const int32 N = FCString::Strlen(D.Get<0>()); Rest.StartsWith(D.Get<0>())) M.Models.Add(D.Get<1>() + Ns + TEXT(":") + Rest.Mid(N).LeftChop(5), Text());
 			}
@@ -329,7 +242,6 @@ namespace
 		}
 	}
 
-	// ---- the reload with the LoadingOverlay (Minecraft.reloadResourcePacks)
 	struct FMCPackReload
 	{
 		bool bUp = false, bRecovery = false, bAgain = false, bFinished = false; int32 Step = 0; double Start = 0; FMCLoadingOverlay Overlay; TSharedPtr<FMCPackMade> Made; TFuture<void> Job; TSharedPtr<std::atomic<float>> Progress; TSharedPtr<SWidget> Widget; TSharedPtr<IInputProcessor> Input;
@@ -349,7 +261,7 @@ namespace
 		}
 	};
 
-	class FMCPackInput : public IInputProcessor // while an overlay is up MouseHandler passes on nothing and KeyboardHandler.charTyped no text (the text boxes ask MCPacks_OverlayUp); keys still reach the screen and the walking keys
+	class FMCPackInput : public IInputProcessor
 	{
 	public:
 		virtual void Tick(const float, FSlateApplication&, TSharedRef<ICursor>) override {}
@@ -394,7 +306,7 @@ namespace
 		{
 			if (!R.Job.IsReady() || (!R.bRecovery && Ms < 500.0)) return true; // half swapped pictures stay behind the full cover
 			if (R.Step < MCPacks_Steps) { if (!MCPacks_Apply(*R.Made, R.Step)) { MCPacks_Failed(); return true; } ++R.Step; *R.Progress = 0.7f + 0.3f * R.Step / MCPacks_Steps; return true; }
-			if (!R.bRecovery && Ms < 1000.0) return true; // LoadingOverlay.isReadyToFadeOut
+			if (!R.bRecovery && Ms < 1000.0) return true;
 			R.bFinished = true; const bool bRecovered = R.bRecovery; R.Made.Reset(); { const FMCPackWant W = MCPacks_Want(); FScopeLock Lock(&GMCPackSeenLock); for (auto It = GMCPackSeen.CreateIterator(); It; ++It) if (!W.Packs.ContainsByPredicate([&It](const TPair<FString, FString>& P) { return P.Key == It.Key(); })) It.RemoveCurrent(); } GMCServerPacks.OnReloadSuccess(); // packs out of use leave the memory
 			 if (bRecovered) MCPacks_FailToast(); UE_LOG(LogMCUnreal, Log, TEXT("PACK: %d packs in use, %.0f ms"), GMCPackStack.Num(), Ms); return true;
 		}
@@ -417,7 +329,7 @@ void MCPacks_LoadNow() // the start of the game: behind the overlay of the title
 	}
 }
 
-TArray<FMCPackLanguage> MCPacks_Languages() { TArray<FMCPackLanguage> R; for (const auto& P : GMCPackStack) for (const FMCPackLanguage& L : P->Languages) if (!R.ContainsByPredicate([&L](const FMCPackLanguage& O) { return O.Code == L.Code; })) R.Add(L); return R; } // LanguageManager.extractLanguages: putIfAbsent
+TArray<FMCPackLanguage> MCPacks_Languages() { TArray<FMCPackLanguage> R; for (const auto& P : GMCPackStack) for (const FMCPackLanguage& L : P->Languages) if (!R.ContainsByPredicate([&L](const FMCPackLanguage& O) { return O.Code == L.Code; })) R.Add(L); return R; }
 
 // getTexture of a path "textures/x.png" (the minecraft namespace) or "ns:textures/x.png"
 const FMCGPackTexture* MCGMCPackTextureFind(const FString& RelPath) { if (!GMCServerPackTextures.Num()) return nullptr; FString Ns = TEXT("minecraft"), P = RelPath; RelPath.Split(TEXT(":"), &Ns, &P); return GMCServerPackTextures.Find(TEXT("assets/") + Ns + TEXT("/") + P); }
@@ -425,17 +337,15 @@ const FMCGPackTexture* MCPackWorldTexture(const FString& Name) { bool bMob = Nam
 
 // ---- lang and sounds.json files
 
-// Identifier.parse (Identifier.java:44-46,60-73): splits at the first ':'; none -> the minecraft namespace.
 static bool MCGPackParseIdentifier(const FString& In, FString& OutNs, FString& OutPath)
 {
 	const int32 Colon = In.Find(TEXT(":"));
 	if (Colon >= 0) { OutPath = In.Mid(Colon + 1); OutNs = Colon == 0 ? TEXT("minecraft") : In.Left(Colon); }
 	else { OutNs = TEXT("minecraft"); OutPath = In; }
-	OutNs = OutNs.ToLower(); OutPath = OutPath.ToLower(); // Identifiers are lowercase (createUntrusted, Identifier.java:40-42)
+	OutNs = OutNs.ToLower(); OutPath = OutPath.ToLower();
 	return !OutPath.IsEmpty();
 }
 
-// Language.java:31,83: UNSUPPORTED_FORMAT_PATTERN %(\\d+\\$)?[\\d.]*[df] -> %$1s, so the text survives FString::Printf.
 FString MCGPackLangFormat(const FString& S)
 {
 	FString Out;
@@ -447,7 +357,7 @@ FString MCGPackLangFormat(const FString& S)
 		const int32 DStart = J;
 		while (J < Len && FChar::IsDigit(S[J])) ++J;
 		FString Positional;
-		if (J > DStart && J < Len && S[J] == TEXT('$')) { Positional = S.Mid(DStart, J - DStart + 1); ++J; } // the group (\d+\$)? keeps the $ (Language.java:31,83)
+		if (J > DStart && J < Len && S[J] == TEXT('$')) { Positional = S.Mid(DStart, J - DStart + 1); ++J; }
 		else J = DStart;
 		while (J < Len && (S[J] == TEXT('.') || FChar::IsDigit(S[J]))) ++J;
 		if (J < Len && (S[J] == TEXT('d') || S[J] == TEXT('f'))) { Out += FString::Printf(TEXT("%%%ss"), *Positional); i = J; }
@@ -456,80 +366,73 @@ FString MCGPackLangFormat(const FString& S)
 	return Out;
 }
 
-// One assets/<ns>/sounds.json (SoundManager.java:81-96): every key becomes Identifier ns/key (lowercase).
-// A bad value (volume/weight <= 0, unknown type, missing name) throws in Java and drops the whole file
-// (Validate.isTrue SoundEventRegistrationSerializer.java:53-57, requireNonNull :68, caught at SoundManager.java:94).
 static void MCGPackParseSoundsJson(const TArray<uint8>& Json, const FString& NS, TMap<FString, TArray<FMCGPackSoundReg>>& Out)
 {
 	const FString Text = FString::ConstructFromPtrSize((const UTF8CHAR*)Json.GetData(), Json.Num());
 	TSharedPtr<FJsonObject> Root;
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
 	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid()) return;
-	// Java parses the WHOLE map first (SoundManager.java:86) and only then registers (:89-91): a bad entry
-	// throws during the parse, so NO entry of that file is registered. Parse into Parsed, register after.
 	TArray<TPair<FString, FMCGPackSoundReg>> Parsed;
 	for (const TPair<FString, TSharedPtr<FJsonValue>>& KV : Root->Values)
 	{
-		if (KV.Value->Type != EJson::Object) return; // GsonHelper.convertToJsonObject throws (SoundEventRegistrationSerializer.java:23)
+		if (KV.Value->Type != EJson::Object) return;
 		const TSharedPtr<FJsonObject>& Obj = KV.Value->AsObject();
 		FMCGPackSoundReg Reg;
 		bool bReplace = false;
-		Obj->TryGetBoolField(TEXT("replace"), bReplace); // default false (SoundEventRegistrationSerializer.java:24)
+		Obj->TryGetBoolField(TEXT("replace"), bReplace);
 		Reg.bReplace = bReplace;
-		Obj->TryGetStringField(TEXT("subtitle"), Reg.Subtitle); // default null -> empty (:25)
+		Obj->TryGetStringField(TEXT("subtitle"), Reg.Subtitle);
 		const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
-		if (Obj->TryGetArrayField(TEXT("sounds"), Arr)) // no "sounds" -> an empty registration (:32)
+		if (Obj->TryGetArrayField(TEXT("sounds"), Arr))
 		{
 			for (const TSharedPtr<FJsonValue>& V : *Arr)
 			{
 				FMCSoundFile F;
-				F.Volume = 1.0f; F.Pitch = 1.0f; F.Weight = 1; F.Attenuation = 16; // the defaults of both forms (:39,52-60)
-				F.bStream = false; F.bPreload = false;                             // (:39,58-59)
+				F.Volume = 1.0f; F.Pitch = 1.0f; F.Weight = 1; F.Attenuation = 16;
+				F.bStream = false; F.bPreload = false;
 				if (V->Type == EJson::String)
 				{
-					// the string shorthand: Identifier.parse, type FILE, all defaults (SoundEventRegistrationSerializer.java:37-39)
 					FString NSPart, Path;
 					if (!MCGPackParseIdentifier(V->AsString(), NSPart, Path)) return;
-					F.Path = NSPart + TEXT("/sounds/") + Path + TEXT(".ogg"); // Sound.getPath = SOUND_LISTER.idToFile (Sound.java:46-48, FileToIdConverter.java:19-21)
+					F.Path = NSPart + TEXT("/sounds/") + Path + TEXT(".ogg");
 				}
 				else
 				{
 					if (V->Type != EJson::Object) return;
 					const TSharedPtr<FJsonObject>& SO = V->AsObject();
 					FString Name;
-					if (!SO->TryGetStringField(TEXT("name"), Name)) return; // GsonHelper.getAsString throws when missing (:50)
+					if (!SO->TryGetStringField(TEXT("name"), Name)) return;
 					FString NSPart, Path;
 					if (!MCGPackParseIdentifier(Name, NSPart, Path)) return;
 					FString Type;
 					if (SO->TryGetStringField(TEXT("type"), Type))
 					{
-						if (Type == TEXT("event")) F.bEvent = true;       // Sound.Type SOUND_EVENT "event" (Sound.java:101-102)
-						else if (Type != TEXT("file")) return;            // getByName null -> requireNonNull throws (:64-71, Sound.java:109-116)
+						if (Type == TEXT("event")) F.bEvent = true;
+						else if (Type != TEXT("file")) return;
 					}
-					if (!F.bEvent) F.Path = NSPart + TEXT("/sounds/") + Path + TEXT(".ogg"); // idToFile (FileToIdConverter.java:19-21)
-					else F.Path = NSPart + TEXT("/") + Path;              // a SOUND_EVENT name stays the event Identifier (SoundEventRegistrationSerializer.java:50-51)
+					if (!F.bEvent) F.Path = NSPart + TEXT("/sounds/") + Path + TEXT(".ogg");
+					else F.Path = NSPart + TEXT("/") + Path;
 					double D = 0;
-					if (SO->TryGetNumberField(TEXT("volume"), D)) F.Volume = (float)D;   // default 1.0 (:52)
-					if (SO->TryGetNumberField(TEXT("pitch"), D)) F.Pitch = (float)D;      // default 1.0 (:54)
-					if (SO->TryGetNumberField(TEXT("weight"), D)) F.Weight = FMath::TruncToInt(D); // default 1 (:56)
+					if (SO->TryGetNumberField(TEXT("volume"), D)) F.Volume = (float)D;
+					if (SO->TryGetNumberField(TEXT("pitch"), D)) F.Pitch = (float)D;
+					if (SO->TryGetNumberField(TEXT("weight"), D)) F.Weight = FMath::TruncToInt(D);
 					bool bB = false;
-					if (SO->TryGetBoolField(TEXT("preload"), bB)) F.bPreload = bB;        // default false (:58)
-					if (SO->TryGetBoolField(TEXT("stream"), bB)) F.bStream = bB;           // default false (:59)
-					if (SO->TryGetNumberField(TEXT("attenuation_distance"), D)) F.Attenuation = FMath::TruncToInt(D); // default 16 (:60)
-					if (F.Volume <= 0.0f || F.Pitch <= 0.0f || F.Weight <= 0) return;      // Validate.isTrue (:53,55,57) drops the file
+					if (SO->TryGetBoolField(TEXT("preload"), bB)) F.bPreload = bB;
+					if (SO->TryGetBoolField(TEXT("stream"), bB)) F.bStream = bB;
+					if (SO->TryGetNumberField(TEXT("attenuation_distance"), D)) F.Attenuation = FMath::TruncToInt(D);
+					if (F.Volume <= 0.0f || F.Pitch <= 0.0f || F.Weight <= 0) return;
 				}
 				Reg.Sounds.Add(F);
 			}
 		}
-		Parsed.Add(TPair<FString, FMCGPackSoundReg>(KV.Key.ToLower(), MoveTemp(Reg))); // the map key: entry.getKey() as Identifier (:86,90)
+		Parsed.Add(TPair<FString, FMCGPackSoundReg>(KV.Key.ToLower(), MoveTemp(Reg)));
 	}
 	for (const TPair<FString, FMCGPackSoundReg>& P : Parsed)
-		Out.FindOrAdd(NS.ToLower() + TEXT("/") + P.Key).Add(P.Value); // Identifier.fromNamespaceAndPath(namespace, key), SoundManager.java:90; Packs order = stack order
+		Out.FindOrAdd(NS.ToLower() + TEXT("/") + P.Key).Add(P.Value);
 }
 
 // ---- ServerPackManager
 
-// DownloadedPackSource.SHA1_PATTERN ^[a-fA-F0-9]{40}$ (DownloadedPackSource.java:53), tryParseSha1Hash (:303-305).
 static bool MCGMCServerPack_HashValid(const FString& Hash)
 {
 	if (Hash.Len() != 40) return false;
@@ -545,12 +448,12 @@ namespace
 	enum { MCPk_DownloadFailed = 0, MCPk_ActivationFailed = 1, MCPk_Declined = 2, MCPk_Discarded = 3, MCPk_ServerRemoved = 4, MCPk_ServerReplaced = 5 }; // RemovalReason
 	void MCPk_Remove(FMCGMCServerPack& P, int32 Why) { if (P.Removal < 0) P.Removal = Why; } // setRemovalReasonIfNotSet
 	int32 GMCPackToast = 1000; // new SystemToastId per batch
-	FString MCPk_Human(int64 B) { if (B < 1024) return FString::Printf(TEXT("%lld B"), B); const int32 E = (int32)(FMath::Loge((double)B) / FMath::Loge(1024.0)); return FString::Printf(TEXT("%.1f %cB"), (double)B / FMath::Pow(1024.0, (double)E), TEXT("KMGTPE")[E - 1]); } // Unit.humanReadable
+	FString MCPk_Human(int64 B) { if (B < 1024) return FString::Printf(TEXT("%lld B"), B); const int32 E = (int32)(FMath::Loge((double)B) / FMath::Loge(1024.0)); return FString::Printf(TEXT("%.1f %cB"), (double)B / FMath::Pow(1024.0, (double)E), TEXT("KMGTPE")[E - 1]); }
 	FString MCPk_Fill(const TCHAR* Key, const TArray<FString>& A) { FString T = MCLang(Key); for (int32 i = 0; i < A.Num(); ++i) { const FString N = FString::Printf(TEXT("%%%d$s"), i + 1); if (T.Contains(N)) T.ReplaceInline(*N, *A[i]); else if (const int32 At = T.Find(TEXT("%s")); At >= 0) T = T.Left(At) + A[i] + T.Mid(At + 2); } return T.Replace(TEXT("%%"), TEXT("%")); }
 	FString MCPk_Uuid(const TArray<uint8>& Id) { FString H = BytesToHex(Id.GetData(), Id.Num()).ToLower(); return H.Len() == 32 ? H.Left(8) + TEXT("-") + H.Mid(8, 4) + TEXT("-") + H.Mid(12, 4) + TEXT("-") + H.Mid(16, 4) + TEXT("-") + H.Mid(20) : H; }
 	FString MCPk_Sha1(const TArray<uint8>& B) { return FSHA1::HashBuffer(B.GetData(), B.Num()).ToString().ToLower(); }
 
-	void MCPk_Vacuum(const FString& Dir) // DownloadCacheCleaner.vacuumCacheDir(cacheDir, 20): the oldest downloads of every pack go
+	void MCPk_Vacuum(const FString& Dir)
 	{
 		struct FOld { FString Path, In; FDateTime Time; int32 Prio = 0; }; TArray<FOld> F; TArray<FString> L; IFileManager& FM = IFileManager::Get(); FM.FindFilesRecursive(L, *Dir, TEXT("*"), true, false);
 		for (const FString& X : L) { const FString In = FPaths::GetPath(X); if (!FPaths::IsSamePath(In, Dir)) F.Add({ X, In, FM.GetTimeStamp(*X) }); } const int32 Over = F.Num() - 20; if (Over <= 0) return;
@@ -568,12 +471,11 @@ namespace
 		};
 		const FDateTime T = FDateTime::UtcNow(); const int32 F = (int32)(T.GetTicks() % 10000000); const FString Frac = F == 0 ? FString() : F % 10000 == 0 ? FString::Printf(TEXT(".%03d"), F / 10000) : F % 10 == 0 ? FString::Printf(TEXT(".%06d"), F / 10) : FString::Printf(TEXT(".%09d"), F * 100); // ISO_INSTANT: 0, 3, 6 or 9 digits
 		FString L = TEXT("{\"id\":") + Str(MCPk_Uuid(Id)) + TEXT(",\"url\":") + Str(Url) + TEXT(",\"time\":") + Str(T.ToString(TEXT("%Y-%m-%dT%H:%M:%S")) + Frac + TEXT("Z")); if (MCGMCServerPack_HashValid(Hash)) L += TEXT(",\"hash\":") + Str(Hash.ToLower());
-		const int64 Size = File.IsEmpty() ? -1 : IFileManager::Get().FileSize(*File); if (File.IsEmpty()) L += TEXT(",\"error\":\"download_failed\"}\n"); else if (Size < 0) L += TEXT(",\"error\":\"no_access\"}\n"); // Codec.mapEither
+		const int64 Size = File.IsEmpty() ? -1 : IFileManager::Get().FileSize(*File); if (File.IsEmpty()) L += TEXT(",\"error\":\"download_failed\"}\n"); else if (Size < 0) L += TEXT(",\"error\":\"no_access\"}\n");
 		else L += TEXT(",\"file\":{\"name\":") + Str(MCPk_Uuid(Id) + TEXT("\\") + FPaths::GetCleanFilename(File)) + FString::Printf(TEXT(",\"size\":%lld}}\n"), Size);
 		FFileHelper::SaveStringToFile(L, *(FPaths::ProjectSavedDir() / TEXT("Downloads/log.json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
 	}
 
-	// DownloadQueue.runDownload: the packs of one batch, one after the other
 	struct FMCPackBatch; TArray<TSharedPtr<FMCPackBatch>> GMCPackBatches; // ConsecutiveExecutor "download-queue": the first one runs
 	struct FMCPackBatch : TSharedFromThis<FMCPackBatch>
 	{
@@ -597,7 +499,7 @@ namespace
 		void Fetch(const FString& Dir, const bool bHash)
 		{
 			FReq& Q = R[At];
-			TSharedRef<IHttpRequest> H = FHttpModule::Get().CreateRequest(); H->SetURL(Q.Url); H->SetVerb(TEXT("GET")); UMCConnection* C = Conn.Get(); // DownloadedPackSource.createDownloadHeaders
+			TSharedRef<IHttpRequest> H = FHttpModule::Get().CreateRequest(); H->SetURL(Q.Url); H->SetVerb(TEXT("GET")); UMCConnection* C = Conn.Get();
 			H->SetHeader(TEXT("X-Minecraft-Username"), C ? C->GetUsername() : FString()); H->SetHeader(TEXT("X-Minecraft-UUID"), C ? C->GetProfileId().ToString(EGuidFormats::Digits).ToLower() : FString()); H->SetHeader(TEXT("X-Minecraft-Version"), TEXT("26.4")); H->SetHeader(TEXT("X-Minecraft-Version-ID"), TEXT("26.4"));
 			H->SetHeader(TEXT("X-Minecraft-Pack-Format"), TEXT("104.0")); H->SetHeader(TEXT("User-Agent"), TEXT("Minecraft Java/") MC_VERSION_NAME); TWeakPtr<FMCPackBatch> Weak = AsShared();
 			H->OnRequestProgress64().BindLambda([Weak](FHttpRequestPtr Rq, uint64, uint64 Got)
@@ -628,7 +530,6 @@ void FMCGMCServerPacks::Respond(const TArray<uint8>& Id, const int32 Action) { i
 
 void FMCGMCServerPacks::Accept(FMCGMCServerPack& P) { Respond(P.Id, GMCServerPackAction::ACCEPTED); P.bPromptAccepted = true; }
 
-// ConnectScreen.java:136 configureForServerControl(connection, convertPackStatus(status)). The own world: WorldOpenFlows.loadBundledResourcePack takes its resourcepacks/resources.zip.
 void FMCGMCServerPacks::BeginConnection(UMCConnection* InConn, const FString& Key, const uint8 Status)
 {
 	EndConnection(); Conn = InConn; ServerKey = Key; bFeedback = true; PromptRequests.Empty(); bPromptRequired = false;
@@ -639,13 +540,11 @@ void FMCGMCServerPacks::BeginConnection(UMCConnection* InConn, const FString& Ke
 
 void FMCGMCServerPacks::EndConnection() { if (Packs.Num()) Pop(nullptr); bFeedback = false; Conn = nullptr; PromptStatus = EMCServerPackPrompt::Pending; } // cleanupAfterDisconnect
 
-// addOrUpdatePackPrompt (ClientCommonPacketListenerImpl.java:398-405): the request joins the screen's list.
 void FMCGMCServerPacks::AddPromptRequest(const TArray<uint8>& Id, const FString& Url, const FString& Hash, const bool bRequired)
 {
 	FMCGMCServerPackRequest Req; Req.Id = Id; Req.Url = Url; Req.Hash = Hash; PromptRequests.Add(Req); bPromptRequired = bRequired; // the newest push decides the screen's required flavour (CCPLI:403,494)
 }
 
-// The PackConfirmScreen result consumer (ClientCommonPacketListenerImpl.java:445-469); the caller saves the server's entry.
 void FMCGMCServerPacks::ResolvePrompt(const bool bYes)
 {
 	GMCGameScreens.Close(); // gui.setScreen(parentScreen) (CCPLI:446)
@@ -675,7 +574,7 @@ void FMCGMCServerPacks::NeedUpdate() { bHasUpdates = true; MCPacks_NeedTick(); }
 
 void FMCGMCServerPacks::TickDownloads(UMCConnection*) { RunUpdates(); }
 
-void FMCGMCServerPacks::RunUpdates() // createUpdateScheduler.runAllUpdates -> ServerPackManager.tick
+void FMCGMCServerPacks::RunUpdates()
 {
 	while (bHasUpdates)
 	{
@@ -719,7 +618,7 @@ void FMCGMCServerPacks::TriggerReload() // triggerReloadIfNeeded
 	bPending = true; if (!UseLoading()) { OnFailure(false); if (!UseLoading()) { UE_LOG(LogMCUnreal, Warning, TEXT("PACK: Double failure in loading server packs")); Source.Reset(); } } MCPacks_Reload(); // startReload
 }
 
-void FMCGMCServerPacks::OnFailure(const bool bRecovery) // PackReloadConfig.Callbacks.onFailure
+void FMCGMCServerPacks::OnFailure(const bool bRecovery)
 {
 	for (FMCGMCServerPack& P : Packs)
 	{
@@ -738,4 +637,4 @@ void FMCGMCServerPacks::OnRecovery() { if (!bPending) return; OnFailure(false); 
 void FMCGMCServerPacks::OnRecoveryFailure() { if (!bPending) return; OnFailure(true); bPending = false; Source.Reset(); }
 
 void FMCGMCServerPacks::ApplyPackTextures() { MCPacks_Reload(); }
-void FMCGMCServerPacks::ApplyPackSounds() { MCPacks_Reload(); } // LanguageSelectScreen.onDone: reloadResourcePacks
+void FMCGMCServerPacks::ApplyPackSounds() { MCPacks_Reload(); }

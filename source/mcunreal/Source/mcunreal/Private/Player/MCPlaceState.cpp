@@ -32,13 +32,13 @@ namespace
 		LilyPad, GrowHead, GrowBody, HangingMoss, HugeMushroom, Speleothem, Bars, Jigsaw, Jukebox, Ladder, Lantern, Leaves, Propagule, MossyCarpet, Multiface, Mushroom, Note, PitcherCrop, Potent, Powered, Wire, Scaffolding, SeaPickle, Seagrass,
 		Slab, SmallDripleaf, Snow, Snowy, SporeBlossom, Stairs, SugarCane, Trapdoor, Tripwire, TurtleEgg, Vine, Wall, Veg, AttachedStem, Sign, Skull, PistonHead };
 	enum class EPlFace : uint8 { Keep, Hor, HorOpp, HorCw, Look, LookOpp, Click, ClickOpp }; // what "facing" becomes: getHorizontalDirection, getNearestLookingDirection, getClickedFace
-	enum : uint8 { PF_NeverConducts = 1, PF_Conducts = 2, PF_Signal = 4, PF_NoAttach = 8 }; // isRedstoneConductor when it is not the full shape, isSignalSource, Block.isExceptionForConnection
+	enum : uint8 { PF_NeverConducts = 1, PF_Conducts = 2, PF_Signal = 4, PF_NoAttach = 8 };
 
 	struct FPlProp { FString Key; uint32 Stride = 1; TArray<FString> Values; };
 	struct FPlBlock { FString Name, Tag; uint32 First = 0, Num = 0, Def = 0; EPl Kind = EPl::Plain; EPlFace Face = EPlFace::Keep; uint8 Flags = 0, Instrument = 0; TArray<FPlProp> Props; };
 	const TCHAR* const GPlInstruments[] = { TEXT("harp"), TEXT("basedrum"), TEXT("bass"), TEXT("snare"), TEXT("hat"), TEXT("guitar"), TEXT("bell"), TEXT("iron_xylophone"), TEXT("flute"), TEXT("cow_bell"), TEXT("pling"), TEXT("didgeridoo"), TEXT("bit"),
 		TEXT("skeleton"), TEXT("wither_skeleton"), TEXT("zombie"), TEXT("custom_head"), TEXT("creeper"), TEXT("dragon"), TEXT("piglin"), TEXT("banjo"), TEXT("chime"), TEXT("xylophone"), TEXT("trumpet"), TEXT("trumpet_exposed"), TEXT("trumpet_weathered"), TEXT("trumpet_oxidized") };
-	bool PlHeadSound(uint8 I) { return I >= 13 && I <= 19; } // NoteBlockInstrument.worksAboveNoteBlock: the mob heads
+	bool PlHeadSound(uint8 I) { return I >= 13 && I <= 19; }
 
 	struct FPlTable
 	{
@@ -80,7 +80,6 @@ namespace
 				}
 			}
 			Classes();
-			// BlockState.instrument(), a letter per block in the order of the registry ("a" harp, "b" basedrum ... as GPlInstruments), with the number of blocks before it; only good for the registry it was made from
 			static const char* const Runs = "a7b4ab13c10ab2a5d7b11ca31c16ae2ba4bc32a48f18aghba15c2b4a2b2ca2bac2ab12c2ab37caba11c2b12aia2cbja2b4ak5a16e11c4bab6a3c18ael8ac3b2a9bab6a2b4a4b2am3cae2b44anaoapaqarasat4ac3acaba4ba17b16e8c4a9beu16a2b6v6a32c4b12c17b30c3a5b9avbabwab17a64b16d6a15b5a5b5a5b7ae6a40ba2c2b2ca2cb11a2ca4cb4a4cb7a14c2a6c4aca2c4a2b5a15ba4b35av5a54be8axyz{xyz{2bxyz{xyz{xyz{xyz{xyz{xyz{xyz{xyz{56abv2b16a20ba4b6ab2a2bd8a";
 			if (Blocks.Num() == 1311) { int32 At = 0, N = 0; for (const char* C = Runs; *C; ++C) if (*C >= '0' && *C <= '9') N = N * 10 + (*C - '0'); else { for (N = FMath::Max(N, 1); N > 0 && At < Blocks.Num(); --N) Blocks[At++].Instrument = uint8(*C - 'a'); N = 0; } }
 		}
@@ -111,7 +110,7 @@ namespace
 			Face(EPlFace::HorOpp, TEXT("furnace smoker blast_furnace bee_nest beehive chiseled_bookshelf carved_pumpkin jack_o_lantern *copper_golem_statue repeater comparator dried_ghast end_portal_frame ender_chest *_glazed_terracotta lectern loom *_shelf stonecutter vault small_dripleaf big_dripleaf pink_petals wildflowers leaf_litter"));
 			Face(EPlFace::Hor, TEXT("calibrated_sculk_sensor campfire soul_campfire decorated_pot *_door *_fence_gate *_stairs *_bed")); Face(EPlFace::HorCw, TEXT("anvil chipped_anvil damaged_anvil")); Face(EPlFace::Look, TEXT("observer")); Face(EPlFace::LookOpp, TEXT("barrel command_block repeating_command_block chain_command_block dispenser dropper piston sticky_piston"));
 			Face(EPlFace::Click, TEXT("shulker_box *_shulker_box *lightning_rod *_bud amethyst_cluster ice_crystal end_rod")); Face(EPlFace::ClickOpp, TEXT("hopper"));
-			Flag(PF_NeverConducts, TEXT("*_leaves glass sticky_piston piston tnt ice glowstone *_stained_glass beacon redstone_block sea_lantern chorus_flower frosted_ice brittle_ice observer tinted_glass *copper_grate *copper_bulb")); Flag(PF_Conducts, TEXT("soul_sand mud")); // Properties.isRedstoneConductor in Blocks.java
+			Flag(PF_NeverConducts, TEXT("*_leaves glass sticky_piston piston tnt ice glowstone *_stained_glass beacon redstone_block sea_lantern chorus_flower frosted_ice brittle_ice observer tinted_glass *copper_grate *copper_bulb")); Flag(PF_Conducts, TEXT("soul_sand mud"));
 			Flag(PF_Signal, TEXT("detector_rail redstone_wire lever *_pressure_plate redstone_torch redstone_wall_torch *_button jukebox repeater comparator tripwire_hook trapped_chest daylight_detector redstone_block observer lectern target sculk_sensor calibrated_sculk_sensor *lightning_rod"));
 			Flag(PF_NoAttach, TEXT("*_leaves barrier carved_pumpkin jack_o_lantern melon pumpkin shulker_box *_shulker_box"));
 		}
@@ -137,18 +136,18 @@ namespace
 	uint32 PlSetOn(uint32 S, const TCHAR* Key, bool b) { return PlSet(S, Key, b ? TEXT("true") : TEXT("false")); }
 	uint32 PlSetNum(uint32 S, const TCHAR* Key, int32 N) { return PlSet(S, Key, *FString::FromInt(N)); }
 	uint32 PlTurn(uint32 S, int32 D) { return PlSet(S, TEXT("facing"), GPlDir[D]); }
-	uint32 PlLike(uint32 To, uint32 From) { for (const FPlProp& P : PlB(From).Props) To = PlSet(To, *P.Key, *PlGet(From, *P.Key)); return To; } // Block.withPropertiesOf
+	uint32 PlLike(uint32 To, uint32 From) { for (const FPlProp& P : PlB(From).Props) To = PlSet(To, *P.Key, *PlGet(From, *P.Key)); return To; }
 	bool PlTag(uint32 S, const TCHAR* Tag) { return MCBlockRules::HasTag(S, Tag); }
-	bool PlFence(uint32 S, uint32 Self) { return PlTag(S, TEXT("fences")) && PlTag(S, TEXT("wooden_fences")) == PlTag(Self, TEXT("wooden_fences")); } // FenceBlock.isSameFence
+	bool PlFence(uint32 S, uint32 Self) { return PlTag(S, TEXT("fences")) && PlTag(S, TEXT("wooden_fences")) == PlTag(Self, TEXT("wooden_fences")); }
 	const TCHAR* PlSegment(uint32 S) { return PlHas(S, TEXT("segment_amount")) ? TEXT("segment_amount") : TEXT("flower_amount"); }
 	int32 PlWeather(const FString& N) { return N.Contains(TEXT("exposed")) ? 1 : N.Contains(TEXT("weathered")) ? 2 : N.Contains(TEXT("oxidized")) ? 3 : 0; }
 
 	const FMCPhysState& PlPhys(uint32 S) { return FMCPhysicsData::Get().State(S); }
 	const FMCVoxelShape& PlShape(uint32 S) { return FMCPhysicsData::Get().Shape(PlPhys(S).Collision); }
 	bool PlWater(uint32 S) { return PlPhys(S).Fluid == 1; }                                                            // FluidTags.WATER, flowing too
-	bool PlSource(uint32 S) { const FMCPhysState& P = PlPhys(S); return P.Fluid && P.Amount == 8 && !P.Falling; }        // FluidState.isSource
+	bool PlSource(uint32 S) { const FMCPhysState& P = PlPhys(S); return P.Fluid && P.Amount == 8 && !P.Falling; }
 	bool PlFluidTag(uint32 S, const TCHAR* Tag) { return PlPhys(S).Fluid && GMCTags.Has(TEXT("minecraft:fluid"), FString(TEXT("minecraft:")) + Tag, PlPhys(S).Fluid); } // the registry holds empty, water, lava
-	bool PlCovers(const FMCVoxelShape& V, int32 Dir, double U0, double T0, double U1, double T1) // VoxelShape.getFaceShape(Dir) covers a rectangle of that side
+	bool PlCovers(const FMCVoxelShape& V, int32 Dir, double U0, double T0, double U1, double T1)
 	{
 		if (V.IsEmpty()) return false; const int32 A = Dir < 2 ? 1 : Dir < 4 ? 2 : 0; const TArray<double> &CA = V.C[A], &CU = V.C[A == 0 ? 1 : 0], &CT = V.C[A == 2 ? 1 : 2]; const double At = Dir & 1 ? 0.9999999 : 1.0e-7, E = 1.0e-7;
 		int32 Cut = -1; for (int32 i = 0; i + 1 < CA.Num(); ++i) if (CA[i] <= At && At < CA[i + 1]) Cut = i;
@@ -160,7 +159,7 @@ namespace
 		}
 		return true;
 	}
-	bool PlFaceFull(uint32 S, int32 Dir) { return PlCovers(PlShape(S), Dir, 0, 0, 1, 1); } // Block.isFaceFull of the collision shape
+	bool PlFaceFull(uint32 S, int32 Dir) { return PlCovers(PlShape(S), Dir, 0, 0, 1, 1); }
 	bool PlFullCube(uint32 S) // isCollisionShapeFullBlock
 	{
 		const FMCVoxelShape& V = PlShape(S); if (V.IsEmpty()) return false; for (const TArray<double>& C : V.C) if (FMath::Abs(C[0]) > 1.0e-7 || FMath::Abs(C.Last() - 1.0) > 1.0e-7) return false;
@@ -173,7 +172,7 @@ namespace
 		const FMCVoxelShape& V = PlShape(S); if (V.IsEmpty()) return false; const TArray<double>& Y = V.C[1]; int32 Cut = -1; for (int32 i = 0; i + 1 < Y.Num(); ++i) if (Y[i] <= 0.9999999 && 0.9999999 < Y[i + 1]) Cut = i;
 		for (int32 i = 0; Cut >= 0 && i + 1 < V.C[0].Num(); ++i) for (int32 k = 0; k + 1 < V.C[2].Num(); ++k) if (V.IsFull(i, Cut, k)) return true; return false;
 	}
-	bool PlSolid(uint32 S) // BlockState.isSolid. MCBlockRules::Solid takes the grid of a shape for its bounds, which says yes for these blocks although their shapes are small
+	bool PlSolid(uint32 S)
 	{
 		const EPl K = PlKind(S); return K != EPl::Diode && K != EPl::Skull && K != EPl::WallSkull && K != EPl::SeaPickle && K != EPl::Scaffolding && !PlIs(S, TEXT("heavy_core")) && MCBlockRules::Solid(S);
 	}
@@ -186,19 +185,18 @@ namespace
 		explicit FPlSim(const FMCPlaceTry& In) : T(In), W(In.World)
 		{
 			W.State = [this](int32 X, int32 Y, int32 Z) { const FIntVector P(X, Y, Z); for (const FMCPlaced::FChange& C : Done) if (C.Pos == P) return C.State; return T.World.State(X, Y, Z); };
-			// Direction.orderedByNearest (:86-115)
 			using M = mcm::Mth; const float Rad = (float)(UE_DOUBLE_PI / 180.0), XR = T.Pitch * Rad, YR = -T.Yaw * Rad, PS = M::sin(XR), PC = M::cos(XR), YS = M::sin(YR), YC = M::cos(YR);
 			const float XYaw = FMath::Abs(YS), YMag = FMath::Abs(PS), ZYaw = FMath::Abs(YC), XMag = XYaw * PC, ZMag = ZYaw * PC; const int32 X = YS > 0.0f ? PEast : PWest, Y = PS < 0.0f ? PUp : PDown, Z = YC > 0.0f ? PSouth : PNorth;
 			const auto Order = [this](int32 A, int32 B, int32 C) { const int32 O[6] = { A, B, C, C ^ 1, B ^ 1, A ^ 1 }; for (int32 i = 0; i < 6; ++i) Near[i] = O[i]; };
 			if (XYaw > ZYaw) { if (YMag > XMag) Order(Y, X, Z); else if (ZMag > YMag) Order(X, Z, Y); else Order(X, Y, Z); } else if (YMag > ZMag) Order(Y, Z, X); else if (XMag > YMag) Order(Z, X, Y); else Order(Z, Y, X);
-			Hor = FromYaw(T.Yaw); // Player.getDirection
+			Hor = FromYaw(T.Yaw);
 		}
-		static int32 FromYaw(float Yaw) { static const int32 D[4] = { PSouth, PWest, PNorth, PEast }; return D[FMath::FloorToInt32(Yaw / 90.0 + 0.5) & 3]; } // Direction.fromYRot
-		static int32 Segment16(float Deg) { return FMath::FloorToInt32((double)(Deg * (16.0f / 360.0f)) + 0.5) & 15; }                                      // RotationSegment.convertToSegment
+		static int32 FromYaw(float Yaw) { static const int32 D[4] = { PSouth, PWest, PNorth, PEast }; return D[FMath::FloorToInt32(Yaw / 90.0 + 0.5) & 3]; }
+		static int32 Segment16(float Deg) { return FMath::FloorToInt32((double)(Deg * (16.0f / 360.0f)) + 0.5) & 15; }
 		void Context(const FIntVector& Pos, int32 InFace, const FVector& At, bool bIn)
 		{
 			Hit = Pos; Face = InFace; Loc = At; bInside = bIn; Rel = Pos + GPlStep[Face]; bReplace = true; bReplace = CanReplace(W.At(Hit));
-			for (int32 i = 0; i < 6; ++i) Look[i] = Near[i]; if (bReplace) return; // getNearestLookingDirections (:75-94): the clicked block first
+			for (int32 i = 0; i < 6; ++i) Look[i] = Near[i]; if (bReplace) return;
 			int32 I = 0; while (Look[I] != (Face ^ 1)) ++I; for (; I > 0; --I) Look[I] = Look[I - 1]; Look[0] = Face ^ 1;
 		}
 		FIntVector Pos() const { return bReplace ? Hit : Rel; } // getClickedPos
@@ -208,7 +206,7 @@ namespace
 		bool Upper(double Y) const { return Loc.Y - Y > 0.5; }
 		bool Sturdy(const FIntVector& P, int32 D) const { return MCBlockRules::Sturdy(At(P), D); }             // isFaceSturdy
 		bool Behind(const FIntVector& P, int32 Facing) const { return Sturdy(P + GPlStep[Facing ^ 1], Facing); } // the block at the back has a full side
-		static bool CoversAt(const FMCVoxelShape& V, uint32 S, uint32 Flag, const FIntVector& P, int32 Dir, double U0, double T0, double U1, double T1) // the same of the block at P, whose shape may stand aside (bamboo, dripstone: BlockState.getOffset)
+		static bool CoversAt(const FMCVoxelShape& V, uint32 S, uint32 Flag, const FIntVector& P, int32 Dir, double U0, double T0, double U1, double T1)
 		{
 			const FVector O = PlPhys(S).Has(Flag) ? FMCPhysicsData::ShapeOffset(PlPhys(S), P.X, P.Z) : FVector::ZeroVector; return PlCovers(V, Dir, U0 - O.X, T0 - O.Z, U1 - O.X, T1 - O.Z); // Dir up or down
 		}
@@ -220,10 +218,10 @@ namespace
 		bool CenterBelow(const FIntVector& P) const { return Center(P + GPlStep[PDown], PUp, TEXT("candle")); }
 		bool CenterAbove(const FIntVector& P) const { return Center(P + GPlStep[PUp], PDown, TEXT("lantern")); }
 		bool RigidBelow(const FIntVector& P) const { static const uint32 S = PlDef(TEXT("rail")); return MCBlockRules::Survives(W, S, P); }                                    // canSupportRigidBlock(below)
-		static bool AttachTo(uint32 S, int32 D) { return MCBlockRules::Sturdy(S, D ^ 1) || PlFaceFull(S, D ^ 1); }                                                                // MultifaceBlock.canAttachTo; S lies at D
+		static bool AttachTo(uint32 S, int32 D) { return MCBlockRules::Sturdy(S, D ^ 1) || PlFaceFull(S, D ^ 1); }
 		bool Attach(const FIntVector& P, int32 D) const { return AttachTo(At(P, D), D); }
 
-		bool CanReplace(uint32 S) const // BlockState.canBeReplaced(context)
+		bool CanReplace(uint32 S) const
 		{
 			const auto Base = [&] { return (MCBlockRules::Air(S) || MCAmbientParticles::IsReplaceable(S)) && !IsItem(S); }; const auto More = [&](const TCHAR* Key) { return !T.bSneaking && IsItem(S) && PlNum(S, Key) < 4; };
 			switch (PlKind(S))
@@ -235,13 +233,13 @@ namespace
 			case EPl::Multiface: { if (!IsItem(S)) return true; for (const TCHAR* D : GPlDir) if (!PlOn(S, D)) return true; return false; }
 			case EPl::Scaffolding: return IsItem(S);
 			case EPl::PitcherCrop: return false;
-			case EPl::Snow: { const int32 L = PlNum(S, TEXT("layers")); return !IsItem(S) || L >= 8 ? L == 1 : !bReplace || Face == PUp; } // SnowLayerBlock (:114-121)
-			case EPl::Slab: // SlabBlock (:76-90)
+			case EPl::Snow: { const int32 L = PlNum(S, TEXT("layers")); return !IsItem(S) || L >= 8 ? L == 1 : !bReplace || Face == PUp; }
+			case EPl::Slab:
 			{
 				const FString& Ty = PlGet(S, TEXT("type")); if (Ty == TEXT("double") || !IsItem(S)) return false; if (!bReplace) return true; const bool bUp = Upper(Pos().Y);
 				return Ty == TEXT("bottom") ? Face == PUp || (bUp && Face > PUp) : Face == PDown || (!bUp && Face > PUp);
 			}
-			case EPl::Vine: { const uint32 C = At(Pos()); return PlKind(C) == EPl::Vine ? VineFaces(C) < 5 : Base(); } // whatever is in the hand (VineBlock :274-277)
+			case EPl::Vine: { const uint32 C = At(Pos()); return PlKind(C) == EPl::Vine ? VineFaces(C) < 5 : Base(); }
 			default: return Base();
 			}
 		}
@@ -278,14 +276,14 @@ namespace
 			const FPlBlock& B = PlB(S); if (B.Kind == EPl::Wire) return true; if (B.Name == TEXT("repeater")) return D >= 0 && PlAxis(PlFacing(S)) == PlAxis(D); if (B.Name == TEXT("observer")) return D == PlFacing(S); return D >= 0 && (B.Flags & PF_Signal);
 		}
 		bool WireStands(uint32 Below) const { return MCBlockRules::Sturdy(Below, PUp) || PlIs(Below, TEXT("hopper")); }
-		const TCHAR* WireSide(const FIntVector& P, int32 D) const // getConnectingSide (:227-245)
+		const TCHAR* WireSide(const FIntVector& P, int32 D) const
 		{
 			const FIntVector R = P + GPlStep[D]; const uint32 S = At(R);
 			if (!PlConducts(At(P, PUp)) && (PlKind(S) == EPl::Trapdoor || WireStands(S)) && WireLikes(At(R, PUp), -1)) return MCBlockRules::Sturdy(S, D ^ 1) ? TEXT("up") : TEXT("side");
 			return !WireLikes(S, D) && (PlConducts(S) || !WireLikes(At(R, PDown), -1)) ? TEXT("none") : TEXT("side");
 		}
 		static bool WireHas(uint32 S, int32 D) { return PlGet(S, GPlDir[D]) != TEXT("none"); }
-		uint32 WireState(uint32 S, const FIntVector& P) const // getConnectionState (:114-144)
+		uint32 WireState(uint32 S, const FIntVector& P) const
 		{
 			const auto Dot = [](uint32 X) { for (int32 d : GPlHor) if (WireHas(X, d)) return false; return true; };
 			const bool bWasDot = Dot(S); S = PlSet(PlB(S).Def, TEXT("power"), *PlGet(S, TEXT("power"))); for (int32 d : GPlHor) S = PlSet(S, GPlDir[d], WireSide(P, d)); if (bWasDot && Dot(S)) return S;
@@ -301,7 +299,7 @@ namespace
 			if (PlKind(S) == EPl::Bell) { const FString& A = PlGet(S, TEXT("attachment")); return A == TEXT("floor") ? PUp : A == TEXT("ceiling") ? PDown : PlFacing(S) ^ 1; }
 			const FString& F = PlGet(S, TEXT("face")); return F == TEXT("floor") ? PUp : F == TEXT("ceiling") ? PDown : PlFacing(S);
 		}
-		static bool GateFits(uint32 S, int32 D) { return PlKind(S) == EPl::Gate && PlAxis(PlFacing(S)) == PlAxis(PlCw(D)); } // FenceGateBlock.connectsToDirection
+		static bool GateFits(uint32 S, int32 D) { return PlKind(S) == EPl::Gate && PlAxis(PlFacing(S)) == PlAxis(PlCw(D)); }
 		static bool Solid(uint32 S, int32 D) { return !(PlB(S).Flags & PF_NoAttach) && MCBlockRules::Sturdy(S, D); }          // !isExceptionForConnection && faceSolid
 		static bool Joins(uint32 Self, uint32 S, int32 D) // connectsTo / attachsTo of fences, panes and walls; S lies at D
 		{
@@ -312,7 +310,7 @@ namespace
 			default: return PlTag(S, TEXT("walls")) || Solid(S, O) || PlKind(S) == EPl::Bars || GateFits(S, O);
 			}
 		}
-		uint32 WallState(uint32 S, const FIntVector& P, uint32 Top, const bool (&Side)[6]) const // WallBlock.updateShape (:186-229)
+		uint32 WallState(uint32 S, const FIntVector& P, uint32 Top, const bool (&Side)[6]) const
 		{
 			const bool bLook = PlTag(Top, TEXT("wall_side_shape_override")); const FMCVoxelShape& V = bLook ? FMCPhysicsData::Get().Outline(Top) : PlShape(Top); const uint32 Fl = bLook ? MCPHYS_OUTLINE_OFFSET : MCPHYS_COLLISION_OFFSET; const double A = 0.4375, B = 0.5625; const double Test[6][4] = { {}, {}, { A, 0, B, B }, { A, A, B, 1 }, { 0, A, B, B }, { A, A, 1, B } };
 			int32 Is[6] = {}; for (int32 d : GPlHor) { Is[d] = !Side[d] ? 0 : CoversAt(V, Top, Fl, P + GPlStep[PUp], PDown, Test[d][0], Test[d][1], Test[d][2], Test[d][3]) ? 2 : 1; S = PlSet(S, GPlDir[d], Is[d] == 0 ? TEXT("none") : Is[d] == 1 ? TEXT("low") : TEXT("tall")); }
@@ -321,7 +319,7 @@ namespace
 			if (!bPost) bPost = !((Is[PNorth] == 2 && Is[PSouth] == 2) || (Is[PEast] == 2 && Is[PWest] == 2)) && (PlTag(Top, TEXT("wall_post_override")) || CoversAt(V, Top, Fl, P + GPlStep[PUp], PDown, A, A, B, B));
 			return PlSetOn(S, TEXT("up"), bPost);
 		}
-		const TCHAR* StairShape(uint32 S, const FIntVector& P) const // StairBlock.getStairsShape (:121-148)
+		const TCHAR* StairShape(uint32 S, const FIntVector& P) const
 		{
 			const int32 F = PlFacing(S); const FString& Half = PlGet(S, TEXT("half"));
 			const auto Free = [&](int32 D) { const uint32 N = At(P, D); return PlKind(N) != EPl::Stairs || PlFacing(N) != F || PlGet(N, TEXT("half")) != Half; };
@@ -333,41 +331,41 @@ namespace
 			return TEXT("straight");
 		}
 		static bool ChestJoins(uint32 Self, uint32 S) { return PlKind(Self) == EPl::CopperChest ? PlTag(S, TEXT("copper_chests")) && PlHas(S, TEXT("type")) : PlIdx(S) == PlIdx(Self); } // chestCanConnectTo
-		static int32 ChestSide(uint32 S) { return PlGet(S, TEXT("type")) == TEXT("left") ? PlCw(PlFacing(S)) : PlCcw(PlFacing(S)); }                                                        // ChestBlock.getConnectedDirection
+		static int32 ChestSide(uint32 S) { return PlGet(S, TEXT("type")) == TEXT("left") ? PlCw(PlFacing(S)) : PlCcw(PlFacing(S)); }
 		int32 Partner(uint32 Self, const FIntVector& P, int32 D) const { const uint32 S = At(P, D); return ChestJoins(Self, S) && PlGet(S, TEXT("type")) == TEXT("single") ? PlFacing(S) : -1; } // candidatePartnerFacing
-		uint32 LeastOxidized(uint32 S, const FIntVector& P) const // CopperChestBlock (:59-78)
+		uint32 LeastOxidized(uint32 S, const FIntVector& P) const
 		{
 			const uint32 O = At(P, ChestSide(S)); if (PlGet(S, TEXT("type")) == TEXT("single") || PlKind(O) != EPl::CopperChest) return S; const auto Waxed = [](uint32 X) { return PlB(X).Name.StartsWith(TEXT("waxed_")); };
 			const auto Bare = [&](uint32 X) { return Waxed(X) ? PlLike(PlDef(*PlB(X).Name.Mid(6)), X) : X; }; uint32 A = S, B = O; if (Waxed(S) != Waxed(O)) { A = Bare(S); B = Bare(O); }
 			return PlLike(PlB(PlWeather(PlB(S).Name) <= PlWeather(PlB(O).Name) ? A : B).Def, A);
 		}
-		uint32 NoteState(uint32 S, const FIntVector& P) const { const uint8 A = PlB(At(P, PUp)).Instrument, B = PlB(At(P, PDown)).Instrument; return PlSet(S, TEXT("instrument"), GPlInstruments[PlHeadSound(A) ? A : PlHeadSound(B) ? 0 : B]); } // NoteBlock.setInstrument
-		bool TouchesWater(const FIntVector& P) const // ConcretePowderBlock.touchesLiquid (:43-60)
+		uint32 NoteState(uint32 S, const FIntVector& P) const { const uint8 A = PlB(At(P, PUp)).Instrument, B = PlB(At(P, PDown)).Instrument; return PlSet(S, TEXT("instrument"), GPlInstruments[PlHeadSound(A) ? A : PlHeadSound(B) ? 0 : B]); }
+		bool TouchesWater(const FIntVector& P) const
 		{
 			for (int32 d = 0; d < 6; ++d) { if (d == PDown && !PlWater(At(P))) continue; const uint32 S = At(P, d); if (PlWater(S) && !MCBlockRules::Sturdy(S, d ^ 1)) return true; }
 			return false;
 		}
-		int32 ScaffoldDistance(const FIntVector& P) const // ScaffoldingBlock.getDistance
+		int32 ScaffoldDistance(const FIntVector& P) const
 		{
 			const uint32 B = At(P, PDown); int32 N = 7; if (PlKind(B) == EPl::Scaffolding) N = PlNum(B, TEXT("distance")); else if (MCBlockRules::Sturdy(B, PUp)) return 0;
 			for (int32 d : GPlHor) { const uint32 S = At(P, d); if (PlKind(S) == EPl::Scaffolding) { N = FMath::Min(N, PlNum(S, TEXT("distance")) + 1); if (N == 1) break; } } return N;
 		}
 		static bool Spike(uint32 S, int32 Tip) { return PlTag(S, TEXT("speleothems")) && PlKind(S) == EPl::Speleothem && PlGet(S, TEXT("vertical_direction")) == GPlDir[Tip]; } // isSpeleothemWithDirection
 		bool SpikeFits(uint32 Self, const FIntVector& P, int32 Tip) const { const uint32 B = At(P, Tip ^ 1); return MCBlockRules::Sturdy(B, Tip) || (Spike(B, Tip) && PlIdx(B) == PlIdx(Self)); }
-		const TCHAR* SpikeThickness(uint32 Self, const FIntVector& P, int32 Tip, bool bMerge) const // calculateSpeleothemThickness (:157-175)
+		const TCHAR* SpikeThickness(uint32 Self, const FIntVector& P, int32 Tip, bool bMerge) const
 		{
 			const uint32 F = At(P, Tip); const FString& Th = PlGet(F, TEXT("thickness")); if (Spike(F, Tip ^ 1) && PlIdx(F) == PlIdx(Self)) return !bMerge && Th != TEXT("tip_merge") ? TEXT("tip") : TEXT("tip_merge");
 			if (!Spike(F, Tip)) return TEXT("tip"); if (Th == TEXT("tip") || Th == TEXT("tip_merge")) return TEXT("frustum"); return Spike(At(P, Tip ^ 1), Tip) ? TEXT("middle") : TEXT("base");
 		}
 		static int32 VineFaces(uint32 S) { int32 N = 0; for (int32 d = PUp; d < 6; ++d) N += PlOn(S, GPlDir[d]); return N; }
 		bool VineHolds(const FIntVector& P, int32 D) const { if (D == PDown) return false; if (Attach(P, D)) return true; if (D == PUp) return false; const uint32 A = At(P, PUp); return PlKind(A) == EPl::Vine && PlOn(A, GPlDir[D]); } // canSupportAtFace
-		uint32 VineState(uint32 S, const FIntVector& P) const // getUpdatedState (:125-150)
+		uint32 VineState(uint32 S, const FIntVector& P) const
 		{
 			if (PlOn(S, TEXT("up"))) S = PlSetOn(S, TEXT("up"), AttachTo(At(P, PUp), PDown)); // isAcceptableNeighbour(.., DOWN): asks the top side of the block above
 			for (int32 d : GPlHor) if (PlOn(S, GPlDir[d])) S = PlSetOn(S, GPlDir[d], VineHolds(P, d)); return S;
 		}
 		static bool MossFaces(uint32 S) { if (PlOn(S, TEXT("bottom"))) return true; for (int32 d : GPlHor) if (PlGet(S, GPlDir[d]) != TEXT("none")) return true; return false; }
-		uint32 MossState(uint32 S, const FIntVector& P, bool bSides) const // MossyCarpetBlock.getUpdatedState (:118-150)
+		uint32 MossState(uint32 S, const FIntVector& P, bool bSides) const
 		{
 			const bool bBase = PlOn(S, TEXT("bottom")); bSides |= bBase; const uint32 A = At(P, PUp), B = At(P, PDown);
 			for (int32 d : GPlHor)
@@ -382,26 +380,26 @@ namespace
 			}
 			return S;
 		}
-		uint32 HeartState(uint32 S, const FIntVector& P) // CreakingHeartBlock.updateState (:102-110)
+		uint32 HeartState(uint32 S, const FIntVector& P)
 		{
 			const FString& Ax = PlGet(S, TEXT("axis")); const int32 A = Ax == TEXT("y") ? 0 : Ax == TEXT("z") ? 1 : 2;
 			for (int32 d = A * 2; d < A * 2 + 2; ++d) { const uint32 N = At(P, d); if (!PlTag(N, TEXT("pale_oak_logs")) || (PlHas(N, TEXT("axis")) && PlGet(N, TEXT("axis")) != Ax)) return S; }
 			return PlSet(S, TEXT("creaking_heart_state"), T.bCreakingActive ? TEXT("awake") : TEXT("dormant"));
 		}
-		uint32 PotentState(uint32 S, const FIntVector& P) const // PotentSulfurBlock.validBlockState (:68-88)
+		uint32 PotentState(uint32 S, const FIntVector& P) const
 		{
 			const TCHAR* K = TEXT("potent_sulfur_state"); const uint32 A = At(P, PUp), B = At(P, PDown); if (!PlWater(A) || !PlSource(A)) return PlSet(S, K, TEXT("dry")); const bool bStill = !PlPhys(B).Fluid || PlSource(B);
 			if (bStill && PlTag(B, TEXT("causes_continuous_geyser_eruptions"))) return PlSet(S, K, TEXT("continuous"));
 			if (bStill && PlTag(B, TEXT("causes_periodic_geyser_eruptions"))) return PlGet(S, K) == TEXT("erupting") ? S : PlSet(S, K, TEXT("dormant")); return PlSet(S, K, TEXT("wet"));
 		}
-		bool Playlist(const FIntVector& P) const { const uint32 A = At(P, PUp); return PlTag(A, TEXT("jukebox_containers")) && (!(PlKind(A) == EPl::Chest || PlKind(A) == EPl::CopperChest) || PlGet(A, TEXT("type")) == TEXT("single")); } // JukeboxBlockEntity.isInPlaylistMode
+		bool Playlist(const FIntVector& P) const { const uint32 A = At(P, PUp); return PlTag(A, TEXT("jukebox_containers")) && (!(PlKind(A) == EPl::Chest || PlKind(A) == EPl::CopperChest) || PlGet(A, TEXT("type")) == TEXT("single")); }
 		uint32 ChorusState(uint32 S, const FIntVector& P) const { for (int32 d = 0; d < 6; ++d) { const uint32 N = At(P, d); S = PlSetOn(S, GPlDir[d], PlIdx(N) == PlIdx(S) || PlKind(N) == EPl::ChorusFlower || (d == PDown && PlTag(N, TEXT("supports_chorus_plant")))); } return S; }
-		static bool WireJoins(uint32 N, int32 D) { return PlIs(N, TEXT("tripwire_hook")) ? PlFacing(N) == (D ^ 1) : PlKind(N) == EPl::Tripwire; } // TripWireBlock.shouldConnectTo
+		static bool WireJoins(uint32 N, int32 D) { return PlIs(N, TEXT("tripwire_hook")) ? PlFacing(N) == (D ^ 1) : PlKind(N) == EPl::Tripwire; }
 		static int32 Growth(uint32 S) { const FString& N = PlB(S).Name; return N.StartsWith(TEXT("kelp")) || N.StartsWith(TEXT("twisting")) ? PUp : PDown; }
 		static bool SamePlant(uint32 A, uint32 B) { const FString &N = PlB(A).Name, &M = PlB(B).Name; return N == M || N + TEXT("_plant") == M || M + TEXT("_plant") == N; } // head and body of one GrowingPlantBlock
 		static uint32 PlantBody(uint32 Head) { return PlSet(PlDef(*(PlB(Head).Name + TEXT("_plant"))), TEXT("berries"), *PlGet(Head, TEXT("berries"))); }
 
-		bool Survives(uint32 S, const FIntVector& P) const // BlockState.canSurvive
+		bool Survives(uint32 S, const FIntVector& P) const
 		{
 			const uint32 B = At(P, PDown); const FPlBlock& K = PlB(S);
 			switch (K.Kind)
@@ -457,9 +455,8 @@ namespace
 			default: return MCBlockRules::Survives(W, S, P); // the blocks that can hold water, and all that always can
 			}
 		}
-		static bool Liquid(uint32 S) { const FString& N = PlB(S).Name; return N == TEXT("water") || N == TEXT("lava") || N == TEXT("bubble_column"); } // BlockState.liquid()
+		static bool Liquid(uint32 S) { const FString& N = PlB(S).Name; return N == TEXT("water") || N == TEXT("lava") || N == TEXT("bubble_column"); }
 
-		// Block.getStateForPlacement of the item's block, or of the wall block of the same item
 		uint32 StateFor(int32 Block)
 		{
 			const FPlBlock& B = PlTable().Blocks[Block]; uint32 S = B.Def; const FIntVector P = Pos(); const uint32 Was = At(P), Below = At(P, PDown), Above = At(P, PUp); const bool bWet = PlWater(Was) && PlSource(Was), bSame = PlIdx(Was) == Block;
@@ -483,7 +480,7 @@ namespace
 			case EPl::WallOnSolid: case EPl::WallSturdy: return OnWall([&](uint32 X, int32) { return Survives(X, P); });
 			case EPl::Ladder: if (!bReplace) { const uint32 O = At(P, Face ^ 1); if (PlIdx(O) == Block && PlFacing(O) == Face) return PNone; } return OnWall([&](uint32 X, int32) { return Survives(X, P); });
 			case EPl::WallHangingSign: return OnWall([&](uint32 X, int32 d) { return PlAxis(d) != PlAxis(Face) && HangsBetween(X, P); });
-			case EPl::HangingSign: // CeilingHangingSignBlock (:86-115)
+			case EPl::HangingSign:
 			{
 				const int32 D = FromYaw(T.Yaw); bool bMiddle = !PlFaceFull(Above, PDown) || T.bSneaking;
 				if (PlTag(Above, TEXT("all_hanging_signs")) && !T.bSneaking)
@@ -493,11 +490,11 @@ namespace
 				}
 				static const int32 Seg[6] = { 0, 0, 8, 0, 4, 12 }; return PlSetNum(PlSetOn(S, TEXT("attached"), bMiddle), TEXT("rotation"), bMiddle ? Segment16(T.Yaw + 180.0f) : Seg[D ^ 1]);
 			}
-			case EPl::Bamboo: // BambooStalkBlock (:76-96)
+			case EPl::Bamboo:
 				if (PlPhys(Was).Fluid || !PlTag(Below, TEXT("supports_bamboo"))) return PNone; if (PlKind(Below) == EPl::BambooSapling) return S;
 				if (PlKind(Below) == EPl::Bamboo) return PlSetNum(S, TEXT("age"), PlNum(Below, TEXT("age")) > 0 ? 1 : 0); return PlKind(Above) == EPl::Bamboo ? PlSet(S, TEXT("age"), *PlGet(Above, TEXT("age"))) : PlDef(TEXT("bamboo_sapling"));
-			case EPl::Rail: bCertain = false; return PlSet(S, TEXT("shape"), PlAxis(Hor) == 2 ? TEXT("east_west") : TEXT("north_south")); // corners and slopes come from the server (BaseRailBlock.onPlace)
-			case EPl::Bell: // BellBlock (:162-196)
+			case EPl::Rail: bCertain = false; return PlSet(S, TEXT("shape"), PlAxis(Hor) == 2 ? TEXT("east_west") : TEXT("north_south"));
+			case EPl::Bell:
 			{
 				if (Face < 2) { S = PlTurn(PlSet(S, TEXT("attachment"), Face == PDown ? TEXT("ceiling") : TEXT("floor")), Hor); return Survives(S, P) ? S : PNone; }
 				const bool bTwo = Sturdy(P + GPlStep[Face], Face ^ 1) && Sturdy(P + GPlStep[Face ^ 1], Face); S = PlTurn(PlSet(S, TEXT("attachment"), bTwo ? TEXT("double_wall") : TEXT("single_wall")), Face ^ 1); if (Survives(S, P)) return S;
@@ -510,7 +507,7 @@ namespace
 			case EPl::TurtleEgg: return bSame ? More(TEXT("eggs")) : S;
 			case EPl::Segment: return bSame ? More(PlSegment(S)) : S;
 			case EPl::Snow: return bSame ? PlSetNum(Was, TEXT("layers"), FMath::Min(8, PlNum(Was, TEXT("layers")) + 1)) : S;
-			case EPl::Chest: case EPl::CopperChest: // ChestBlock (:203-222)
+			case EPl::Chest: case EPl::CopperChest:
 			{
 				int32 F = Hor ^ 1; const TCHAR* Ty = TEXT("single");
 				if (Face >= PNorth && T.bSneaking) { const int32 O = Partner(S, P, Face ^ 1); if (O >= 0 && PlAxis(O) != PlAxis(Face)) { F = O; Ty = PlCcw(F) == (Face ^ 1) ? TEXT("right") : TEXT("left"); } }
@@ -526,13 +523,13 @@ namespace
 				return B.Kind == EPl::Crafter ? PlSetOn(S, TEXT("triggered"), Powered(P)) : S;
 			}
 			case EPl::Heart: bCertain = false; return HeartState(S, P);
-			case EPl::Diode: return PlSetOn(S, TEXT("locked"), B.Name == TEXT("repeater") && (Locks(P, PlCw(Hor)) || Locks(P, PlCcw(Hor)))); // DiodeBlock.getAlternateSignal: only other diodes
+			case EPl::Diode: return PlSetOn(S, TEXT("locked"), B.Name == TEXT("repeater") && (Locks(P, PlCw(Hor)) || Locks(P, PlCcw(Hor))));
 			case EPl::Door:
 			{
 				if (!W.Inside(P.Y + 1) || !CanReplace(Above)) return PNone; const bool bOn = Powered(P) || Powered(P + GPlStep[PUp]); return PlSetOn(PlSetOn(PlSet(S, TEXT("hinge"), HingeRight(P) ? TEXT("right") : TEXT("left")), TEXT("powered"), bOn), TEXT("open"), bOn);
 			}
 			case EPl::DoublePlant: return W.Inside(P.Y + 1) && CanReplace(Above) ? S : PNone;
-			case EPl::SmallDripleaf: bCertain = false; return W.Inside(P.Y + 1) && CanReplace(Above) ? PlSetOn(S, TEXT("waterlogged"), PlWater(Was)) : PNone; // the upper half comes from the server (:57-65)
+			case EPl::SmallDripleaf: bCertain = false; return W.Inside(P.Y + 1) && CanReplace(Above) ? PlSetOn(S, TEXT("waterlogged"), PlWater(Was)) : PNone;
 			case EPl::EndRod: { const uint32 O = At(P, Face ^ 1); return PlIdx(O) == Block && PlFacing(O) == Face ? PlTurn(S, Face ^ 1) : S; }
 			case EPl::FaceAttached: case EPl::Grindstone:
 				for (int32 d : Look) { const uint32 X = d < 2 ? PlTurn(PlSet(S, TEXT("face"), d == PUp ? TEXT("ceiling") : TEXT("floor")), Hor) : PlTurn(PlSet(S, TEXT("face"), TEXT("wall")), d ^ 1); if (Survives(X, P)) return X; } return PNone;
@@ -540,10 +537,10 @@ namespace
 			case EPl::Fence: case EPl::Bars: return Joined();
 			case EPl::Wall: { bool Side[6] = {}; for (int32 d : GPlHor) Side[d] = Joins(S, At(P, d), d); return WallState(S, P, Above, Side); }
 			case EPl::Gate: { const bool bOn = Powered(P); return PlSetOn(PlSetOn(PlSetOn(S, TEXT("open"), bOn), TEXT("powered"), bOn), TEXT("in_wall"), PlTag(At(P, PlCw(Hor)), TEXT("walls")) || PlTag(At(P, PlCcw(Hor)), TEXT("walls"))); }
-			case EPl::GrowHead: // GrowingPlantBlock (:31-36), KelpBlock (:66-69); the age of the head is random
+			case EPl::GrowHead:
 				if (B.Name == TEXT("kelp") && !(PlWater(Was) && PlPhys(Was).Amount == 8)) return PNone; if (SamePlant(At(P, Growth(S)), S)) return PlDef(*(B.Name + TEXT("_plant"))); bCertain = false; return S;
 			case EPl::HugeMushroom: for (int32 d = 0; d < 6; ++d) S = PlSetOn(S, GPlDir[d], PlIdx(At(P, d)) != Block); return S;
-			case EPl::Speleothem: // SpeleothemBlock (:125-140), IcicleBlock
+			case EPl::Speleothem:
 			{
 				int32 Tip = T.Pitch < 0.0f ? PDown : PUp; if (!SpikeFits(S, P, Tip)) { Tip ^= 1; if (!SpikeFits(S, P, Tip)) return PNone; }
 				S = PlSet(PlSet(S, TEXT("vertical_direction"), GPlDir[Tip]), TEXT("thickness"), SpikeThickness(S, P, Tip, !T.bSneaking)); return PlSetOn(S, TEXT("attached"), PlIdx(At(P, Tip ^ 1)) != Block);
@@ -552,7 +549,7 @@ namespace
 			case EPl::Lantern: for (int32 d : Look) if (d < 2) { const uint32 X = PlSetOn(S, TEXT("hanging"), d == PUp); if (Survives(X, P)) return X; } return PNone;
 			case EPl::Leaves: { int32 N = 7; for (int32 d = 0; d < 6; ++d) { const uint32 O = At(P, d); N = FMath::Min(N, PlTag(O, TEXT("prevents_nearby_leaf_decay")) ? 1 : PlKind(O) == EPl::Leaves ? PlNum(O, TEXT("distance")) + 1 : 7); } return PlSetNum(PlSetOn(S, TEXT("persistent"), true), TEXT("distance"), N); }
 			case EPl::Propagule: return PlSetNum(S, TEXT("age"), 4);
-			case EPl::MossyCarpet: bCertain = false; return MossState(S, P, true); // the second block on top has random sides (:170-178)
+			case EPl::MossyCarpet: bCertain = false; return MossState(S, P, true);
 			case EPl::Multiface: { const uint32 X = bSame ? Was : S; for (int32 d : Look) if (!(bSame && PlOn(Was, GPlDir[d])) && Attach(P, d)) return PlSetOn(X, GPlDir[d], true); return PNone; }
 			case EPl::Note: return NoteState(S, P);
 			case EPl::Potent: return PotentState(S, P);
@@ -563,7 +560,7 @@ namespace
 			case EPl::Slab: return bSame ? PlSetOn(PlSet(Was, TEXT("type"), TEXT("double")), TEXT("waterlogged"), false) : PlSet(S, TEXT("type"), TopHalf() ? TEXT("top") : TEXT("bottom"));
 			case EPl::Stairs: S = PlSet(S, TEXT("half"), TopHalf() ? TEXT("top") : TEXT("bottom")); return PlSet(S, TEXT("shape"), StairShape(S, P));
 			case EPl::Snowy: return PlSetOn(S, TEXT("snowy"), PlTag(Above, TEXT("snow")));
-			case EPl::Trapdoor: // TrapDoorBlock (:147-162)
+			case EPl::Trapdoor:
 			{
 				if (!bReplace && Face >= PNorth) S = PlSet(PlTurn(S, Face), TEXT("half"), Upper(P.Y) ? TEXT("top") : TEXT("bottom")); else S = PlSet(PlTurn(S, Hor ^ 1), TEXT("half"), Face == PUp ? TEXT("bottom") : TEXT("top"));
 				const bool bOn = Powered(P); return PlSetOn(PlSetOn(S, TEXT("open"), bOn), TEXT("powered"), bOn);
@@ -574,18 +571,17 @@ namespace
 			}
 		}
 		bool Locks(const FIntVector& P, int32 D) { const uint32 S = At(P, D); return PlKind(S) == EPl::Diode && Signal(S, P + GPlStep[D], D) > 0; }
-		bool HangsBetween(uint32 S, const FIntVector& P) const // WallHangingSignBlock.canPlace (:93-97)
+		bool HangsBetween(uint32 S, const FIntVector& P) const
 		{
 			for (int32 d : { PlCw(PlFacing(S)), PlCcw(PlFacing(S)) }) { const uint32 O = At(P, d); if (PlTag(O, TEXT("wall_hanging_signs")) ? PlAxis(PlFacing(O)) == PlAxis(PlFacing(S)) : MCBlockRules::Sturdy(O, d ^ 1)) return true; } return false;
 		}
-		bool HingeRight(const FIntVector& P) const // DoorBlock.getHinge (:156-193)
+		bool HingeRight(const FIntVector& P) const
 		{
 			const int32 L = PlCcw(Hor), R = PlCw(Hor); const FIntVector A = P + GPlStep[PUp]; const int32 N = PlFullCube(At(P, R)) + PlFullCube(At(A, R)) - PlFullCube(At(P, L)) - PlFullCube(At(A, L));
 			const auto IsDoor = [](uint32 S) { return PlKind(S) == EPl::Door && PlGet(S, TEXT("half")) == TEXT("lower"); }; const bool bL = IsDoor(At(P, L)), bR = IsDoor(At(P, R)); if ((bL && !bR) || N > 0) return true; if ((bR && !bL) || N < 0) return false;
 			const FIntVector& D = GPlStep[Hor]; const double X = Loc.X - P.X, Z = Loc.Z - P.Z; return (D.X < 0 && Z < 0.5) || (D.X > 0 && Z > 0.5) || (D.Z < 0 && X > 0.5) || (D.Z > 0 && X < 0.5);
 		}
 
-		// BlockState.updateShape: the state after its neighbour at D (at P + D) became N. Air is left out everywhere: the client never destroys a block by itself (Block.updateOrDestroy :220-237).
 		uint32 Update(uint32 S, const FIntVector& P, int32 D, uint32 N)
 		{
 			switch (PlKind(S))
@@ -593,7 +589,7 @@ namespace
 			case EPl::Bed: { const int32 F = PlFacing(S); return D == (PlGet(S, TEXT("part")) == TEXT("foot") ? F : F ^ 1) && PlIdx(N) == PlIdx(S) && PlGet(N, TEXT("part")) != PlGet(S, TEXT("part")) ? PlSet(S, TEXT("occupied"), *PlGet(N, TEXT("occupied"))) : S; }
 			case EPl::BambooSapling: return D == PUp && PlKind(N) == EPl::Bamboo && Survives(S, P) ? PlDef(TEXT("bamboo")) : S;
 			case EPl::Bamboo: return D == PUp && PlKind(N) == EPl::Bamboo && PlNum(N, TEXT("age")) > PlNum(S, TEXT("age")) ? PlSetNum(S, TEXT("age"), 1) : S;
-			case EPl::Bell: // BellBlock (:210-239)
+			case EPl::Bell:
 			{
 				const FString& A = PlGet(S, TEXT("attachment")); const int32 C = Connected(S) ^ 1, F = PlFacing(S); if ((C == D && A != TEXT("double_wall") && !Survives(S, P)) || PlAxis(D) != PlAxis(F)) return S;
 				if (A == TEXT("double_wall") && !MCBlockRules::Sturdy(N, D)) return PlTurn(PlSet(S, TEXT("attachment"), TEXT("single_wall")), D ^ 1);
@@ -601,7 +597,7 @@ namespace
 			}
 			case EPl::BigDripleaf: return D == PUp && PlIdx(N) == PlIdx(S) ? PlLike(PlDef(TEXT("big_dripleaf_stem")), S) : S;
 			case EPl::Campfire: return D == PDown ? PlSetOn(S, TEXT("signal_fire"), PlIs(N, TEXT("hay_block"))) : S;
-			case EPl::Chest: case EPl::CopperChest: // ChestBlock (:151-178), CopperChestBlock (:81-100)
+			case EPl::Chest: case EPl::CopperChest:
 			{
 				const bool bJoin = ChestJoins(S, N); uint32 X = S;
 				if (bJoin && D >= PNorth) { const FString& Ty = PlGet(N, TEXT("type")); if (PlGet(S, TEXT("type")) == TEXT("single") && Ty != TEXT("single") && PlFacing(S) == PlFacing(N) && ChestSide(N) == (D ^ 1)) X = PlSet(S, TEXT("type"), Ty == TEXT("left") ? TEXT("right") : TEXT("left")); }
@@ -615,7 +611,7 @@ namespace
 			case EPl::Wall: { if (D == PDown) return S; bool Side[6] = {}; for (int32 d : GPlHor) Side[d] = d == D ? Joins(S, N, D) : WireHas(S, d); return WallState(S, P, D == PUp ? N : At(P, PUp), Side); }
 			case EPl::Gate: return PlAxis(D) == PlAxis(PlCw(PlFacing(S))) ? PlSetOn(S, TEXT("in_wall"), PlTag(N, TEXT("walls")) || PlTag(At(P, D ^ 1), TEXT("walls"))) : S;
 			case EPl::Fire: { if (!Survives(S, P)) return S; const uint32 X = MCBlockRules::Fire(W, P); return PlKind(X) == EPl::Fire ? PlSet(X, TEXT("age"), *PlGet(S, TEXT("age"))) : X; }
-			case EPl::GrowHead: // GrowingPlantHeadBlock (:72-102)
+			case EPl::GrowHead:
 			{
 				const int32 G = Growth(S); if (D == (G ^ 1) && Survives(S, P) && SamePlant(At(P, G), S)) return PlantBody(S); return D == G && SamePlant(N, S) ? PlantBody(S) : S;
 			}
@@ -627,14 +623,14 @@ namespace
 			case EPl::Multiface: { if (!PlOn(S, GPlDir[D]) || AttachTo(N, D)) return S; const uint32 X = PlSetOn(S, GPlDir[D], false); for (const TCHAR* K : GPlDir) if (PlOn(X, K)) return X; return S; }
 			case EPl::Note: return D < 2 ? NoteState(S, P) : S;
 			case EPl::Potent: return PotentState(S, P);
-			case EPl::Wire: // RedstoneWireBlock (:160-184)
+			case EPl::Wire:
 			{
 				if (D == PDown) return S; if (D == PUp) return WireState(S, P); const TCHAR* Side = WireSide(P, D); bool bCross = true; for (int32 d : GPlHor) bCross &= WireHas(S, d);
 				if (WireHas(S, D) == (FCString::Strcmp(Side, TEXT("none")) != 0) && !bCross) return PlSet(S, GPlDir[D], Side);
 				for (int32 d : GPlHor) S = PlSet(S, GPlDir[d], d == D ? Side : TEXT("side")); return WireState(S, P);
 			}
 			case EPl::Snowy: return D == PUp ? PlSetOn(S, TEXT("snowy"), PlTag(N, TEXT("snow"))) : S;
-			case EPl::Speleothem: // SpeleothemBlock (:86-122)
+			case EPl::Speleothem:
 			{
 				if (D > PUp) return S; const int32 Tip = PlGet(S, TEXT("vertical_direction")) == TEXT("up") ? PUp : PDown; return D == (Tip ^ 1) && !SpikeFits(S, P, Tip) ? S : PlSet(S, TEXT("thickness"), SpikeThickness(S, P, Tip, PlGet(S, TEXT("thickness")) == TEXT("tip_merge")));
 			}
@@ -645,16 +641,16 @@ namespace
 			default: return S;
 			}
 		}
-		void NeighbourChanged(const FIntVector& P, int32 D, uint32 N, int32 Flags, int32 Limit) // NeighborUpdater.executeShapeUpdate
+		void NeighbourChanged(const FIntVector& P, int32 D, uint32 N, int32 Flags, int32 Limit)
 		{
 			if (++Steps > 20000 || Limit <= 0) return; const uint32 S = At(P), X = Update(S, P, D, N); if (X != S) SetBlock(P, X, Flags, Limit);
 		}
-		void Indirect(uint32 S, const FIntVector& P, int32 Flags, int32 Limit) // RedstoneWireBlock.updateIndirectNeighbourShapes (:198-221): wire one up or down beside it
+		void Indirect(uint32 S, const FIntVector& P, int32 Flags, int32 Limit)
 		{
 			if (PlKind(S) != EPl::Wire) return;
 			for (int32 d : GPlHor) if (WireHas(S, d) && PlKind(At(P, d)) != EPl::Wire) for (int32 v : { PDown, PUp }) { const FIntVector Q = P + GPlStep[d] + GPlStep[v]; if (PlKind(At(Q)) == EPl::Wire) NeighbourChanged(Q, d ^ 1, At(Q, d ^ 1), Flags, Limit); }
 		}
-		bool SetBlock(const FIntVector& P, uint32 S, int32 Flags, int32 Limit = 512) // Level.setBlock on the client
+		bool SetBlock(const FIntVector& P, uint32 S, int32 Flags, int32 Limit = 512)
 		{
 			if (!W.Inside(P.Y)) return false; const uint32 Old = At(P); if (Old == S) return false;
 			if (FMCPlaced::FChange* C = Done.FindByPredicate([&P](const FMCPlaced::FChange& X) { return X.Pos == P; })) C->State = S; else Done.Add({ P, S, Old });
@@ -662,7 +658,7 @@ namespace
 			for (int32 d : { PWest, PEast, PNorth, PSouth, PDown, PUp }) NeighbourChanged(P + GPlStep[d], d ^ 1, S, Flags, Limit - 1); // UPDATE_SHAPE_ORDER
 			Indirect(S, P, Flags, Limit - 1); return true;
 		}
-		void Hook(const FIntVector& P, uint32 S) // TripWireHookBlock.calculateState (:101-187) when the hook is placed
+		void Hook(const FIntVector& P, uint32 S)
 		{
 			const int32 D = PlFacing(S); bool bOn = true, bPower = false; int32 End = 0; uint32 Wires[42] = {};
 			for (int32 i = 1; i < 42; ++i)
@@ -674,7 +670,7 @@ namespace
 			if (End > 0) SetBlock(P + GPlStep[D] * End, PlTurn(X, D ^ 1), 3); SetBlock(P, PlTurn(X, D), 3);
 			if (PlOn(S, TEXT("attached")) != bOn) for (int32 i = 1; i < End; ++i) if (Wires[i]) { const FIntVector Q = P + GPlStep[D] * i; if (PlKind(At(Q)) == EPl::Tripwire || PlIs(At(Q), TEXT("tripwire_hook"))) SetBlock(Q, PlSetOn(Wires[i], TEXT("attached"), bOn), 3); }
 		}
-		void PlacedBy(const FIntVector& P, uint32 S) // Block.setPlacedBy, the client's part
+		void PlacedBy(const FIntVector& P, uint32 S)
 		{
 			const FIntVector A = P + GPlStep[PUp];
 			switch (PlKind(S))
@@ -687,14 +683,14 @@ namespace
 		}
 	};
 
-	const FString& PlItemBlock(const FString& Item) // Items.java: the items whose block has another name
+	const FString& PlItemBlock(const FString& Item)
 	{
 		static const TMap<FString, FString> M = { { TEXT("redstone"), TEXT("redstone_wire") }, { TEXT("string"), TEXT("tripwire") }, { TEXT("wheat_seeds"), TEXT("wheat") }, { TEXT("powder_snow_bucket"), TEXT("powder_snow") }, { TEXT("cocoa_beans"), TEXT("cocoa") },
 			{ TEXT("pumpkin_seeds"), TEXT("pumpkin_stem") }, { TEXT("melon_seeds"), TEXT("melon_stem") }, { TEXT("carrot"), TEXT("carrots") }, { TEXT("potato"), TEXT("potatoes") }, { TEXT("torchflower_seeds"), TEXT("torchflower_crop") }, { TEXT("pitcher_pod"), TEXT("pitcher_crop") },
 			{ TEXT("beetroot_seeds"), TEXT("beetroots") }, { TEXT("sweet_berries"), TEXT("sweet_berry_bush") }, { TEXT("glow_berries"), TEXT("cave_vines") } };
 		const FString* B = M.Find(Item); return B ? *B : Item;
 	}
-	FString PlWallOf(const FPlBlock& B) // StandingAndWallBlockItem.wallBlock; empty = an item with one block
+	FString PlWallOf(const FPlBlock& B)
 	{
 		const FString& N = B.Name; int32 Cut = INDEX_NONE; switch (B.Kind)
 		{
@@ -711,31 +707,31 @@ namespace
 void MCPlace_Warm() { PlTable(); }
 bool MCPlace_OnFluid(const FString& Item) { return Item == TEXT("lily_pad") || Item == TEXT("frogspawn"); }
 
-bool MCPlace_Compute(const FMCPlaceTry& T, FMCPlaced& Out) // BlockItem.place (:56-103)
+bool MCPlace_Compute(const FMCPlaceTry& T, FMCPlaced& Out)
 {
 	Out = FMCPlaced(); const FPlTable& Tab = PlTable(); const int32* Block = Tab.ByName.Find(PlItemBlock(T.Item)); if (!Block || !Tab.Blocks.Num()) return false; const FPlBlock& B = Tab.Blocks[*Block];
 	FPlSim L(T); L.ItemBlock = *Block; L.Context(T.Clicked, FMath::Clamp(T.Face, 0, 5), T.At, T.bInside); if (!L.bReplace && !L.CanReplace(L.At(L.Rel))) return false; // canPlace
-	if (B.Kind == EPl::Scaffolding) // ScaffoldingBlockItem.updatePlacementContext (:20-64): along or up an existing one
+	if (B.Kind == EPl::Scaffolding)
 	{
 		FIntVector P = L.Pos(); if (PlKind(L.At(P)) != EPl::Scaffolding) { if (L.ScaffoldDistance(P) == 7) return false; }
 		else
 		{
 			const int32 D = T.bSneaking ? (L.bInside ? L.Face ^ 1 : L.Face) : L.Face == PUp ? L.Hor : PUp; bool bFound = false; P += GPlStep[D];
 			for (int32 Far = 0; Far < 7 && L.W.Inside(P.Y);) { const uint32 S = L.At(P); if (PlKind(S) != EPl::Scaffolding) { bFound = L.CanReplace(S); break; } P += GPlStep[D]; if (D >= PNorth) ++Far; }
-			if (!bFound) return false; L.Context(P, D, FVector(P.X + 0.5 + GPlStep[D].X * 0.5, P.Y + 0.5 + GPlStep[D].Y * 0.5, P.Z + 0.5 + GPlStep[D].Z * 0.5), false); // BlockPlaceContext.at
+			if (!bFound) return false; L.Context(P, D, FVector(P.X + 0.5 + GPlStep[D].X * 0.5, P.Y + 0.5 + GPlStep[D].Y * 0.5, P.Z + 0.5 + GPlStep[D].Z * 0.5), false);
 		}
 	}
 	if (PlGameMaster(B.Name) && !T.bGameMaster) return false;
 	const FIntVector P = L.Pos(); uint32 S = PNone; const FString Wall = PlWallOf(B);
 	if (Wall.IsEmpty()) { S = L.StateFor(*Block); if (S == PNone || (B.Kind != EPl::Scaffolding && !L.Survives(S, P))) return false; }
-	else // StandingAndWallBlockItem.getPlacementState (:28-45), HangingSignItem
+	else
 	{
 		const int32 To = B.Kind == EPl::HangingSign ? PUp : PDown; const int32* WallBlock = Tab.ByName.Find(Wall); const uint32 OnWall = WallBlock ? L.StateFor(*WallBlock) : PNone;
 		for (int32 i = 0; i < 6 && S == PNone; ++i) { const int32 D = L.Look[i]; if (D == (To ^ 1)) continue; const uint32 X = D == To ? L.StateFor(*Block) : OnWall; if (X != PNone && L.Survives(X, P) && (PlKind(X) != EPl::WallHangingSign || L.HangsBetween(X, P))) S = X; }
 		if (S == PNone) return false;
 	}
 	if (T.Free && !T.Free(S, P)) return false;
-	if (PlTwoHigh(B)) { const FIntVector A = P + GPlStep[PUp]; L.SetBlock(A, PlWater(L.At(A)) ? PlDef(TEXT("water")) : 0u, 27); } // DoubleHighBlockItem.placeBlock
+	if (PlTwoHigh(B)) { const FIntVector A = P + GPlStep[PUp]; L.SetBlock(A, PlWater(L.At(A)) ? PlDef(TEXT("water")) : 0u, 27); }
 	if (!L.SetBlock(P, S, 11)) return false;
 	uint32 Now = L.At(P);
 	if (PlIdx(Now) == PlIdx(S))
@@ -748,14 +744,14 @@ bool MCPlace_Compute(const FMCPlaceTry& T, FMCPlaced& Out) // BlockItem.place (:
 	return true;
 }
 
-static bool MCPl_NobodyIn(const UMCConnection& C, const FIntVector& P, TFunctionRef<bool(const FBox3d&)> Meets) // EntityGetter.isUnobstructed (:33-48): Meets says whether a body touches the shape
+static bool MCPl_NobodyIn(const UMCConnection& C, const FIntVector& P, TFunctionRef<bool(const FBox3d&)> Meets)
 {
 	if (!GMCPlayer.bSpectator && Meets(GMCPlayer.Bounds())) return false;
 	for (const TPair<int32, FMCEntityRecord>& KV : C.EntityStore.Entities)
 	{
 		const FMCEntityRecord& E = KV.Value; const FVector At = E.GetRenderPos(); if (FMath::Abs(At.X - P.X) > 16.0 || FMath::Abs(At.Y - P.Y) > 16.0 || FMath::Abs(At.Z - P.Z) > 16.0) continue; FString Ty = E.TypeName; Ty.RemoveFromStart(TEXT("minecraft:"));
-		if (!E.IsLiving() && !Ty.EndsWith(TEXT("_boat")) && !Ty.EndsWith(TEXT("_raft")) && !Ty.EndsWith(TEXT("minecart")) && Ty != TEXT("end_crystal") && Ty != TEXT("falling_block") && Ty != TEXT("tnt")) continue; // Entity.blocksBuilding
-		if (Ty == TEXT("armor_stand")) if (const FMCMetaValue* F = E.Metadata.Find(MCKey::ArmorStand::DATA_CLIENT_FLAGS); F && (F->IntVal & 16)) continue; // ArmorStand.java:631: not a marker
+		if (!E.IsLiving() && !Ty.EndsWith(TEXT("_boat")) && !Ty.EndsWith(TEXT("_raft")) && !Ty.EndsWith(TEXT("minecart")) && Ty != TEXT("end_crystal") && Ty != TEXT("falling_block") && Ty != TEXT("tnt")) continue;
+		if (Ty == TEXT("armor_stand")) if (const FMCMetaValue* F = E.Metadata.Find(MCKey::ArmorStand::DATA_CLIENT_FLAGS); F && (F->IntVal & 16)) continue;
 		FVector Lo, Hi; if (!MCEntity_WorldBox(E, Lo, Hi)) { const FVector2f Sz = MCEntity_Box(E); Lo = FVector(At.X - Sz.X * 0.5, At.Y, At.Z - Sz.X * 0.5); Hi = FVector(At.X + Sz.X * 0.5, At.Y + Sz.Y, At.Z + Sz.X * 0.5); }
 		if (Meets(FBox3d(Lo, Hi))) return false;
 	}
@@ -777,13 +773,13 @@ uint32 MCPlace_StateOf(const FString& Name, const TMap<FString, FString>& Props)
 bool MCPlace_Predict(const UMCConnection& C, const UMCWorldManager* WM, const FMCBlockHit& Hit, const FString& Item, int32 Hand, FMCPlaced& Out)
 {
 	FMCPlaceTry T; T.World = MCBlockRules::World(C, WM); T.Clicked = FIntVector(Hit.PosX, Hit.PosY, Hit.PosZ); T.Face = Hit.Face; T.At = FVector((double)Hit.PosX + Hit.CursorX, (double)Hit.PosY + Hit.CursorY, (double)Hit.PosZ + Hit.CursorZ); T.bInside = Hit.bInside;
-	T.Item = Item; T.Yaw = GMCPlayer.YRot; T.Pitch = GMCPlayer.XRot; T.bSneaking = GMCPlayer.bCrouching; T.bGameMaster = C.IsInstabuild() && C.IsGameMaster(); // Player.canUseGameMasterBlocks
+	T.Item = Item; T.Yaw = GMCPlayer.YRot; T.Pitch = GMCPlayer.XRot; T.bSneaking = GMCPlayer.bCrouching; T.bGameMaster = C.IsInstabuild() && C.IsGameMaster();
 	T.bCreakingActive = FMCEnvironment::Get().Float(TEXT("minecraft:gameplay/creaking_active")) > 0.0f; T.InBorder = [](const FIntVector& P) { return MCAct_WithinBorder(P.X, P.Y, P.Z); };
 	static const int32 Comp = [] { for (int32 i = 0; i < (int32)MCItemIcons::GCompTypeCount; ++i) if (FCStringAnsi::Strcmp(MCItemIcons::GCompTypes[i].Name, "block_state") == 0) return i; return -1; }(); TArray<uint8> Bytes; bool bGone = false;
 	if (const TArray<uint8>& Patch = MCHandItem(Hand).Ext.Patch; Patch.Num() && Comp >= 0 && MCMenu_PatchValue(Patch, Comp, Bytes, bGone) && !bGone) { FMCReader R(Bytes.GetData(), Bytes.Num()); for (int32 n = R.ReadVarInt(); n > 0 && n < 64; --n) { const FString K = R.ReadUtf(); T.StateTag.Add(K, R.ReadUtf()); } } // BlockItemStateProperties.STREAM_CODEC
-	T.Free = [&C](uint32 State, const FIntVector& P) // CollisionGetter.isUnobstructed
+	T.Free = [&C](uint32 State, const FIntVector& P)
 	{
-		const FString& N = PlB(State).Name; if (N == TEXT("scaffolding") || N == TEXT("powder_snow") || PlShape(State).IsEmpty()) return true; // no shape for CollisionContext.placementContext
+		const FString& N = PlB(State).Name; if (N == TEXT("scaffolding") || N == TEXT("powder_snow") || PlShape(State).IsEmpty()) return true;
 		return MCPl_NobodyIn(C, P, [&](const FBox3d& B) { const FBox3d In(B.Min + 1.0e-7, B.Max - 1.0e-7); return In.Min.X < In.Max.X && In.Min.Y < In.Max.Y && In.Min.Z < In.Max.Z && MCAct_CollidesWithState(State, P, In); });
 	};
 	return MCPlace_Compute(T, Out);

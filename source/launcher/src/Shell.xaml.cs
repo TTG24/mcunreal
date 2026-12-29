@@ -50,7 +50,7 @@ partial class Shell : UserControl
         main = null; Main.Tag = "busy"; Main.IsEnabled = true; Main.IsHitTestVisible = false; Main.Cursor = Cursors.Arrow; Words.FontSize = 19; Words.Text = WordsLight.Text = words; System.Windows.Automation.AutomationProperties.SetName(Main, words);
         CompositionTarget.Rendering -= Sweep; if (part >= 0) { shown = 0; SetFill(part); } else if (still) { shown = 0; SetFill(0); } else { shown = 0; CompositionTarget.Rendering += Sweep; }
     }
-    void StatusSay(string text, string linkText = null, Action go = null) { Status.Text = text; Status.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible; link = go; StatusLink.Content = linkText; StatusLink.Visibility = go == null ? Visibility.Collapsed : Visibility.Visible; StatusLink.Margin = new Thickness(text == "" ? 0 : 8, 0, 0, 0); }
+    void StatusSay(string text, string linkText = null, Action go = null) { text = text.ReplaceLineEndings(" ").Replace("  ", " "); Status.Text = text; Status.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible; link = go; StatusLink.Content = linkText; StatusLink.Visibility = go == null ? Visibility.Collapsed : Visibility.Visible; StatusLink.Margin = new Thickness(text == "" ? 0 : 8, 0, 0, 0); }
     void ShowWho(Player p) { who = p; Who.Visibility = p == null ? Visibility.Collapsed : Visibility.Visible; Leave.Visibility = Who.Visibility; if (p == null) return; WhoName.Text = p.Name; WhoNote.Text = p.Over ? "Sign-in has run out" : "Owns Minecraft: Java Edition"; HeadBox.Background = Head(); }
     static Brush Head()
     {

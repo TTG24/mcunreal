@@ -1,9 +1,4 @@
-// MCFriendsScreen.h: the friends overlay. Port of CL/gui/screens/friends/FriendsOverlayScreen.java (FOS), FriendsTab.java (FT), PendingTab.java (PT),
-// AbstractFriendsTab.java (AFT), AddFriendWidget.java (AFW), FriendEntry.java (FE), IncomingEntry.java (IE), OutgoingEntry.java (OE),
-// AbstractFriendsEntryContainerWidget.java (AFE), FriendsListFilter.java (FLF), FriendsListOrder.java (FLO), FriendsOverlayTabButton.java (FOTB),
-// PlayerProfileWidget.java (PPW), PresenceStatusWidget.java (PSW) over the state in Net/MCFriendsService.h.
-// Open() is what the Friends buttons and the key do: with the friends list turned off the question of OnlineOptionsScreen.confirmFriendsListEnabled comes
-// first. While bOpen this is the open screen, together with the pages it opens itself (the question, the player options, the link page).
+// The list of friends, requests to answer, and people who were blocked.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,11 +14,11 @@ struct FMCFriendsScreen
 	int32 Page = PAGE_FRIENDS;
 	TFunction<void()> OnClose;                   // onClose -> setScreen(backgroundScreen) (FOS:212-214)
 
-	void Open();                                 // confirmFriendsListEnabled (OnlineOptionsScreen.java:44-66), then init (FOS:94-116)
+	void Open();
 	bool CoversBackground() const { return Confirm.bOpen || Options.bOpen || Link.bOpen; } // one of the own pages is the open screen: it paints its own background
 	void Draw(FMCGuiList& L, int32 ScreenW, int32 ScreenH, int32 Mx, int32 My, double NowMs);
 	bool Click(double Mx, double My, int32 Button); // mouseClicked (FOS:193-204)
-	void Wheel(double ScrollY);                  // mouseScrolled (AbstractScrollArea.java:28-35), rate 10
+	void Wheel(double ScrollY);
 	bool Key(int32 Vk, bool bShift, bool bCtrl); // the codes of KeyEvent, or 41 / 40 for Escape / Enter
 	void Char(TCHAR C);
 	void Drag(double Mx, double My, double DY);  // only the report screens over the player options are dragged
@@ -51,10 +46,10 @@ private:
 	TArray<FHit> Hits; int32 FocusCode = -1; FGuid FocusId; bool bKeyboard = false; // the widgets of the last Draw; the focused one
 
 	void Init();                                 // new FriendsOverlayScreen + init
-	void Refresh();                              // refreshLists (FOS:216-249) + populateLists (:305-363)
+	void Refresh();
 	void SetFilter(int32 Tab, const FString& Value); // FLF.updateSearchFilter
 	void AddChanged();                           // the responder of the edit box (AFW:58-62)
-	void SendRequest();                          // AFW.sendFriendRequest (:142-163)
+	void SendRequest();
 	void Press(const FHit& H);
 	void SetPage(int32 P);
 	void Focus(int32 Code, const FGuid& Id);

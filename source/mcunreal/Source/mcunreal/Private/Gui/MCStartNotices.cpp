@@ -22,7 +22,6 @@
 
 static const TCHAR* const GMCSNHelp = TEXT("https://aka.ms/mcjavamoderation"); // CommonLinks.SUSPENSION_HELP
 
-// ---------- the answers (UserApiService.fetchProperties, MinecraftSessionService.fetchProfile) ----------
 static bool GMCSNServers = true, GMCSNRealms = true, GMCSNBanned = false, GMCSNNameBan = false, GMCSNSkinBan = false, GMCSNBegun = false, GMCSNShown = false; // without an answer: OFFLINE_PROPERTIES, everything allowed
 static FMCBanDetails GMCSNBan; static FString GMCSNName; static int32 GMCSNWaiting = 0;
 
@@ -65,7 +64,7 @@ bool MCStartNotices_Pending() { return GMCSNWaiting > 0; }
 
 FString MCStartNotices_MultiplayerDisabledKey()
 {
-	if (GMCSNServers && !GMCSNBanned && !GMCSNNameBan) return FString(); // Minecraft.allowsMultiplayer
+	if (GMCSNServers && !GMCSNBanned && !GMCSNNameBan) return FString();
 	if (GMCSNNameBan) return TEXT("title.multiplayer.disabled.banned.name");
 	return GMCSNBanned ? (GMCSNBan.bTemporary ? TEXT("title.multiplayer.disabled.banned.temporary") : TEXT("title.multiplayer.disabled.banned.permanent")) : TEXT("title.multiplayer.disabled");
 }
@@ -77,7 +76,7 @@ static FMCConfirmLinkScreen GMCSNLink; static int32 GMCSNAnswer = INDEX_NONE;
 static int32 GMCSNW = 427, GMCSNH = 240;
 
 static FMCTextRun MCSN_Bold() { FMCTextRun R; R.bBold = true; return R; }
-static FMCRichText MCSN_Reason(const FMCBanDetails& B) // getBanReasonText, BanReason.byId
+static FMCRichText MCSN_Reason(const FMCBanDetails& B)
 {
 	bool bNumeric = !B.Reason.IsEmpty(); for (const TCHAR C : B.Reason) bNumeric &= FChar::IsDigit(C); if (!bNumeric) return MCRichArgs(TEXT("gui.banned.description.unknownreason"), {});
 	const int32 Id = FCString::Atoi(*B.Reason); const TCHAR* Name = nullptr;
@@ -104,12 +103,12 @@ static void MCSN_OpenNext()
 	if (Kind == 0) { C.Title = MCRichArgs(GMCSNBan.bTemporary ? TEXT("gui.banned.title.temporary") : TEXT("gui.banned.title.permanent"), {}, MCSN_Bold()); C.Message = MCRichArgs(TEXT("gui.banned.description"), { MCSN_Reason(GMCSNBan), MCSN_Status(GMCSNBan), Link }); }
 	else if (Kind == 1) { FMCRichText N = MCPlainText(GMCSNName); for (FMCTextRun& R : N) { R.bHasColor = true; R.Color = 0xFFFF55; } C.Title = MCRichArgs(TEXT("gui.banned.name.title"), {}, MCSN_Bold()); C.Message = MCRichArgs(TEXT("gui.banned.name.description"), { N, Link }); }
 	else { C.Title = MCRichArgs(TEXT("gui.banned.skin.title"), {}, MCSN_Bold()); C.Message = MCRichArgs(TEXT("gui.banned.skin.description"), { Link }); }
-	C.NoText = C.NoButton.Text = MCPlainText(MCLang(TEXT("gui.acknowledge"))); C.OnOpen = [] { GMCSNAnswer = 1; }; C.OnCopy = C.OnNo = [] { GMCSNAnswer = 0; };
+	C.NoText = MCPlainText(MCLang(TEXT("gui.acknowledge"))); C.OnOpen = [] { GMCSNAnswer = 1; }; C.OnCopy = C.OnNo = [] { GMCSNAnswer = 0; };
 }
 
 // ---------- UnsupportedGraphicsWarningScreen ----------
 static bool GMCSNGpuShow = false, GMCSNGpuDismissed = false, GMCSNGpuOpen = false; static TFunction<void(bool)> GMCSNGpuDone; static FMCFocusNav GMCSNGpuNav; static bool GMCSNGpuKeyboard = false;
-static const TArray<TPair<FString, FString>>& MCSN_GpuWarnings() // Preparations.apply: renderer, version, vendor
+static const TArray<TPair<FString, FString>>& MCSN_GpuWarnings()
 {
 	static TArray<TPair<FString, FString>> W; static bool bRead = false; if (bRead) return W; bRead = true;
 	if (!GDynamicRHI || FCString::Strcmp(GDynamicRHI->GetName(), TEXT("OpenGL")) != 0) return W; // deviceInfo.backendName()

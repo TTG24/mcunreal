@@ -24,11 +24,11 @@ void MCOwnCrash_Watch(FMCDisconnectScreen& Page, bool bJustLost)
 	if (!bThrown && !(bEnded && Code != 0)) { if (bEnded || Now - Since > 60.0) bWatch = false; return; } // it ended as asked, or it is alive and only the connection is gone: Java's page as it is
 	if (!bTold)
 	{
-		bTold = true; FString Report, What; const FString Said = TEXT("This crash report has been saved to: "); // MinecraftServer.java:776
+		bTold = true; FString Report, What; const FString Said = TEXT("This crash report has been saved to: ");
 		if (const int32 At = Log.Find(Said, ESearchCase::CaseSensitive, ESearchDir::FromEnd); At != INDEX_NONE) { Report = Log.Mid(At + Said.Len()); int32 End = 0; if (Report.FindChar(TEXT('\n'), End)) Report.LeftInline(End); Report.TrimStartAndEndInline(); }
 		FString Text; TArray<FString> Lines; if (!Report.IsEmpty() && FFileHelper::LoadFileToString(Text, *Report)) Text.ParseIntoArrayLines(Lines, false);
 		for (int32 i = 0; i < Lines.Num(); ++i) if (Lines[i].StartsWith(TEXT("Description: "))) { What = Lines[i].Mid(13); for (++i; i < Lines.Num(); ++i) if (!Lines[i].TrimStartAndEnd().IsEmpty()) { What += TEXT("\n") + Lines[i].TrimStartAndEnd().Left(300); break; } break; }
-		if (Report.IsEmpty()) // it was ended from outside or fell without a word: the report is ours (Minecraft.saveReport, :998-1024)
+		if (Report.IsEmpty())
 		{
 			const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::GetPath(Path) / TEXT("crash-reports")); Report = Dir / FString::Printf(TEXT("crash-%s-client.txt"), *FDateTime::Now().ToString(TEXT("%Y-%m-%d_%H.%M.%S"))); IFileManager::Get().MakeDirectory(*Dir, true);
 			What = FString::Printf(TEXT("The program of the server ended with code %d"), Code);
@@ -39,7 +39,7 @@ void MCOwnCrash_Watch(FMCDisconnectScreen& Page, bool bJustLost)
 		Page.ReportDir = Report.IsEmpty() ? FString() : FPaths::GetPath(Report); Page.Reason = MCPlainText(What);
 		UE_LOG(LogMCUnreal, Error, TEXT("OWNCRASH: %s; ended %d with code %d, report %s"), *What.Replace(TEXT("\n"), TEXT(" / ")), bEnded, Code, *Report);
 	}
-	if (!bEnded) return; bWatch = false; // MinecraftServer.stopServer has saved the world by now, or never will
-	const bool bSaved = bThrown && Log.Contains(TEXT("The world is saved"), ESearchCase::CaseSensitive) && !Log.Contains(TEXT("Exception stopping the server"), ESearchCase::CaseSensitive); /* OwnServer.onServerExit */ FString R; for (const FMCTextRun& T : Page.Reason) R += T.Text;
+	if (!bEnded) return; bWatch = false;
+	const bool bSaved = bThrown && Log.Contains(TEXT("The world is saved"), ESearchCase::CaseSensitive) && !Log.Contains(TEXT("Exception stopping the server"), ESearchCase::CaseSensitive); FString R; for (const FMCTextRun& T : Page.Reason) R += T.Text;
 	Page.Reason = MCPlainText(R + (bSaved ? TEXT("\n\nYour world was saved.") : TEXT("\n\nYour world is as it was at the last automatic save."))); UE_LOG(LogMCUnreal, Log, TEXT("OWNCRASH: saved %d"), bSaved);
 }

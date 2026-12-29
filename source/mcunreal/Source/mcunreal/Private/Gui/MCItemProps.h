@@ -1,4 +1,4 @@
-// Fixed properties of the items from Items.java (Generated/MCItemProps.generated.inl, made by tools_gen/gen_item_props.py), by item id.
+// Facts about items that the menus need: how many fit together, what is left over after crafting.
 #pragma once
 #include "CoreMinimal.h"
 

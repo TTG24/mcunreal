@@ -38,7 +38,7 @@ static uint32 GHue = 0; // the realistic look: colour of the block light where t
 static uint32 PackLight(const FVector2D& L) { return (uint32)FMath::Clamp(FMath::RoundToInt32(L.X), 0, 255) | (uint32)FMath::Clamp(FMath::RoundToInt32(L.Y), 0, 255) << 8; }
 static uint32 PackColor(const FColor& C) { return (uint32)C.R | (uint32)C.G << 8 | (uint32)C.B << 16 | (uint32)C.A << 24; }
 
-static FMCGpuModelFrame& Frame(int32 Layer) // the origin stays near what is drawn, so that the card's floats are exact
+static FMCGpuModelFrame& Frame(int32 Layer)
 {
 	FMCGpuModelFrame& GFrame = GFrames[Layer]; if (!bGOpen[Layer]) { bGOpen[Layer] = true; const UWorld* W = GWorld; const APlayerController* PC = W ? W->GetFirstPlayerController() : nullptr; const FVector Cam = PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector; GFrame.Origin = FVector(FMath::RoundToDouble(Cam.X / 25600.0), FMath::RoundToDouble(Cam.Y / 25600.0), FMath::RoundToDouble(Cam.Z / 25600.0)) * 25600.0; }
 	return GFrame;

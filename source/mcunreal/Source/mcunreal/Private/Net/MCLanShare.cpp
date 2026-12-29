@@ -1,6 +1,3 @@
-// Q389: LAN publish of the own world. The own server does it itself, as IntegratedServer.publishServer does (tools/ownserver); here is only the call. The relay below is for -mcpaper:
-// IntegratedServer.publishServer/unpublishServer (c264 client/server/IntegratedServer.java:269-287, 377-410) and the LanServerPinger broadcast (client/server/LanServerPinger.java) in front of
-// the Paper server, which keeps listening on 127.0.0.1 only.
 #include "Net/MCLanShare.h"
 #include "MCUnreal.h" // LogMCUnreal
 #include "Net/MCServerPacks.h" // MCOwnWorldPort
@@ -44,7 +41,7 @@ FString MCLocalConsole(int32 Port, const char* Password, const char* Command)
 	const SOCKET S = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (S == INVALID_SOCKET) return FString();
 	const DWORD Ms = 2000; setsockopt(S, SOL_SOCKET, SO_RCVTIMEO, (const char*)&Ms, sizeof(Ms));
 	const sockaddr_in A = MCLocalAddr(Port); FString Answer;
-	auto Ask = [S](int32 Type, const char* Text, FString& Out) // RconClient.java: length, id, type, text, two zeros; an id of -1 = refused
+	auto Ask = [S](int32 Type, const char* Text, FString& Out)
 	{
 		const int32 N = FCStringAnsi::Strlen(Text), Head[3] = { N + 10, 7, Type };
 		TArray<uint8> B; B.Append((const uint8*)Head, 12); B.Append((const uint8*)Text, N); B.AddZeroed(2);
@@ -66,14 +63,12 @@ FString MCLocalConsole(int32 Port, const char* Password, const char* Command)
 
 FMCLanShare::~FMCLanShare() { Stop(); }
 
-// startTcpServerListener(null, port) (IntegratedServer.java:274) + the pinger' LanServerPinger.java:31
-// Both non blocking (FIONBIO, the MCTransport.cpp:79-81 pattern); the Run loop decides when to accept/recv/send via select.
 bool FMCLanShare::FThread::Open(const int32 PortIn)
 {
 	WSADATA WsaData;
 	WSAStartup(MAKEWORD(2, 2), &WsaData); // FMCTransport.cpp:12-13 pattern; harmless when already up
 	ListenSock = (uint64)socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (ListenSock == (uint64)INVALID_SOCKET) return false; // IOException -> publishServer false (IntegratedServer.java:281-283)
+	if (ListenSock == (uint64)INVALID_SOCKET) return false;
 	sockaddr_in ListenAddr = {};
 	ListenAddr.sin_family = AF_INET;
 	ListenAddr.sin_addr.s_addr = INADDR_ANY; // startTcpServerListener(null, ...): all addresses
@@ -86,7 +81,7 @@ bool FMCLanShare::FThread::Open(const int32 PortIn)
 	}
 	u_long NonBlocking = 1;
 	ioctlsocket((SOCKET)ListenSock, FIONBIO, &NonBlocking);
-	PingSock = (uint64)socket(AF_INET, SOCK_DGRAM, 0); // LanServerPinger.java:31
+	PingSock = (uint64)socket(AF_INET, SOCK_DGRAM, 0);
 	if (PingSock == (uint64)INVALID_SOCKET)
 	{
 		closesocket((SOCKET)ListenSock);
@@ -97,7 +92,6 @@ bool FMCLanShare::FThread::Open(const int32 PortIn)
 	return true;
 }
 
-// stopTcpServerListener (IntegratedServer.java:399) + every relay pair: both sides closed (the card). Runs on the thread's exit.
 void FMCLanShare::FThread::CloseAll()
 {
 	for (FMCRelayConn& C : Conns)
@@ -114,22 +108,19 @@ void FMCLanShare::FThread::CloseAll()
 
 uint32 FMCLanShare::FThread::Run()
 {
-	// createPingString (LanServerPinger.java:62-64): "[MOTD]" + motd + "[/MOTD][AD]" + address + "[/AD]"; the address is
-	// Integer.toString(port) (IntegratedServer.java:277), the motd the server's (server.properties has no motd key,
-	// MCMainMenu.cpp:1788-1789, so Paper's default "A Minecraft Server", DedicatedServerProperties.java:61).
 	const FString PingText = FString::Printf(TEXT("[MOTD]%s[/MOTD][AD]%d[/AD]"), *Owner.Motd, Owner.Port);
-	FTCHARToUTF8 PingConv(*PingText); // pingString.getBytes(StandardCharsets.UTF_8) (LanServerPinger.java:37)
+	FTCHARToUTF8 PingConv(*PingText);
 	TArray<uint8> PingBytes;
 	PingBytes.Append((const uint8*)PingConv.Get(), PingConv.Length());
 	while (!bStop)
 	{
-		const int64 NowMs = (int64)(FPlatformTime::Seconds() * 1000.0); // Util.getMillis equivalent (MCLanFinder.cpp:107 pattern)
-		if (PingSock && NowMs - LastPingMs >= 1500) // send, then sleep 1500 (LanServerPinger.java:39-53, PING_INTERVAL :19)
+		const int64 NowMs = (int64)(FPlatformTime::Seconds() * 1000.0);
+		if (PingSock && NowMs - LastPingMs >= 1500)
 		{
 			sockaddr_in Group = {};
 			Group.sin_family = AF_INET;
-			Group.sin_addr.s_addr = inet_addr("224.0.2.60"); // MULTICAST_GROUP (LanServerPinger.java:17,41-42)
-			Group.sin_port = htons(4445);                    // PING_PORT (LanServerPinger.java:18,42)
+			Group.sin_addr.s_addr = inet_addr("224.0.2.60");
+			Group.sin_port = htons(4445);
 			sendto((SOCKET)PingSock, (const char*)PingBytes.GetData(), PingBytes.Num(), 0, (const sockaddr*)&Group, sizeof(Group));
 			LastPingMs = NowMs;
 		}
@@ -250,16 +241,16 @@ uint32 FMCLanShare::FThread::Run()
 
 bool FMCLanShare::Start(const int32 PortIn, const FString& MotdIn)
 {
-	if (bIsOpen) return false; // publishServer: scope != OFF && !isPublished (IntegratedServer.java:270,284-286)
+	if (bIsOpen) return false;
 	if (!MCOwnServer::IsPaper()) // the server listens and calls for itself; it knows its own motd
 	{
 		if (!MCOwnServer::Call(FString::Printf(TEXT("@publish %d"), PortIn)).StartsWith(TEXT("published "))) return false;
 		bIsOpen = true; Port = PortIn; return true;
 	}
-	Port = PortIn;             // publishedPort = port (:276)
+	Port = PortIn;
 	Motd = MotdIn;
 	Thread = MakeUnique<FThread>(*this);
-	if (!Thread->Open(PortIn)) // IOException -> false (:281-283)
+	if (!Thread->Open(PortIn))
 	{
 		Thread.Reset();
 		Port = -1;
@@ -286,6 +277,6 @@ void FMCLanShare::Stop()
 		ThreadHandle.Reset();
 		Thread.Reset();
 	}
-	bIsOpen = false; // teardownPublishedState (IntegratedServer.java:377-381)
-	Port = -1;       // publishedPort = -1 (:379)
+	bIsOpen = false;
+	Port = -1;
 }

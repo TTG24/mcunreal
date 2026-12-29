@@ -12,14 +12,13 @@ struct FMCPackLanguage { FString Code, Name, Region; bool bRightToLeft = false; 
 struct FMCPackFiles // one open pack. Files: "assets/..." with the overlays for this version already laid over
 {
 	FString Name; TMap<FString, TArray<uint8>> Files; TArray<TPair<FString, FString>> Filter; TArray<FMCPackLanguage> Languages;
-	bool bMeta = false, bFits = false; // pack.mcmeta can be read (Pack.readPackMetadata), and names this version
+	bool bMeta = false, bFits = false;
 };
 using FMCPackStack = TArray<TSharedPtr<const FMCPackFiles>>; // lowest first
 
 const FMCPackStack& MCPacks_Open();      // the packs whose files are in use now (game thread)
-TArray<FMCPackLanguage> MCPacks_Languages(); // languages the packs define, the lowest pack's definition first (LanguageManager.extractLanguages)
+TArray<FMCPackLanguage> MCPacks_Languages();
 int32 MCPacks_Version();                 // counts every finished reload; caches of pack files compare it
-// ResourceManager.getResource("minecraft:texts/splashes.txt"): the highest pack's file. False = no pack has it, the game's own counts.
 bool MCPackRes_Get(const FString& Id, TArray<uint8>& Out);
 // getResourceStack: every pack's version of the file, lowest pack first.
 TArray<TArray<uint8>> MCPackRes_Stack(const FString& Id);
@@ -41,4 +40,4 @@ void MCPack_MissingPicture(FMCGPackTexture& Out); // MissingTextureAtlasSprite
 void MCPackSheets_Created(const TCHAR* Tag, UTexture2D* Tex);
 void MCPackSheets_Refill();
 bool MCPackRes_ColorMaps(TArray<uint8>& Maps); // colormap/grass, foliage and dry_foliage of the packs over 3 * 65536 RGB pixels
-bool MCPackRes_Clouds(int32& W, int32& H, TArray<bool>& Cells); // environment/clouds.png of a pack: which cells hold a cloud (CloudRenderer.prepare)
+bool MCPackRes_Clouds(int32& W, int32& H, TArray<bool>& Cells);

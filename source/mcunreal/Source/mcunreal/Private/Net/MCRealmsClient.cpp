@@ -1,4 +1,3 @@
-// MCRealmsClient.cpp, see MCRealmsClient.h. RC = RealmsClient.java.
 #include "Net/MCRealmsClient.h"
 #include "Net/MCProtocol.h"
 #include "Containers/Queue.h"
@@ -182,7 +181,7 @@ void FMCRealmsClient::SetBlocked(const TSet<FGuid>& Ids) { FScopeLock S(&GMCReal
 FMCRealmsClientRef FMCRealmsClient::Get()
 {
 	static TSharedPtr<FMCRealmsClient, ESPMode::ThreadSafe> One; const FMCAccount& A = MCAccount(); if (One && One->AccessToken == A.AccessToken && One->Name == A.Name) return One.ToSharedRef(); // a new sign-in gives a new client
-	One = MakeShared<FMCRealmsClient, ESPMode::ThreadSafe>(); One->bSignedIn = A.IsValid(); One->Name = A.Name; One->AccessToken = A.AccessToken; if (One->bSignedIn) One->Sid = TEXT("token:") + A.AccessToken + TEXT(":") + MCRealms_Undashed(A.Id); // User.getSessionId
+	One = MakeShared<FMCRealmsClient, ESPMode::ThreadSafe>(); One->bSignedIn = A.IsValid(); One->Name = A.Name; One->AccessToken = A.AccessToken; if (One->bSignedIn) One->Sid = TEXT("token:") + A.AccessToken + TEXT(":") + MCRealms_Undashed(A.Id);
 	FString H; if (FParse::Value(FCommandLine::Get(), TEXT("-mcrealmshost="), H) && MCRealmsHttp_IsLocal(H)) { H.RemoveFromEnd(TEXT("/")); One->bLocal = true; One->LocalHost = H; }
 	if (!One->bLocal && (FParse::Param(FCommandLine::Get(), TEXT("mcnoinput")) || FParse::Value(FCommandLine::Get(), TEXT("-mcserviceshost="), H) || FParse::Value(FCommandLine::Get(), TEXT("-mcsessionhost="), H))) One->bSignedIn = false; // a test run never sends its token to the real service (as Net/MCFriendsService.cpp)
 	return One.ToSharedRef();
@@ -218,7 +217,7 @@ FString FMCRealmsClient::Execute(FMCRealmsHttp Q, FMCRealmsFail& F, bool bRequir
 	if (!bSignedIn) { FMCRealmsError E; E.Kind = FMCRealmsError::EKind::Authentication; F.Set(E); return FString(); } // no account: the service would answer 401, so nothing is sent
 	Q.Headers.Emplace(TEXT("Cookie"), TEXT("sid=") + Sid + TEXT(";user=") + Name + TEXT(";version=") MC_VERSION_NAME); Q.Headers.Emplace(TEXT("Client-Ref"), MC_VERSION_NAME); Q.Headers.Emplace(TEXT("X-NetworkProtocolVersion"), TEXT("778")); Q.Headers.Emplace(TEXT("Is-Prerelease"), TEXT("false"));
 	const FMCRealmsHttpAnswer A = Q.Send(); const FString RetryAfter = A.Header(TEXT("Retry-After")); if (!A.Code) { F.Set(FMCRealmsError::Custom(500, TEXT("mco.errorMessage.realmsService.connectivity"), { A.Error })); return FString(); }
-	if (A.Code == 503 || A.Code == 277) { F.Set(FMCRealmsError::Custom(A.Code, TEXT("mco.errorMessage.retry")), bRequireOk ? RetryAfter : FString()); F.bRetry = true; const int32 D = RetryAfter.IsNumeric() && !RetryAfter.Contains(TEXT(".")) ? FCString::Atoi(*RetryAfter) : 5; F.DelaySeconds = D >= 0 && D <= 120 ? D : 5; return FString(); } // RetryCallException.java
+	if (A.Code == 503 || A.Code == 277) { F.Set(FMCRealmsError::Custom(A.Code, TEXT("mco.errorMessage.retry")), bRequireOk ? RetryAfter : FString()); F.bRetry = true; const int32 D = RetryAfter.IsNumeric() && !RetryAfter.Contains(TEXT(".")) ? FCString::Atoi(*RetryAfter) : 5; F.DelaySeconds = D >= 0 && D <= 120 ? D : 5; return FString(); }
 	const FString Text = A.Text(); if (A.Code >= 200 && A.Code < 300) return Text; if (bRequireOk) { FMCRealmsError E; E.HttpCode = A.Code; F.Set(E, RetryAfter); return FString(); }
 	if (A.Code == 401) { FMCRealmsError E; E.Kind = FMCRealmsError::EKind::Authentication; E.bMessage = true; E.Message = A.Header(TEXT("WWW-Authenticate")); UE_LOG(LogMCUnreal, Log, TEXT("REALMS: Could not authorize you against Realms server")); F.Set(E); return FString(); }
 	F.Set(A.Header(TEXT("Content-Type")).StartsWith(TEXT("text/html")) ? FMCRealmsError::Html(A.Code, Text) : FMCRealmsError::Parse(A.Code, Text)); return FString();
@@ -330,14 +329,14 @@ FMCRealmsDownloadInfo FMCRealmsClient::RequestDownloadInfo(int64 Id, int32 SlotI
 	}
 	if (const TSharedPtr<FJsonObject> O = MCRealmsJson_Object(Execute(Request(TEXT("GET"), Url(FString::Printf(TEXT("worlds/%lld/slot/%d/download"), Id, SlotId))), F))) { MCRealmsJson_Str(*O, TEXT("downloadLink"), D.Link); MCRealmsJson_Str(*O, TEXT("resourcePackUrl"), D.PackUrl); MCRealmsJson_Str(*O, TEXT("resourcePackHash"), D.PackHash); } return D;
 }
-static TMap<int64, FString> GMCRealmsTokens; static FCriticalSection GMCRealmsTokensLock; // UploadTokenCache.java
+static TMap<int64, FString> GMCRealmsTokens; static FCriticalSection GMCRealmsTokensLock;
 void FMCRealmsClient::ForgetUploadToken(int64 Id) { FScopeLock S(&GMCRealmsTokensLock); GMCRealmsTokens.Remove(Id); }
 FMCRealmsUploadInfo FMCRealmsClient::RequestUploadInfo(int64 Id, FMCRealmsFail& F)
 {
 	TMap<int64, FString>& Tokens = GMCRealmsTokens; FCriticalSection& Lock = GMCRealmsTokensLock; FString Old; { FScopeLock S(&Lock); if (const FString* T = Tokens.Find(Id)) Old = *T; }
 	const FString B = MCRealmsJson_Write([&](FMCRealmsWriter& W) { W.WriteObjectStart(); if (!Old.IsEmpty()) W.WriteValue(TEXT("token"), Old); W.WriteObjectEnd(); }); FMCRealmsUploadInfo U; const TSharedPtr<FJsonObject> O = MCRealmsJson_Object(Execute(Request(TEXT("PUT"), Url(FString::Printf(TEXT("worlds/%lld/backups/upload"), Id)), &B), F));
 	FString E; if (!O || !MCRealmsJson_Str(*O, TEXT("uploadEndpoint"), E)) return U; const int32 Port = (int32)MCRealmsJson_Long(*O, TEXT("port"), -1);
-	int32 Colon = 0; while (Colon < E.Len() && (FChar::IsAlnum(E[Colon]) || E[Colon] == '-' || E[Colon] == '+' || E[Colon] == '.')) ++Colon; if (!(Colon >= 2 && Colon < E.Len() && E[Colon] == ':' && FChar::IsAlpha(E[0]))) E = TEXT("http://") + E; // UploadInfo.assembleUri
+	int32 Colon = 0; while (Colon < E.Len() && (FChar::IsAlnum(E[Colon]) || E[Colon] == '-' || E[Colon] == '+' || E[Colon] == '.')) ++Colon; if (!(Colon >= 2 && Colon < E.Len() && E[Colon] == ':' && FChar::IsAlpha(E[0]))) E = TEXT("http://") + E;
 	FString Scheme, Rest; E.Split(TEXT("://"), &Scheme, &Rest); int32 Slash = INDEX_NONE; Rest.FindChar('/', Slash); FString Host = Slash == INDEX_NONE ? Rest : Rest.Left(Slash); const FString Path = Slash == INDEX_NONE ? FString() : Rest.Mid(Slash); int32 At = INDEX_NONE, Own = -1; if (Host.FindLastChar(':', At) && Host.Mid(At + 1).IsNumeric()) { Own = FCString::Atoi(*Host.Mid(At + 1)); Host = Host.Left(At); } if (Host.IsEmpty()) return U;
 	U.bValid = true; U.Endpoint = FString::Printf(TEXT("%s://%s:%d%s"), *Scheme, *Host, Port != -1 ? Port : Own != -1 ? Own : 8080, *Path); U.bWorldClosed = MCRealmsJson_Bool(*O, TEXT("worldClosed"), false); U.bToken = MCRealmsJson_Str(*O, TEXT("token"), U.Token); { FScopeLock S(&Lock); if (U.bToken) Tokens.Add(Id, U.Token); else Tokens.Remove(Id); } return U;
 }
@@ -357,7 +356,6 @@ void MCRealms_Post(TUniqueFunction<void()> Answer) { GMCRealmsAnswers.Enqueue(Mo
 void MCRealms_Answers() { TUniqueFunction<void()> A; while (GMCRealmsAnswers.Dequeue(A)) A(); }
 double MCRealms_NowMs() { return FPlatformTime::Seconds() * 1000.0; }
 
-// ---- RealmsAvailability.java ----
 TSharedRef<FMCRealmsAvailability> MCRealmsAvailability_Get()
 {
 	static TSharedPtr<FMCRealmsAvailability> Future; static FString For; const FString Now = MCAccount().AccessToken; if (Future && For == Now && !(Future->bDone && Future->Type == FMCRealmsAvailability::EType::UnexpectedError)) return Future.ToSharedRef();
@@ -380,7 +378,6 @@ FMCRealmsData& FMCRealmsData::Get()
 	D.Notifications.Period = 300000; D.Notifications.Updater = [](FMCRealmsClient& C, FMCRealmsFail& F) { return C.GetNotifications(F); }; D.OnlinePlayers.Period = 10000; D.OnlinePlayers.Updater = [](FMCRealmsClient& C, FMCRealmsFail& F) { return C.GetLiveStats(F); }; return D;
 }
 
-// ---- Ping.java: five connections to port 80 of each region's address, a failed one counts 700 ms ----
 static int32 MCRealms_PingHost(const TCHAR* Host)
 {
 	ISocketSubsystem* const SS = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM); double Sum = 0; for (int32 i = 0; i < 5; ++i)

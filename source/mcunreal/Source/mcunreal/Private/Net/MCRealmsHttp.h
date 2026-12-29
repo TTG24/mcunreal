@@ -1,12 +1,9 @@
-// MCRealmsHttp.h: the blocking web requests of Realms, for worker threads only (java.net.HttpURLConnection as com/mojang/realmsclient/client/
-// Request.java uses it: separate connect and read limits, no proxy, a request that can be cancelled). Redirects stay on the host that was asked,
-// so that the session headers never reach another one.
+// Asks the service for rented worlds over the web.
 #pragma once
 
 #include "CoreMinimal.h"
 #include <atomic>
 
-// Closes the connection under a running request (Request.cancel, UploadCancellation).
 struct FMCRealmsCancel
 {
 	std::atomic<bool> bCancelled{ false };

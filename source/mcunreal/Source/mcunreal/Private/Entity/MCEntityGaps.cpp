@@ -1,7 +1,5 @@
 #include "Entity/MCEntityGaps.h"
 
-// MCModel_Emit with the two diffuse lights forced to full (Li = 1.0): the BREEZE_WIND pipeline variant uses
-// Lighting.NONE (EntityRenderPipelineVariant.java:263-268), so WindChargeRenderer.java:29's breezeWind submit is unlit.
 static void MCGaps_EmitUnlit(const mcm::ModelPart& P, FMCPose Ps, FMCModelMesh& O)
 {
 	if (!P.visible) return;
@@ -20,18 +18,16 @@ static void MCGaps_EmitUnlit(const mcm::ModelPart& P, FMCPose Ps, FMCModelMesh& 
 
 void MCGaps_WindCharge(const mcm::ModelPart& Root, const FMCPose& P, float AgeInTicks, const FVector2D& Light, FMCItemMeshes& Out)
 {
-	FMCModelMesh& M = Out.FindOrAdd(TEXT("mob/projectiles/wind_charge|t")); // WindChargeModel render type entityTranslucent (WindChargeModel.java:21)
+	FMCModelMesh& M = Out.FindOrAdd(TEXT("mob/projectiles/wind_charge|t"));
 	const int32 N0 = M.UV.Num();
-	MCGaps_EmitUnlit(Root, P, M); while (M.L.Num() < M.P.Num()) M.L.Add(Light); // WindChargeRenderer.java:15,25-33 texture and state.lightCoords (:30)
-	const float UOff = FMath::Fmod(AgeInTicks * 0.03F, 1.0F); // WindChargeRenderer.java:29 xOffset(ageInTicks) % 1.0F, xOffset = t * 0.03 (:37-39)
-	for (int32 i = N0; i < M.UV.Num(); ++i) M.UV[i].X += UOff; // RenderTypes.java:725 OffsetTextureTransform(uOffset, vOffset), vOffset 0.0F (WindChargeRenderer.java:29)
+	MCGaps_EmitUnlit(Root, P, M); while (M.L.Num() < M.P.Num()) M.L.Add(Light);
+	const float UOff = FMath::Fmod(AgeInTicks * 0.03F, 1.0F);
+	for (int32 i = N0; i < M.UV.Num(); ++i) M.UV[i].X += UOff;
 }
 
 void MCGaps_TridentGlint(const mcm::ModelPart& Root, const FMCPose& P, const FVector2D& Light, FMCItemMeshes& Out)
 {
-	// ThrownTridentRenderer.java:32-35: isFoil submits with RenderTypes.entitySolidGlint (solid plus animated glint);
-	// "|g" is this pipeline's additive pass over the picture (MCItemModels.h:12), the closest expressible match.
 	FMCModelMesh& M = Out.FindOrAdd(TEXT("mob/trident/trident|g"));
 	MCModel_Emit(Root, P, FColor::White, 255, 0, M);
-	while (M.L.Num() < M.P.Num()) M.L.Add(Light); // state.lightCoords, same as the solid pass (ThrownTridentRenderer.java:33,37)
+	while (M.L.Num() < M.P.Num()) M.L.Add(Light);
 }

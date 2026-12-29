@@ -187,17 +187,12 @@ Textures/map/decorations/yellow_banner.png
 Textures/map/map_background.png
 Textures/map/map_background_checkerboard.png
 Textures/mcblocks.png
-Textures/mccont2.png
-Textures/mccont3.png
-Textures/mccontainers.png
 Textures/mcdestroy.png
 Textures/mcfont.png
-Textures/mcgui.png
 Textures/mcguiatlas.png
 Textures/mcitems.png
 Textures/mcitemsprites.png
 Textures/mclangeff.png
-Textures/mcmenu.png
 Textures/mcparticles.png
 Textures/mcsky.png
 Textures/mcskyenv.png

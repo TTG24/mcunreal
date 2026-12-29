@@ -138,7 +138,6 @@ def main() -> int:
         # MCEntityActor.cpp:604-608 indexes the .raw bake by raw model-space tex coords
         # (tx=(int)U, ty=(int)V), while vanilla samples UV=U/TexW against the full jar image.
         # Those agree iff bake dims == model tex dims. ghast is the one roster mismatch:
-        # jar ghast.png is 128x64 but GhastModel.java:43 LayerDefinition is 64x32 (scaling 4.5
         # does not change tex dims). Downscale the bake 2x -> resized pixel U == vanilla pixel 2U.
         if name in ("ghast",):
             im = im.resize((64, 32), Image.LANCZOS)

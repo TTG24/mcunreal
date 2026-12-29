@@ -1,5 +1,6 @@
 // MCWorldRepair.cpp, see MCWorldRepair.h.
 #include "Gui/MCWorldRepair.h"
+#include "Gui/MCRichText.h"
 #include "Net/MCProtocol.h"
 #include "Gui/MCMainMenu.h"
 #include "Gui/MCOptimizeWorldScreen.h"
@@ -16,13 +17,6 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
-// ---------------------------------------------------------------------------
-// The helper: tools/ownserver/src/mcunreal/WorldTool.java, part of mcownserver.jar, on Minecraft's own server code. The source below is the same helper for the Paper server
-// (-mcpaper) and goes with it:
-// Java's own WorldUpgrader, FileFixerUpper, LevelStorageSource and WorldLoader, run out of the bundled server's jar.
-// One request on its first input line, answers as "@MC<tab>..." lines; "cancel" or the end of the input cancels. Every request
-// takes the world's session.lock first, so a world that is open anywhere is refused ("ACCESS").
-// ---------------------------------------------------------------------------
 static const ANSICHAR* const GMCWRToolSource =
 	R"JAVA(import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.Lifecycle;
@@ -388,22 +382,7 @@ void MCWorldRepair_Shutdown() // it cancels at the end of its input and leaves t
 // ---------------------------------------------------------------------------
 // Text
 // ---------------------------------------------------------------------------
-FMCRichText MCRichArgs(const TCHAR* Key, const TArray<FMCRichText>& Args, const FMCTextRun& Style)
-{
-	FMCRichText Out; const FString S = MCLang(Key); FString Part; int32 Next = 0;
-	auto Flush = [&] { if (Part.IsEmpty()) return; FMCTextRun R = Style; R.Text = Part; Out.Add(MoveTemp(R)); Part.Reset(); };
-	for (int32 i = 0; i < S.Len(); ++i)
-	{
-		if (S[i] != TEXT('%') || i + 1 >= S.Len()) { Part.AppendChar(S[i]); continue; }
-		if (S[i + 1] == TEXT('%')) { Part.AppendChar(TEXT('%')); ++i; continue; }
-		int32 k = i + 1, N = 0; while (k < S.Len() && FChar::IsDigit(S[k])) N = N * 10 + (S[k++] - TEXT('0'));
-		int32 Arg = INDEX_NONE; if (k == i + 1 && S[k] == TEXT('s')) Arg = Next++; else if (k + 1 < S.Len() && S[k] == TEXT('$') && S[k + 1] == TEXT('s')) { Arg = N - 1; ++k; }
-		if (!Args.IsValidIndex(Arg)) { Part.AppendChar(S[i]); continue; }
-		Flush(); i = k;
-		for (FMCTextRun R : Args[Arg]) { if (!R.bHasColor && Style.bHasColor) { R.bHasColor = true; R.Color = Style.Color; } R.bBold |= Style.bBold; R.bItalic |= Style.bItalic; Out.Add(MoveTemp(R)); } // an argument inherits the style around it
-	}
-	Flush(); return Out;
-}
+FMCRichText MCRichArgs(const TCHAR* Key, const TArray<FMCRichText>& Args, const FMCTextRun& Style) { return MCText_Fill(MCLang(Key), Args, Style); }
 static FMCRichText MCWR_Colored(const FString& S, int32 Rgb) { FMCRichText R = MCPlainText(S); for (FMCTextRun& T : R) { T.bHasColor = true; T.Color = Rgb & 0xFFFFFF; } return R; }
 static FMCRichText MCWR_Key(const TCHAR* Key) { return MCPlainText(MCLang(Key)); }
 static FMCRichText MCWR_Num(const TCHAR* Key, int64 N) { return MCRichArgs(Key, { MCPlainText(LexToString(N)) }); }
@@ -413,8 +392,8 @@ static const TCHAR* const GMCWRBugs = MC_PUBLIC ? TEXT("https://mcunreal.sommnas
 static const TCHAR* const GMCWRSymlinks = TEXT("https://aka.ms/MinecraftSymLinks");  // CommonLinks.SYMLINK_HELP
 
 static void MCWR_Toast(int32 Id, const FMCRichText& Title, const FMCRichText& Text) { GMCHud.Toasts.AddSystemToast(Id, Title, Text, -1); }
-void MCWorldRepair_AccessFailure(const FString& Folder) { MCWR_Toast(MCToastId::WorldAccessFailure, MCWR_Key(TEXT("selectWorld.access_failure")), MCPlainText(Folder)); } // SystemToast.onWorldAccessFailure
-void MCWorldRepair_DeleteFailure(const FString& Folder) { MCWR_Toast(MCToastId::WorldAccessFailure, MCWR_Key(TEXT("selectWorld.delete_failure")), MCPlainText(Folder)); } // SystemToast.onWorldDeleteFailure
+void MCWorldRepair_AccessFailure(const FString& Folder) { MCWR_Toast(MCToastId::WorldAccessFailure, MCWR_Key(TEXT("selectWorld.access_failure")), MCPlainText(Folder)); }
+void MCWorldRepair_DeleteFailure(const FString& Folder) { MCWR_Toast(MCToastId::WorldAccessFailure, MCWR_Key(TEXT("selectWorld.delete_failure")), MCPlainText(Folder)); }
 
 // ---------------------------------------------------------------------------
 // The screens. One is open at a time; its buttons put a number into Answer and OnAnswer runs after the click has returned,
@@ -440,15 +419,14 @@ static void MCWR_Close() { MCWR_Show(EMCWRPage::None); }
 static void MCWR_ToTitle() { MCWR_Close(); GMCMenuScreen = EMCMenuScreen::Title; } // gui.setScreen(null) without a level
 static void MCWR_ShowMessage(const TCHAR* Key) { GMCWR.Message.Title = MCWR_Key(Key); MCWR_Show(EMCWRPage::Message); }
 
-// Answers: 0 the button (or escape where Java runs the callback), 1 escape = Screen.onClose = the title screen.
 static void MCWR_ShowAlert(const FMCRichText& Title, const FMCRichText& Text, const TCHAR* Ok, bool bEsc, TFunction<void()> Done)
 {
-	FMCAlertScreen& A = GMCWR.Alert; A.Open(GMCWR.W, GMCWR.H); A.bKeyboardNav = false; A.Title = Title; A.Message = Text; A.OkText = A.OkButton.Text = MCWR_Key(Ok); A.bShouldCloseOnEsc = bEsc; A.Callback = [] { GMCWR.Answer = 0; }; A.OnClose = [] { GMCWR.Answer = 1; };
+	FMCAlertScreen& A = GMCWR.Alert; A.Open(GMCWR.W, GMCWR.H); A.bKeyboardNav = false; A.Title = Title; A.Message = Text; A.OkText = MCWR_Key(Ok); A.bShouldCloseOnEsc = bEsc; A.Callback = [] { GMCWR.Answer = 0; }; A.OnClose = [] { GMCWR.Answer = 1; };
 	MCWR_Show(EMCWRPage::Alert, [Done = MoveTemp(Done)](int32 R) { if (R == 0) { MCWR_Close(); Done(); } else MCWR_ToTitle(); });
 }
 void MCWorldRepair_Confirm(const FMCRichText& Title, const FMCRichText& Text, const TCHAR* Yes, const TCHAR* No, TFunction<void(bool)> Done)
 {
-	FMCConfirmScreen& C = GMCWR.Confirm; C.Open(GMCWR.W, GMCWR.H); C.bKeyboardNav = false; C.bInWorld = false; C.Title = Title; C.Message = Text; C.YesText = C.YesButton.Text = MCWR_Key(Yes); C.NoText = C.NoButton.Text = MCWR_Key(No); C.Callback = [](bool b) { GMCWR.Answer = b ? 1 : 0; };
+	FMCConfirmScreen& C = GMCWR.Confirm; C.Open(GMCWR.W, GMCWR.H); C.bKeyboardNav = false; C.bInWorld = false; C.Title = Title; C.Message = Text; C.YesText = MCWR_Key(Yes); C.NoText = MCWR_Key(No); C.Callback = [](bool b) { GMCWR.Answer = b ? 1 : 0; };
 	MCWR_Show(EMCWRPage::Confirm, [Done = MoveTemp(Done)](int32 R) { MCWR_Close(); Done(R == 1); });
 }
 void MCWorldRepair_Notice(const FMCRichText& Title, const FMCRichText& Text, const TCHAR* Ok, TFunction<void()> Done) { MCWR_ShowAlert(Title, Text, Ok, true, MoveTemp(Done)); }
@@ -457,13 +435,13 @@ static void MCWR_ShowBackup(const FMCRichText& Title, const FMCRichText& Text, T
 	FMCBackupConfirmScreen& B = GMCWR.Backup; B.Open(GMCWR.W, GMCWR.H, Title, Text, MCWR_Key(TEXT("selectWorld.backupJoinConfirmButton")), false); B.CancelAction = [] { GMCWR.Answer = 0; }; B.ProceedAction = [](bool bBackup, bool) { GMCWR.Answer = bBackup ? 1 : 2; };
 	MCWR_Show(EMCWRPage::Backup, [Done = MoveTemp(Done)](int32 R) { MCWR_Close(); Done(R); });
 }
-static void MCWR_ShowLink(const TCHAR* Url) // ConfirmLinkScreen.confirmLinkNow(this, uri, true)
+static void MCWR_ShowLink(const TCHAR* Url)
 {
 	FMCConfirmLinkScreen& C = GMCWR.Link; C.Open(GMCWR.W, GMCWR.H, Url, true); C.bKeyboardNav = false; C.OnOpen = [] { GMCWR.Answer = 0; }; C.OnCopy = C.OnNo = [] { GMCWR.Answer = 1; };
 	GMCWR.Under = GMCWR.Page; const TFunction<void(int32)> Back = GMCWR.OnAnswer; const FString U = Url;
 	MCWR_Show(EMCWRPage::Link, [Back, U](int32 R) { if (R == 0) FPlatformProcess::LaunchURL(*U, nullptr, nullptr); MCWR_Show(GMCWR.Under, Back); });
 }
-static void MCWR_ShowSymlinks() // NoticeWithLinkScreen.createWorldSymlinkWarningScreen(() -> setScreen(null))
+static void MCWR_ShowSymlinks()
 {
 	FMCNoticeWithLinkScreen& N = GMCWR.Notice; N.Open(GMCWR.W, GMCWR.H, MCWR_Key(TEXT("symlink_warning.title.world")), MCRichArgs(TEXT("symlink_warning.message.world"), { MCPlainText(GMCWRSymlinks) }), GMCWRSymlinks); N.bKeyboardNav = false;
 	N.OnOpen = [] { FPlatformProcess::LaunchURL(GMCWRSymlinks, nullptr, nullptr); }; N.OnBack = [] { GMCWR.Answer = 0; }; MCWR_Show(EMCWRPage::Notice, [](int32) { MCWR_ToTitle(); });
@@ -476,9 +454,6 @@ static void MCWR_WhenFree(TFunction<void()> Do)
 	GMCWR.Later = MoveTemp(Do); GMCWR.LaterUntil = FPlatformTime::Seconds() + 60.0;
 }
 
-// ---------------------------------------------------------------------------
-// EditWorldScreen.makeBackupAndShowToast (:176-200). LevelStorageAccess.makeWorldBackup writes the zip into backups/.
-// ---------------------------------------------------------------------------
 static bool MCWR_BackupToast(const FString& Folder, const TArray<FString>& F)
 {
 	if (F[0] == TEXT("BACKUP")) { const double Size = F.Num() > 1 ? FCString::Atod(*F[1]) : 0.0; MCWR_Toast(MCToastId::WorldBackup, MCRichArgs(TEXT("selectWorld.edit.backupCreated"), { MCPlainText(Folder) }), MCWR_Num(TEXT("selectWorld.edit.backupSize"), (int64)FMath::CeilToDouble(Size / 1048576.0))); return true; }
@@ -496,9 +471,6 @@ void MCWorldRepair_Backup(const FString& Folder, TFunction<void(bool)> Done)
 	});
 }
 
-// ---------------------------------------------------------------------------
-// OptimizeWorldScreen (:49-163)
-// ---------------------------------------------------------------------------
 static void MCWR_Optimize(const FString& Folder, const FString& Name, bool bErase, const TFunction<void()>& Done)
 {
 	FMCOptimizeWorldScreen& O = GMCWR.Optimize; O.State = FMCOptimizeWorldState(); O.State.Title = MCRichArgs(TEXT("optimizeWorld.title"), { MCPlainText(Name) }); O.State.Status = MCWR_Key(TEXT("optimizeWorld.stage.counting")); O.Open(GMCWR.W, GMCWR.H); O.OnCancel = [](bool) { GMCWR.Answer = 0; };
@@ -506,7 +478,7 @@ static void MCWR_Optimize(const FString& Folder, const FString& Name, bool bEras
 	const TSharedRef<int32> End = MakeShared<int32>(0); // 1 finished, 2 the world could not be loaded, 3 not reachable, 4 not changed from Paper's layout
 	const bool bStarted = MCWR_Run(TEXT("optimize"), Folder, { bErase ? TEXT("1") : TEXT("0") }, [End, Folder](const TArray<FString>& F)
 	{
-		if (F[0] == TEXT("BACKUP")) { MCWR_BackupToast(Folder, F); return; } if (F[0] == TEXT("CONVERTFAILED")) { *End = 4; return; } // PaperWorld.java: before the first change by Minecraft's own code
+		if (F[0] == TEXT("BACKUP")) { MCWR_BackupToast(Folder, F); return; } if (F[0] == TEXT("CONVERTFAILED")) { *End = 4; return; }
 		FMCOptimizeWorldState& S = GMCWR.Optimize.State;
 		if (F[0] == TEXT("OPT") && F.Num() >= 6)
 		{
@@ -514,7 +486,7 @@ static void MCWR_Optimize(const FString& Folder, const FString& Name, bool bEras
 			for (int32 i = 6; i + 1 < F.Num(); i += 2) { FMCOptimizeDimension& D = S.Dimensions.AddDefaulted_GetRef(); D.Id = F[i]; D.Progress = FCString::Atof(*F[i + 1]); }
 		}
 		else if (F[0] == TEXT("OPTIMIZED")) *End = 1; else if (F[0] == TEXT("NOSTEM") || F[0] == TEXT("ERROR")) *End = 2; else if (F[0] == TEXT("ACCESS") || F[0] == TEXT("SYMLINK")) *End = 3;
-	}, [Folder, End, Done] { if (*End == 4) { MCWR_BackupToast(Folder, { TEXT("BACKUPFAILED"), Folder }); MCWR_Close(); Done(); return; } if (*End == 3) MCWorldRepair_AccessFailure(Folder); if (*End == 1 || *End == 3) { MCWR_Close(); Done(); } else MCWR_ToTitle(); }); // OptimizeWorldScreen.create returned null -> setScreen(null)
+	}, [Folder, End, Done] { if (*End == 4) { MCWR_BackupToast(Folder, { TEXT("BACKUPFAILED"), Folder }); MCWR_Close(); Done(); return; } if (*End == 3) MCWorldRepair_AccessFailure(Folder); if (*End == 1 || *End == 3) { MCWR_Close(); Done(); } else MCWR_ToTitle(); });
 	if (!bStarted) { MCWorldRepair_AccessFailure(Folder); MCWR_Close(); Done(); }
 }
 void MCWorldRepair_Optimize(const FString& Folder, const FString& Name, bool bBackup, bool bErase, TFunction<void()> Done)
@@ -523,9 +495,6 @@ void MCWorldRepair_Optimize(const FString& Folder, const FString& Name, bool bBa
 	else { MCWR_ShowMessage(TEXT("selectWorld.data_read")); MCWR_WhenFree([=] { MCWR_Optimize(Folder, Name, bErase, Done); }); }
 }
 
-// ---------------------------------------------------------------------------
-// WorldOpenFlows.openWorld (:240-560)
-// ---------------------------------------------------------------------------
 struct FMCWROpen { FString Folder; TFunction<void(bool)> DoLoad; TFunction<void()> OnCancel; bool bCheckStem = false; };
 static FMCWROpen GMCWROpen;
 static void MCWR_OpenCancel() { MCWR_Close(); const TFunction<void()> F = GMCWROpen.OnCancel; if (F) F(); }
@@ -533,7 +502,7 @@ static void MCWR_OpenRead();
 
 static void MCWR_OpenDiskSpace(bool bSafe) // openWorldCheckDiskSpace; the world's own resource pack (openWorldLoadBundledResourcePack) goes with the connection, Net/MCServerPacks.cpp
 {
-	uint64 Total = 0, Free = 0; const bool bLow = FPlatformMisc::GetDiskTotalAndFreeSpace(MCWR_Base(), Total, Free) && Free < 67108864ull; // LevelStorageAccess.checkForLowDiskSpace
+	uint64 Total = 0, Free = 0; const bool bLow = FPlatformMisc::GetDiskTotalAndFreeSpace(MCWR_Base(), Total, Free) && Free < 67108864ull;
 	auto Go = [bSafe] { MCWR_Close(); const TFunction<void(bool)> F = GMCWROpen.DoLoad; if (F) F(bSafe); };
 	if (!bLow) { Go(); return; }
 	MCWorldRepair_Confirm(MCWR_Colored(MCLang(TEXT("selectWorld.warning.lowDiskSpace.title")), GMCWRRed), MCWR_Key(TEXT("selectWorld.warning.lowDiskSpace.description")), TEXT("gui.continue"), TEXT("gui.back"), [Go](bool b) { if (b) Go(); else MCWR_OpenCancel(); });
@@ -589,7 +558,7 @@ static void MCWR_OpenUpgrade(bool bFileFix) // upgradeAndOpenWorld, tryFileFixAn
 		{
 			// FileFixerAbortedScreen: the rows of ConfirmScreen with "back" and "report a bug". An unexpected error crashes the game in Java; here it lands on this screen as well, the fixer has left the old files in place.
 			FMCConfirmScreen& C = GMCWR.Confirm; C.Open(GMCWR.W, GMCWR.H); C.bKeyboardNav = false; C.bInWorld = false; C.Title = MCWR_Key(TEXT("upgradeWorld.aborted.title")); C.Message = MCWR_Key(Arg == TEXT("exists") ? TEXT("upgradeWorld.aborted.file_already_exists") : TEXT("upgradeWorld.aborted.message"));
-			C.YesText = C.YesButton.Text = MCWR_Key(TEXT("gui.back")); C.NoText = C.NoButton.Text = MCWR_Key(TEXT("upgradeWorld.aborted.reportBug")); C.Callback = [](bool b) { GMCWR.Answer = b ? 0 : 1; };
+			C.YesText = MCWR_Key(TEXT("gui.back")); C.NoText = MCWR_Key(TEXT("upgradeWorld.aborted.reportBug")); C.Callback = [](bool b) { GMCWR.Answer = b ? 0 : 1; };
 			MCWR_Show(EMCWRPage::Aborted, [](int32 R) { if (R == 0) MCWR_OpenCancel(); else MCWR_ShowLink(GMCWRBugs); });
 		}
 	});
@@ -598,7 +567,7 @@ static void MCWR_OpenUpgrade(bool bFileFix) // upgradeAndOpenWorld, tryFileFixAn
 
 static void MCWR_OpenVersion(const TArray<FString>& S) // openWorldCheckVersionCompatibility; S = SUMMARY compatible backup severe key version fileFixing current
 {
-	const FString Version = S[5].IsEmpty() ? MCLang(TEXT("selectWorld.versionUnknown")) : S[5]; const bool bFix = S[6] == TEXT("1"); // LevelSummary.getWorldVersionName
+	const FString Version = S[5].IsEmpty() ? MCLang(TEXT("selectWorld.versionUnknown")) : S[5]; const bool bFix = S[6] == TEXT("1");
 	if (S[1] != TEXT("1")) { MCWR_ShowAlert(MCWR_Colored(MCLang(TEXT("selectWorld.incompatible.title")), -65536), MCRichArgs(TEXT("selectWorld.incompatible.description"), { MCPlainText(Version) }), TEXT("gui.back"), true, [] { MCWR_OpenCancel(); }); return; }
 	if (S[2] != TEXT("1")) { MCWR_OpenUpgrade(bFix); return; }
 	FMCRichText Question = MCWR_Key(*(TEXT("selectWorld.backupQuestion.") + S[4])); if (S[3] == TEXT("1")) for (FMCTextRun& T : Question) { T.bHasColor = true; T.Color = -2142128 & 0xFFFFFF; }
@@ -678,9 +647,6 @@ static void MCWR_RecoverAnswer(int32 R) // 0 bug tracker, 1 restore, 2 back (als
 }
 static void MCWR_ShowRecover() { GMCWR.Folder = GMCWROpen.Folder; MCWR_Show(EMCWRPage::Recover, [](int32 R) { MCWR_RecoverAnswer(R); }); }
 
-// ---------------------------------------------------------------------------
-// CreateWorldScreen: what WorldOpenFlows.recreateWorldData reads, and a new world the server's properties cannot describe
-// ---------------------------------------------------------------------------
 void MCWorldRepair_Recreate(const FString& Folder, TFunction<void(const FMCRecreateData*)> Done)
 {
 	MCWR_ShowMessage(TEXT("selectWorld.data_read"));
@@ -709,7 +675,7 @@ void MCWorldRepair_Create(const FString& Folder, const TArray<FString>& Values, 
 // ---------------------------------------------------------------------------
 // Drawing and input
 // ---------------------------------------------------------------------------
-void MCGui_TitleBackground(FMCGuiList& L, int32 From) // the shared screens draw the in-world menu background; before a world is open it is the other one (Screen.extractBackground)
+void MCGui_TitleBackground(FMCGuiList& L, int32 From)
 {
 	for (int32 i = From; i < L.Ops.Num(); ++i) if (L.Ops[i].Id == TEXT("textures/gui/inworld_menu_background.png")) L.Ops[i].Id = TEXT("textures/gui/menu_background.png");
 }
@@ -780,11 +746,11 @@ bool MCWorldRepair_Click(int32 Mx, int32 My)
 	case EMCWRPage::Recover: { const FMCWRRecoverPos P = MCWR_RecoverPos(); if (P.Bug.Hit(Mx, My)) S.Answer = 0; else if (P.Restore.Hit(Mx, My)) S.Answer = 1; else if (P.Back.Hit(Mx, My)) S.Answer = 2; bHit = S.Answer != INDEX_NONE; break; }
 	default: break;
 	}
-	if (bHit) MCUi_Click(); // AbstractWidget.playDownSound
+	if (bHit) MCUi_Click();
 	MCWR_Dispatch(); return true;
 }
 
-static void MCWR_NavKey(int32 Vk, bool bShift) // the two screens drawn here: Tab, arrows and selection (Screen.keyPressed)
+static void MCWR_NavKey(int32 Vk, bool bShift)
 {
 	FMCWRState& S = GMCWR; S.Nav.ScreenW = S.W; S.Nav.ScreenH = S.H; S.Nav.Items.Reset(); S.bKeyboard = true;
 	auto Add = [&S](const FMCButton& B, int32 Id) { S.Nav.Items.Add({ B.X, B.Y, B.W, B.H, B.bActive, Id }); };
@@ -805,7 +771,7 @@ void MCWorldRepair_Key(int32 Vk, bool bShift, bool bCtrl)
 	case EMCWRPage::Notice: bHit = S.Notice.Key(Vk, bShift); break;
 	case EMCWRPage::Recover: if (Vk == 41) S.Answer = 2; else MCWR_NavKey(Vk, bShift); break;
 	case EMCWRPage::FileFix: if (Vk != 41) MCWR_NavKey(Vk, bShift); break; // shouldCloseOnEsc false
-	case EMCWRPage::Optimize: if (bSelect || Vk == 9) { if (Vk == 9) S.Optimize.CancelButton.bFocused = S.Optimize.CancelButton.bKeyboard = true; else if (S.Optimize.CancelButton.bFocused) { bHit = true; S.Answer = 0; } } break;
+	case EMCWRPage::Optimize: if (bSelect || Vk == 9) { if (Vk == 9) S.Optimize.bOnCancel = true; else if (S.Optimize.bOnCancel) { bHit = true; S.Answer = 0; } } break;
 	default: break;
 	}
 	if (bHit && bSelect) MCSoundManager::PlayUi();

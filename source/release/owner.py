@@ -37,7 +37,7 @@ def run(name, acc, extra='', want='no', secs=20, host=None, **m):
     while alive() and time.time() - t < secs and not (want == 'yes' and 'menu widget created' in text()): time.sleep(.3)
     x = text(); title = 'menu widget created' in x; ended = not alive(); K.TerminateProcess.argtypes = [W.HANDLE, W.UINT]
     if not ended: K.TerminateProcess(p.p, 1)                       # only the program started just above
-    why = [l.split('OWNER: ')[1][:110] for l in x.splitlines() if 'OWNER: ' in l]; world = 'P6M own server' in x or 'Connecting to' in x
+    why = [l.split('OWNER: ')[1][:110] for l in x.splitlines() if 'OWNER: ' in l]; world = 'WORLD SERVER' in x or 'Connecting to' in x
     ok = (title and 'yes' in why and not joined) if want == 'yes' else (ended and not title and not world and not joined); bad += not ok
     print('PASS' if ok else 'FAIL', name, '|', f'ended {ended} title {title} world/connection {world or bool(joined)}', '|', why[:2], '| asked', asked[:3], flush=True); return x
 pool = concurrent.futures.ThreadPoolExecutor(4); jobs = []

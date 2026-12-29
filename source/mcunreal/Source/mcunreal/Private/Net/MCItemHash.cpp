@@ -20,7 +20,6 @@ uint32 MCItemHash_Crc32c(const uint8* Data, int32 Num) // Castagnoli, reflected 
 
 namespace MCItemHashImpl
 {
-// ---- HashOps.java: a value is a tag byte and its bytes; numbers little endian (Guava putInt, putLong, ...); nested values enter as their 4 hash bytes ----
 struct FBuf
 {
 	TArray<uint8, TInlineAllocator<64>> D;
@@ -48,7 +47,7 @@ struct FMap // createMap / mapBuilder: entries sorted by key hash, then value ha
 };
 
 // ---- NBT -> hash ----
-static uint32 Raw(const FNbtTag& T) // NbtOps.convertTo (NbtOps.java:46-63)
+static uint32 Raw(const FNbtTag& T)
 {
 	switch (T.Type)
 	{
@@ -62,12 +61,12 @@ static uint32 Raw(const FNbtTag& T) // NbtOps.convertTo (NbtOps.java:46-63)
 	case ENbtType::ByteArray: { FBuf B(14); B.D.Append(T.ByteArray); B.D.Add(15); return B.Hash(); }
 	case ENbtType::IntArray: return HIntArray(T.IntArray);
 	case ENbtType::LongArray: { FBuf B(18); for (const int64 V : T.LongArray) B.LE((uint64)V, 8); B.D.Add(19); return B.Hash(); }
-	case ENbtType::List: { TArray<uint32> E; for (const TUniquePtr<FNbtTag>& P : T.List) { const FNbtTag* C = P.Get(); if (!C) continue; if (C->Type == ENbtType::Compound && C->Compound.Num() == 1) if (const FNbtTag* U = C->Find(TEXT(""))) C = U; E.Add(Raw(*C)); } return HList(E); } // ListTag.tryUnwrap :153-162
+	case ENbtType::List: { TArray<uint32> E; for (const TUniquePtr<FNbtTag>& P : T.List) { const FNbtTag* C = P.Get(); if (!C) continue; if (C->Type == ENbtType::Compound && C->Compound.Num() == 1) if (const FNbtTag* U = C->Find(TEXT(""))) C = U; E.Add(Raw(*C)); } return HList(E); }
 	case ENbtType::Compound: { FMap M; for (const auto& KV : T.Compound) if (KV.Value) M.Add(HStr(KV.Key), Raw(*KV.Value)); return M.Hash(); }
 	default: return FBuf(1).Hash(); // EndTag: empty
 	}
 }
-static bool SameFloat(float A, float B) { return FMemory::Memcmp(&A, &B, 4) == 0; } // Float.equals: -0.0 is not the default 0.0
+static bool SameFloat(float A, float B) { return FMemory::Memcmp(&A, &B, 4) == 0; }
 static bool IsBoolTag(const FNbtTag& T) { return T.Type == ENbtType::Byte; } // Codec.BOOL through NbtOps is a byte; HashOps has its own boolean
 
 struct FHasher
@@ -78,7 +77,7 @@ struct FHasher
 	// -- values whose wire form is NBT written by the persistent codec: the same fields, but booleans must be told from bytes by name
 	template<typename F> uint32 NbtList(const FNbtTag& T, F Elem) { if (T.Type != ENbtType::List) return Raw(T); TArray<uint32> E; for (const TUniquePtr<FNbtTag>& P : T.List) { const FNbtTag* C = P.Get(); if (!C) continue; if (C->Type == ENbtType::Compound && C->Compound.Num() == 1) if (const FNbtTag* U = C->Find(TEXT(""))) C = U; E.Add(Elem(*C)); } return HList(E); }
 
-	uint32 Text(const FNbtTag& T) // ComponentSerialization.CODEC: plain text = a string, else a record of contents, "extra" and the style (Style.java Serializer)
+	uint32 Text(const FNbtTag& T)
 	{
 		if (T.Type != ENbtType::Compound) { if (T.Type == ENbtType::List) bExact = false; return Raw(T); } // a number: an argument of "with" (TranslatableContents primitive); a list form is never written by the game
 		static const TSet<FString> Bools = { TEXT("bold"), TEXT("italic"), TEXT("underlined"), TEXT("strikethrough"), TEXT("obfuscated"), TEXT("interpret"), TEXT("plain"), TEXT("hat") };
@@ -92,7 +91,7 @@ struct FHasher
 			else if (K == TEXT("click_event")) { const FNbtTag* Dlg = V.Find(TEXT("dialog")); if (Dlg && Dlg->Type != ENbtType::String) bExact = false; H = Raw(V); }
 			else if (K == TEXT("hover_event") && V.Type == ENbtType::Compound)
 			{
-				FMap E; for (const auto& C : V.Compound) if (C.Value) E.Add(HStr(C.Key), C.Key == TEXT("components") ? PatchNbt(*C.Value) : C.Key == TEXT("value") || C.Key == TEXT("name") ? Text(*C.Value) : Raw(*C.Value)); // HoverEvent.java: show_text value, show_item id/count/components, show_entity id/uuid/name
+				FMap E; for (const auto& C : V.Compound) if (C.Value) E.Add(HStr(C.Key), C.Key == TEXT("components") ? PatchNbt(*C.Value) : C.Key == TEXT("value") || C.Key == TEXT("name") ? Text(*C.Value) : Raw(*C.Value));
 				H = E.Hash();
 			}
 			else H = Raw(V);
@@ -143,8 +142,8 @@ struct FHasher
 	uint32 WireText() { return Text(Nbt()); }
 	int32 Count() { const int32 N = R.ReadVarInt(); if (N < 0 || N > R.Remaining()) { bOk = false; return 0; } return N; }
 	template<typename F> uint32 List(F Elem) { const int32 N = Count(); TArray<uint32> E; for (int32 I = 0; I < N && bOk; ++I) E.Add(Elem()); return HList(E); }
-	template<typename F> void Opt(FMap& M, const TCHAR* K, F Value) { if (R.ReadBool()) { const uint32 H = Value(); M.Add(K, H); } } // ByteBufCodecs.optional / optionalFieldOf(name)
-	template<typename F> void ListDef(FMap& M, const TCHAR* K, F Elem) { const int32 N = Count(); TArray<uint32> E; for (int32 I = 0; I < N && bOk; ++I) E.Add(Elem()); if (N) M.Add(K, HList(E)); } // optionalFieldOf(name, List.of())
+	template<typename F> void Opt(FMap& M, const TCHAR* K, F Value) { if (R.ReadBool()) { const uint32 H = Value(); M.Add(K, H); } }
+	template<typename F> void ListDef(FMap& M, const TCHAR* K, F Elem) { const int32 N = Count(); TArray<uint32> E; for (int32 I = 0; I < N && bOk; ++I) E.Add(Elem()); if (N) M.Add(K, HList(E)); }
 	void BoolDef(FMap& M, const TCHAR* K, bool Def) { const bool V = R.ReadBool(); if (V != Def) M.Add(K, HBool(V)); }
 	void FloatDef(FMap& M, const TCHAR* K, float Def) { const float V = R.ReadFloat(); if (!SameFloat(V, Def)) M.Add(K, HFloat(V)); }
 	void IntDef(FMap& M, const TCHAR* K, int32 Def) { const int32 V = R.ReadVarInt(); if (V != Def) M.Add(K, HInt(V)); }
@@ -166,9 +165,9 @@ struct FHasher
 		if (S.IsEmpty()) { bExact = false; bKnown &= !(Id < 0 || !FCString::Strcmp(Reg, TEXT("item")) || MCEntity_RegistryNum(*(FString(TEXT("minecraft:")) + Reg)) > 0); } // a registry the server never sends says nothing about the id
 		return S;
 	}
-	uint32 Holder(const TCHAR* Reg) { return HStr(Named(Reg, R.ReadVarInt())); } // ByteBufCodecs.holderRegistry -> the name
-	template<typename F> uint32 HolderOr(const TCHAR* Reg, F Direct) { const int32 Id = R.ReadVarInt(); return Id == 0 ? Direct() : HStr(Named(Reg, Id - 1)); } // ByteBufCodecs.holder: 0 = the value itself
-	uint32 HolderSet(const TCHAR* Reg) // ByteBufCodecs.holderSet; HolderSetCodec: "#tag", one name, or a list of names
+	uint32 Holder(const TCHAR* Reg) { return HStr(Named(Reg, R.ReadVarInt())); }
+	template<typename F> uint32 HolderOr(const TCHAR* Reg, F Direct) { const int32 Id = R.ReadVarInt(); return Id == 0 ? Direct() : HStr(Named(Reg, Id - 1)); }
+	uint32 HolderSet(const TCHAR* Reg)
 	{
 		const int32 N = R.ReadVarInt() - 1; if (N < 0) return HStr(TEXT("#") + R.ReadUtf());
 		if (N > R.Remaining()) { bOk = false; return 0; }
@@ -176,11 +175,11 @@ struct FHasher
 		return N == 1 ? E[0] : HList(E);
 	}
 	uint32 Ident() { return HStr(R.ReadUtf()); }
-	uint32 Sound() { return HolderOr(TEXT("sound_event"), [this] { FMap M; M.Add(TEXT("sound_id"), Ident()); Opt(M, TEXT("range"), [this] { return HFloat(R.ReadFloat()); }); return M.Hash(); }); } // SoundEvent.java DIRECT_CODEC
+	uint32 Sound() { return HolderOr(TEXT("sound_event"), [this] { FMap M; M.Add(TEXT("sound_id"), Ident()); Opt(M, TEXT("range"), [this] { return HFloat(R.ReadFloat()); }); return M.Hash(); }); }
 	uint32 Enum(std::initializer_list<const TCHAR*> Names) { const int32 Id = R.ReadVarInt(); return HStr(Id >= 0 && Id < (int32)Names.size() ? Names.begin()[Id] : Names.begin()[0]); } // enumCodec: out of range = the first value
 	uint32 Color() { return Enum({ TEXT("white"), TEXT("orange"), TEXT("magenta"), TEXT("light_blue"), TEXT("yellow"), TEXT("lime"), TEXT("pink"), TEXT("gray"), TEXT("light_gray"), TEXT("cyan"), TEXT("purple"), TEXT("blue"), TEXT("brown"), TEXT("green"), TEXT("red"), TEXT("black") }); }
 
-	uint32 Template() // ItemStackTemplate.java: id, count (left out when 1), components (left out when empty)
+	uint32 Template()
 	{
 		FMap M; M.Add(TEXT("id"), Holder(TEXT("item"))); IntDef(M, TEXT("count"), 1); bool bEmpty = true; const uint32 P = PatchWire(bEmpty); if (!bEmpty) M.Add(TEXT("components"), P); return M.Hash();
 	}
@@ -201,7 +200,7 @@ struct FHasher
 		Opt(M, TEXT("hidden_effect"), [this] { FMap H; if (R.Remaining() > 0) EffectDetails(H); else bOk = false; return H.Hash(); });
 	}
 	uint32 Effect() { FMap M; M.Add(TEXT("id"), Holder(TEXT("mob_effect"))); EffectDetails(M); return M.Hash(); }
-	uint32 ConsumeEffect() // ConsumeEffect.java: dispatched on "type" (registry order :50-64)
+	uint32 ConsumeEffect()
 	{
 		FMap M; const int32 T = R.ReadVarInt(); static const TCHAR* N[5] = { TEXT("minecraft:apply_effects"), TEXT("minecraft:remove_effects"), TEXT("minecraft:clear_all_effects"), TEXT("minecraft:teleport_randomly"), TEXT("minecraft:play_sound") };
 		if (T < 0 || T > 4) { bOk = false; return 0; }
@@ -212,24 +211,24 @@ struct FHasher
 		else if (T == 4) M.Add(TEXT("sound"), Sound());
 		return M.Hash();
 	}
-	uint32 Explosion() // FireworkExplosion.java
+	uint32 Explosion()
 	{
 		FMap M; M.Add(TEXT("shape"), Enum({ TEXT("small_ball"), TEXT("large_ball"), TEXT("star"), TEXT("creeper"), TEXT("burst") }));
 		ListDef(M, TEXT("colors"), [this] { return HInt(R.ReadInt()); }); ListDef(M, TEXT("fade_colors"), [this] { return HInt(R.ReadInt()); }); BoolDef(M, TEXT("has_trail"), false); BoolDef(M, TEXT("has_twinkle"), false); return M.Hash();
 	}
-	uint32 TypedData(const TCHAR* Reg) { const FString Id = Named(Reg, R.ReadVarInt()); const FNbtTag T = Nbt(); FMap M; for (const auto& KV : T.Compound) if (KV.Value && KV.Key != TEXT("id")) M.Add(HStr(KV.Key), Raw(*KV.Value)); M.Add(TEXT("id"), HStr(Id)); return M.Hash(); } // TypedEntityData.codec: the tag with "id" set
+	uint32 TypedData(const TCHAR* Reg) { const FString Id = Named(Reg, R.ReadVarInt()); const FNbtTag T = Nbt(); FMap M; for (const auto& KV : T.Compound) if (KV.Value && KV.Key != TEXT("id")) M.Add(HStr(KV.Key), Raw(*KV.Value)); M.Add(TEXT("id"), HStr(Id)); return M.Hash(); }
 	uint32 ResolvableInt() { return R.ReadBool() ? HInt(R.ReadInt()) : Ident(); }
 	uint32 ResolvableFloat() { return R.ReadBool() ? HFloat(R.ReadFloat()) : Ident(); }
 	uint32 Uuid() { TArray<int32> A; for (int32 I = 0; I < 4; ++I) A.Add(R.ReadInt()); return HIntArray(A); } // UUIDUtil.CODEC
 	void Properties(FMap& M) { ListDef(M, TEXT("properties"), [this] { FMap P; P.Add(TEXT("name"), Ident()); P.Add(TEXT("value"), Ident()); Opt(P, TEXT("signature"), [this] { return Ident(); }); return P.Hash(); }); } // ExtraCodecs.PROPERTY
-	template<typename F> uint32 Page(F Value) { FMap M; M.Add(TEXT("raw"), Value()); Opt(M, TEXT("filtered"), Value); return M.Hash(); } // Filterable.java
+	template<typename F> uint32 Page(F Value) { FMap M; M.Add(TEXT("raw"), Value()); Opt(M, TEXT("filtered"), Value); return M.Hash(); }
 	uint32 Swing() { FMap M; const int32 T = R.ReadVarInt(); static const TCHAR* N[3] = { TEXT("none"), TEXT("whack"), TEXT("stab") }; const int32 I = T >= 0 && T < 3 ? T : 0; if (I != 1) M.Add(TEXT("type"), HStr(N[I])); IntDef(M, TEXT("duration"), 6); return M.Hash(); } // SwingAnimation.DEFAULT = (WHACK, 6)
 	uint32 SignText()
 	{
 		auto Four = [this] { TArray<uint32> E; for (int32 I = 0; I < 4; ++I) E.Add(WireText()); return HList(E); };
 		FMap M; M.Add(TEXT("messages"), Four()); Opt(M, TEXT("filtered_messages"), Four); M.Add(TEXT("color"), Color()); M.Add(TEXT("has_glowing_text"), HBool(R.ReadBool())); return M.Hash();
 	}
-	uint32 BlockPredicate() // advancements/predicates/BlockPredicate.java
+	uint32 BlockPredicate()
 	{
 		FMap M; Opt(M, TEXT("blocks"), [this] { return HolderSet(TEXT("block")); });
 		Opt(M, TEXT("state"), [this] { const int32 N = Count(); FMap S; for (int32 I = 0; I < N && bOk; ++I) { const uint32 K = Ident(); if (R.ReadBool()) S.Add(K, Ident()); else { FMap Range; Opt(Range, TEXT("min"), [this] { return Ident(); }); Opt(Range, TEXT("max"), [this] { return Ident(); }); S.Add(K, Range.Hash()); } } return S.Hash(); });
@@ -239,7 +238,7 @@ struct FHasher
 		return M.Hash();
 	}
 
-	uint32 Component(const FString& N) // DataComponents.java registration order; the field names are those of the persistent codecs
+	uint32 Component(const FString& N)
 	{
 		if (!bOk) return 0;
 		if (N == TEXT("damage") || N == TEXT("max_damage") || N == TEXT("max_stack_size") || N == TEXT("repair_cost") || N == TEXT("map_id") || N == TEXT("ominous_bottle_amplifier")) return HInt(R.ReadVarInt());
@@ -249,7 +248,6 @@ struct FHasher
 		if (N == TEXT("unbreakable") || N == TEXT("glider") || N == TEXT("waxed")) return FMap().Hash(); // Unit: an empty record
 		if (N == TEXT("creative_slot_lock")) { bExact = false; return 0; }
 		if (N == TEXT("additional_trade_cost") || N == TEXT("map_post_processing")) { R.ReadVarInt(); bExact = false; return 0; }
-		// no network codec of their own: the persistent codec as one NBT tag (ByteBufCodecs.fromCodecWithRegistries)
 		if (N == TEXT("custom_data") || N == TEXT("bucket_entity_data") || N == TEXT("intangible_projectile") || N == TEXT("dispense_behavior") || N == TEXT("map_decorations") || N == TEXT("debug_stick_state") || N == TEXT("recipes") || N == TEXT("lock") || N == TEXT("container_loot")) return Persistent(N, Nbt());
 		if (N == TEXT("item_model") || N == TEXT("tooltip_style") || N == TEXT("note_block_sound")) return Ident();
 		if (N == TEXT("enchantment_glint_override")) return HBool(R.ReadBool());
@@ -259,7 +257,7 @@ struct FHasher
 		if (N == TEXT("damage_type") || N == TEXT("block_transformer")) return Holder(*N);
 		if (N == TEXT("use_effects")) { FMap M; BoolDef(M, TEXT("can_sprint"), false); BoolDef(M, TEXT("interact_vibrations"), true); FloatDef(M, TEXT("speed_multiplier"), 0.2f); return M.Hash(); }
 		if (N == TEXT("can_place_on") || N == TEXT("can_break")) { const int32 C = Count(); TArray<uint32> E; for (int32 I = 0; I < C && bOk; ++I) E.Add(BlockPredicate()); return E.Num() == 1 ? E[0] : HList(E); } // compactListCodec
-		if (N == TEXT("attribute_modifiers")) return List([this] // ItemAttributeModifiers.java Entry
+		if (N == TEXT("attribute_modifiers")) return List([this]
 		{
 			FMap M; M.Add(TEXT("type"), Holder(TEXT("attribute"))); M.Add(TEXT("id"), Ident()); M.Add(TEXT("amount"), HDouble(R.ReadDouble())); M.Add(TEXT("operation"), Enum({ TEXT("add_value"), TEXT("add_multiplied_base"), TEXT("add_multiplied_total") }));
 			static const TCHAR* G[11] = { TEXT("any"), TEXT("mainhand"), TEXT("offhand"), TEXT("hand"), TEXT("feet"), TEXT("legs"), TEXT("chest"), TEXT("head"), TEXT("armor"), TEXT("body"), TEXT("saddle") };
@@ -287,7 +285,7 @@ struct FHasher
 		if (N == TEXT("weapon")) { FMap M; IntDef(M, TEXT("item_damage_per_attack"), 1); FloatDef(M, TEXT("disable_blocking_for_seconds"), 0.0f); return M.Hash(); }
 		if (N == TEXT("attack_range")) { FMap M; FloatDef(M, TEXT("min_reach"), 0.0f); FloatDef(M, TEXT("max_reach"), 3.0f); FloatDef(M, TEXT("min_creative_reach"), 0.0f); FloatDef(M, TEXT("max_creative_reach"), 5.0f); FloatDef(M, TEXT("hitbox_margin"), 0.3f); FloatDef(M, TEXT("mob_factor"), 1.0f); return M.Hash(); }
 		if (N == TEXT("enchantable")) { FMap M; M.Add(TEXT("value"), HInt(R.ReadVarInt())); return M.Hash(); }
-		if (N == TEXT("equippable")) // Equippable.java:39-54, 63-87; EquipmentSlot by id
+		if (N == TEXT("equippable"))
 		{
 			FMap M; M.Add(TEXT("slot"), Enum({ TEXT("mainhand"), TEXT("feet"), TEXT("legs"), TEXT("chest"), TEXT("head"), TEXT("offhand"), TEXT("body"), TEXT("saddle") })); Opt(M, TEXT("equip_sound"), [this] { return Sound(); }); Opt(M, TEXT("asset_id"), [this] { return Ident(); });
 			Opt(M, TEXT("camera_overlay"), [this] { return Ident(); }); Opt(M, TEXT("allowed_entities"), [this] { return HolderSet(TEXT("entity_type")); }); BoolDef(M, TEXT("dispensable"), true); BoolDef(M, TEXT("swappable"), true); BoolDef(M, TEXT("damage_on_hurt"), true);
@@ -295,7 +293,7 @@ struct FHasher
 		}
 		if (N == TEXT("repairable")) { FMap M; M.Add(TEXT("items"), HolderSet(TEXT("item"))); return M.Hash(); }
 		if (N == TEXT("death_protection")) { FMap M; ListDef(M, TEXT("death_effects"), [this] { return ConsumeEffect(); }); return M.Hash(); }
-		if (N == TEXT("blocks_attacks")) // BlocksAttacks.java
+		if (N == TEXT("blocks_attacks"))
 		{
 			FMap M; FloatDef(M, TEXT("block_delay_seconds"), 0.0f); FloatDef(M, TEXT("disable_cooldown_scale"), 1.0f);
 			const int32 C = Count(); TArray<uint32> E; bool bDefault = C == 1;
@@ -332,13 +330,13 @@ struct FHasher
 		if (N == TEXT("entity_data")) return TypedData(TEXT("entity_type"));
 		if (N == TEXT("block_entity_data")) return TypedData(TEXT("block_entity_type"));
 		if (N == TEXT("instrument")) return HolderOr(TEXT("instrument"), [this] { FMap M; M.Add(TEXT("sound_event"), Sound()); M.Add(TEXT("use_duration"), HFloat(R.ReadFloat())); M.Add(TEXT("range"), HFloat(R.ReadFloat())); IntDef(M, TEXT("durability_damage"), 0); M.Add(TEXT("description"), WireText()); return M.Hash(); });
-		if (N == TEXT("jukebox_playable")) return HolderOr(TEXT("jukebox_song"), [this] { bExact = false; Sound(); WireText(); R.ReadFloat(); R.ReadVarInt(); return 0u; }); // JukeboxSong.java DIRECT_STREAM_CODEC
-		if (N == TEXT("painting/variant")) return HolderOr(TEXT("painting_variant"), [this] { bExact = false; R.ReadVarInt(); R.ReadVarInt(); R.ReadUtf(); if (R.ReadBool()) Nbt(); if (R.ReadBool()) Nbt(); return 0u; }); // PaintingVariant.java DIRECT_STREAM_CODEC
+		if (N == TEXT("jukebox_playable")) return HolderOr(TEXT("jukebox_song"), [this] { bExact = false; Sound(); WireText(); R.ReadFloat(); R.ReadVarInt(); return 0u; });
+		if (N == TEXT("painting/variant")) return HolderOr(TEXT("painting_variant"), [this] { bExact = false; R.ReadVarInt(); R.ReadVarInt(); R.ReadUtf(); if (R.ReadBool()) Nbt(); if (R.ReadBool()) Nbt(); return 0u; });
 		if (N == TEXT("provides_banner_patterns")) return HolderSet(TEXT("banner_pattern"));
 		if (N == TEXT("lodestone_tracker")) { FMap M; Opt(M, TEXT("target"), [this] { FMap P; P.Add(TEXT("dimension"), Ident()); TArray<int32> A; A.SetNum(3); FMCReader::UnpackBlockPos(R.ReadLong(), A[0], A[1], A[2]); P.Add(TEXT("pos"), HIntArray(A)); return P.Hash(); }); BoolDef(M, TEXT("tracked"), true); return M.Hash(); }
 		if (N == TEXT("firework_explosion")) return Explosion();
 		if (N == TEXT("fireworks")) { FMap M; const int32 F = R.ReadVarInt(); if (F) M.Add(TEXT("flight_duration"), HByte((int8)F)); ListDef(M, TEXT("explosions"), [this] { return Explosion(); }); return M.Hash(); }
-		if (N == TEXT("profile")) // ResolvableProfile.java FULL_CODEC: the profile fields and the skin patch in one record
+		if (N == TEXT("profile"))
 		{
 			FMap M;
 			if (R.ReadBool()) { M.Add(TEXT("id"), Uuid()); M.Add(TEXT("name"), Ident()); } else { Opt(M, TEXT("name"), [this] { return Ident(); }); Opt(M, TEXT("id"), [this] { return Uuid(); }); }
@@ -346,7 +344,7 @@ struct FHasher
 		}
 		if (N == TEXT("banner_patterns")) return List([this] { FMap M; M.Add(TEXT("pattern"), HolderOr(TEXT("banner_pattern"), [this] { FMap P; P.Add(TEXT("asset_id"), Ident()); P.Add(TEXT("translation_key"), Ident()); return P.Hash(); })); M.Add(TEXT("color"), Color()); return M.Hash(); });
 		if (N == TEXT("pot_decorations")) { FMap M; for (const TCHAR* S : { TEXT("back"), TEXT("left"), TEXT("right"), TEXT("front") }) Opt(M, S, [this] { return Template(); }); return M.Hash(); }
-		if (N == TEXT("container")) { const int32 C = Count(); TArray<uint32> E; for (int32 I = 0; I < C && bOk; ++I) if (R.ReadBool()) { FMap M; M.Add(TEXT("slot"), HInt(I)); M.Add(TEXT("item"), Template()); E.Add(M.Hash()); } return HList(E); } // ItemContainerContents.asSlots: only filled places
+		if (N == TEXT("container")) { const int32 C = Count(); TArray<uint32> E; for (int32 I = 0; I < C && bOk; ++I) if (R.ReadBool()) { FMap M; M.Add(TEXT("slot"), HInt(I)); M.Add(TEXT("item"), Template()); E.Add(M.Hash()); } return HList(E); }
 		if (N == TEXT("block_state")) { const int32 C = Count(); FMap M; for (int32 I = 0; I < C && bOk; ++I) { const uint32 K = Ident(); M.Add(K, Ident()); } return M.Hash(); }
 		if (N == TEXT("bees")) return List([this] { FMap M; M.Add(TEXT("entity_data"), TypedData(TEXT("entity_type"))); M.Add(TEXT("ticks_in_hive"), HInt(R.ReadVarInt())); M.Add(TEXT("min_ticks_in_hive"), HInt(R.ReadVarInt())); return M.Hash(); });
 		if (N == TEXT("break_sound")) return Sound();
@@ -368,7 +366,7 @@ struct FHasher
 		if (N == TEXT("llama/variant")) return Enum({ TEXT("creamy"), TEXT("white"), TEXT("brown"), TEXT("gray") });
 		if (N == TEXT("axolotl/variant")) return Enum({ TEXT("lucy"), TEXT("wild"), TEXT("gold"), TEXT("cyan"), TEXT("blue") });
 		if (N == TEXT("rabbit/variant")) { const int32 V = R.ReadVarInt(); static const TCHAR* K[7] = { TEXT("brown"), TEXT("white"), TEXT("black"), TEXT("white_splotched"), TEXT("gold"), TEXT("salt"), TEXT("evil") }; return HStr(K[V == 99 ? 6 : V >= 0 && V < 6 ? V : 0]); }
-		if (N == TEXT("tropical_fish/pattern")) // packed id = base | index << 8 (TropicalFish.java:279-306)
+		if (N == TEXT("tropical_fish/pattern"))
 		{
 			const int32 V = R.ReadVarInt(); const int32 Base = V & 0xFF, Index = V >> 8; static const TCHAR* K[2][6] = { { TEXT("kob"), TEXT("sunstreak"), TEXT("snooper"), TEXT("dasher"), TEXT("brinely"), TEXT("spotty") }, { TEXT("flopper"), TEXT("stripey"), TEXT("glitter"), TEXT("blockfish"), TEXT("betty"), TEXT("clayfish") } };
 			return HStr(Base >= 0 && Base < 2 && Index >= 0 && Index < 6 ? K[Base][Index] : K[0][0]);
@@ -429,7 +427,6 @@ bool MCItemHash_Patch(const TArray<uint8>& Patch, FMCHashedPatch& Out)
 	return true;
 }
 
-// HashedStack.java:23-47: optional(item id, count, HashedPatchMap); HashedPatchMap.java:16-23: map(type id, INT hash), set(type id).
 void MCItemHash_WriteStack(FMCWriter& W, const FMCHudState::FSlot& S)
 {
 	if (S.Count <= 0 || S.ItemId < 0) { W.WriteBool(false); return; }
@@ -441,8 +438,8 @@ void MCItemHash_WriteStack(FMCWriter& W, const FMCHudState::FSlot& S)
 
 bool MCItemHash_WriteUntrusted(FMCWriter& W, const FMCHudState::FSlot& S, FString& Why)
 {
-	if (S.Count <= 0 || S.ItemId <= 0) { W.WriteVarInt(0); return true; } // ItemStack.EMPTY; item 0 is air
-	if (S.Count > 99 || MCItemModels::NameOf(S.ItemId).IsEmpty()) { Why = FString::Printf(TEXT("item %d with count %d"), S.ItemId, S.Count); return false; } // ItemStack.validatedStreamCodec: the count of ItemStack.CODEC is 1 to 99
+	if (S.Count <= 0 || S.ItemId <= 0) { W.WriteVarInt(0); return true; }
+	if (S.Count > 99 || MCItemModels::NameOf(S.ItemId).IsEmpty()) { Why = FString::Printf(TEXT("item %d with count %d"), S.ItemId, S.Count); return false; }
 	FMCWriter Out; Out.WriteVarInt(S.Count); Out.WriteVarInt(S.ItemId); const TArray<uint8>& Patch = S.Ext.Patch;
 	if (Patch.Num() == 0) { Out.WriteVarInt(0); Out.WriteVarInt(0); W.WriteBytes(Out.Data); return true; }
 	TArray<uint8> Padded = Patch; Padded.AddZeroed(64); FMCReader R(Padded.GetData(), Padded.Num()); // the zeros let a value that wants more than there is run over the end, where it is noticed
@@ -461,7 +458,6 @@ bool MCItemHash_WriteUntrusted(FMCWriter& W, const FMCHudState::FSlot& S, FStrin
 	W.WriteBytes(Out.Data); return true;
 }
 
-// Wire bytes and the expected hash of some components. The expected values come from a second, separate implementation of the rules of HashOps.java (Python), not from this file.
 bool MCItemHash_SelfTest(FString& OutReport)
 {
 	struct FCase { const TCHAR* Name; const TCHAR* Wire; uint32 Hash; };

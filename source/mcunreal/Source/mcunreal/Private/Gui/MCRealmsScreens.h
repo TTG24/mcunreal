@@ -7,16 +7,16 @@
 #include "Net/MCRealmsClient.h"
 
 // ---- small shared things (MCRealmsShared.cpp) ----
-FMCRichText Rlm_Age(int64 DiffMs);                 // RealmsUtil.convertToAgePresentation
-FMCRichText Rlm_AgeFrom(int64 InstantMs);          // RealmsUtil.convertToAgePresentationFromInstant
-int64 Rlm_UtcMs();                                 // System.currentTimeMillis
+FMCRichText Rlm_Age(int64 DiffMs);
+FMCRichText Rlm_AgeFrom(int64 InstantMs);
+int64 Rlm_UtcMs();
 FString Rlm_LocalDate(int64 InstantMs, bool bWithTime); // DateFormat / DateTimeFormatter with FormatStyle.SHORT in the player's locale
-void Rlm_PlayerFace(FRlmG& G, int32 X, int32 Y, int32 Size, const FGuid& Player); // RealmsUtil.extractPlayerFace
-FString Rlm_TemplateTexture(const FString& Id, const FString& ImageBase64, bool bImage); // RealmsTextureManager.worldTemplate: an id that FRlmImage and FRlmG can draw
-TSharedRef<FRlmImage> Rlm_Logo();                  // RealmsScreen.realmsLogo
-FMCRichText Rlm_VersionText(const FString& Version, bool bCompatible); FMCRichText Rlm_VersionColor(const FString& Version, int32 Color); // RealmsMainScreen.getVersionComponent
-FMCRichText Rlm_GameModeText(int32 GameMode, bool bHardcore); // RealmsMainScreen.getGameModeComponent
-FString Rlm_ExtendUrl(const FString& SubscriptionId, const FGuid& Profile, bool bTrial); // CommonLinks.extendRealms, ExtensionReference.EXPIRED_TRIAL or NONE
+void Rlm_PlayerFace(FRlmG& G, int32 X, int32 Y, int32 Size, const FGuid& Player);
+FString Rlm_TemplateTexture(const FString& Id, const FString& ImageBase64, bool bImage);
+TSharedRef<FRlmImage> Rlm_Logo();
+FMCRichText Rlm_VersionText(const FString& Version, bool bCompatible); FMCRichText Rlm_VersionColor(const FString& Version, int32 Color);
+FMCRichText Rlm_GameModeText(int32 GameMode, bool bHardcore);
+FString Rlm_ExtendUrl(const FString& SubscriptionId, const FGuid& Profile, bool bTrial);
 
 // ---- TextRenderingUtils (MCRealmsShared.cpp) ----
 struct FRlmSegment { FString Text; FString LinkUrl; bool IsLink() const { return !LinkUrl.IsEmpty(); } };
@@ -91,8 +91,7 @@ FRlmScreenPtr RlmPopup_WarningOk(FRlmScreenPtr Behind, const FMCRichText& Messag
 FRlmScreenPtr RlmScr_CreateRealm(FRlmScreenPtr Main, FMCRealmsServerRef Server, bool bSnapshot);   // MCRealmsScrCreate.cpp
 FRlmScreenPtr RlmScr_JoinWithCode(FRlmScreenPtr Last, TFunction<void()> OnJoin);                   // MCRealmsScrCreate.cpp, with AbstractRealmsCodeScreen
 FRlmScreenPtr RlmScr_LongTask(FRlmScreenPtr Last, const TArray<FRlmTaskRef>& Tasks);               // RealmsLongRunningMcoTaskScreen, MCRealmsTasks.cpp
-// RealmsConnect.java and what follows it (MCRealmsTasks.cpp): the connection of a realm, from the join to the way back
-bool RlmJoin_InRealm(); void RlmJoin_Tick(); void RlmJoin_Left(); // Left = Minecraft.disconnectFromWorld: the page of the realms is next
+bool RlmJoin_InRealm(); void RlmJoin_Tick(); void RlmJoin_Left();
 void RlmJoin_Failed(const TCHAR* TitleKey, const TCHAR* ReasonKey, const TCHAR* BackKey, FRlmScreenPtr Next);
 FRlmScreenPtr RlmScr_LongConnect(FRlmScreenPtr Last, const FMCRealmsJoinInfo& Address, FRlmTaskRef Task); // RealmsLongRunningMcoConnectTaskScreen, MCRealmsTasks.cpp
 FRlmScreenPtr RlmScr_Pdp(FRlmScreenPtr Last, bool bTrial, TFunction<void()> OpenJoin, TFunction<void()> OpenWhenAvailable = nullptr); // MCRealmsScrPdp.cpp
@@ -101,7 +100,7 @@ FRlmScreenPtr RlmScr_ResetForNewRealm(FRlmScreenPtr Last, FMCRealmsServerRef S, 
 FRlmScreenPtr RlmScr_ResetForEmptySlot(FRlmScreenPtr Last, int32 Slot, FMCRealmsServerRef S, TFunction<void()> Reset);
 FRlmScreenPtr RlmScr_ResetForSlot(FRlmScreenPtr Last, FMCRealmsServerRef S, TFunction<void()> Reset);
 FRlmScreenPtr RlmScr_SelectUpload(FRlmTaskRef Creation, int64 Realm, int32 Slot, FRlmScreenPtr ResetScreen, int32 ResetSlot);   // RealmsSelectFileToUploadScreen, MCRealmsUpload.cpp
-void Rlm_CreateWorld(FRlmScreenPtr Return, FRlmScreenPtr Last, int32 Slot, FMCRealmsServerRef Server, FRlmTaskRef Creation); // RealmsCreateWorldFlow.createWorld, MCRealmsUpload.cpp; Return = the reset screen's lastScreen, Last = the reset screen
+void Rlm_CreateWorld(FRlmScreenPtr Return, FRlmScreenPtr Last, int32 Slot, FMCRealmsServerRef Server, FRlmTaskRef Creation);
 bool Rlm_CreatingWorld();                                                                           // the create world page is the open screen now
 FRlmScreenPtr RlmScr_Download(FRlmScreenPtr Last, const FMCRealmsDownloadInfo& Info, const FString& WorldName, TFunction<void(bool)> Callback); // MCRealmsUpload.cpp
 FRlmScreenPtr RlmScr_SelectTemplate(const FMCRichText& Title, TFunction<void(const FMCRealmsTemplate*)> Callback, EMCRealmsWorldType Type, const FMCRealmsTemplateList* Fetched = nullptr, const TArray<FMCRichText>& Subtitle = {}); // MCRealmsScrTemplates.cpp; Callback null = none chosen

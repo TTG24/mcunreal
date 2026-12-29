@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""C2 — Texture atlas builder (Track C, QWEN4 playbook).
-
-Reads texture names + order from Source/mcunreal/Public/Generated/MCBlockModels.generated.h
-(GCBTextureNames — single source of truth, index == atlas texture index), loads every PNG
-from G:/minecraftunreal/mc264-data/client-26.4.jar under assets/minecraft/textures/**,
-packs a power-of-two atlas like Stitcher.java at mip level 4: every sprite on a 16 px grid with 16 px of
-edge-replicated padding, so mip levels 1..4 never mix two sprites (mcatlas.png is the older 1 px layout),
-parses *.png.mcmeta animation metadata, emits
-  Source/mcunreal/Public/Generated/MCAtlas.generated.h and
-  Content/MCUnreal/Textures/mcblocks.png.
-
-Animation semantics (verified in mc264src, client 26.4):
-  c264/net/minecraft/client/resources/metadata/animation/AnimationMetadataSection.java
-    - "frames" optional list (ints or {index,time} objects), "width"/"height" optional frame
-      size, "frametime" default 1, "interpolate" default false.
-    - calculateFrameSize: frame = (mcmeta width?, mcmeta height?) else square min(spriteW, spriteH).
-  c264/net/minecraft/client/renderer/texture/SpriteContents.java createAnimatedTexture:
-    - totalFrameCount = (spriteW/frameW) * (spriteH/frameH); frames laid out row-major.
-    - no "frames" list -> sequential strip indices 0..total-1, time = frametime.
-  c264/net/minecraft/client/renderer/texture/atlas/SpriteResourceLoader.java (frame size selection).
-
-Re-runnable: PYTHONIOENCODING=utf-8 python Tools/build_atlas.py
-"""
+"""C2 — Texture atlas builder (Track C, QWEN4 playbook)."""
 import io
 import json
 import math
@@ -40,7 +18,7 @@ OUT_H = os.path.join(REPO, "Source/mcunreal/Public/Generated/MCAtlas.generated.h
 OUT_PNG = os.path.join(REPO, "Content/MCUnreal/Textures/mcblocks.png")
 
 TEX_PREFIX = "assets/minecraft/textures/"
-BLEED = 16  # Stitcher.padding = 1 << mipLevel(4), edge-replicated
+BLEED = 16
 GAP = 0
 
 
@@ -130,7 +108,6 @@ def main():
         sys.exit(f"FATAL: {len(missing)} textures missing from jar: {missing[:10]}")
     print(f"loaded {len(imgs)} PNGs, {len(anims)} animated (mcmeta)")
 
-    # Frame geometry per mcmeta (AnimationMetadataSection.calculateFrameSize semantics).
     frame_info = {}  # name -> (frameW, frameH, frametime, interpolate, frames list or None)
     for name, (frametime, interp, frames, fw, fh) in anims.items():
         w, h = imgs[name].size

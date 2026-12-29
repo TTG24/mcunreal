@@ -34,10 +34,10 @@ namespace
 	const TCHAR* GNbtItemDyes = TEXT("white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black");
 	const TCHAR* GNbtItemPotions = TEXT("water mundane thick awkward night_vision long_night_vision invisibility long_invisibility leaping long_leaping strong_leaping fire_resistance long_fire_resistance swiftness long_swiftness ")
 		TEXT("strong_swiftness slowness long_slowness strong_slowness turtle_master long_turtle_master strong_turtle_master water_breathing long_water_breathing healing strong_healing harming strong_harming poison long_poison ")
-		TEXT("strong_poison regeneration long_regeneration strong_regeneration strength long_strength strong_strength weakness long_weakness luck slow_falling long_slow_falling wind_charged weaving oozing infested freezing long_freezing"); // PotionIds.java:8-55
+		TEXT("strong_poison regeneration long_regeneration strong_regeneration strength long_strength strong_strength weakness long_weakness luck slow_falling long_slow_falling wind_charged weaving oozing infested freezing long_freezing");
 	const TCHAR* GNbtItemEffects = TEXT("speed slowness haste mining_fatigue strength instant_health instant_damage jump_boost nausea regeneration resistance fire_resistance water_breathing invisibility blindness night_vision hunger ")
 		TEXT("weakness poison wither health_boost absorption saturation glowing levitation luck unluck slow_falling conduit_power dolphins_grace bad_omen hero_of_the_village darkness trial_omen raid_omen wind_charged weaving oozing ")
-		TEXT("infested breath_of_the_nautilus freezing"); // MobEffectIds.java:8-48
+		TEXT("infested breath_of_the_nautilus freezing");
 }
 
 bool MCNbtItem_Read(const FNbtTag& Stack, FMCEquipItem& Out)

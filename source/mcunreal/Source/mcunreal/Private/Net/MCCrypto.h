@@ -1,4 +1,4 @@
-// MCCrypto.h: the login encryption of 26.4 (m264 util/crypto): X25519 key exchange, HKDF-SHA256, AES-128-CFB8 streams; and the RSA signatures of accounts.
+// Makes the talk with a server secret, with a key that both sides agree on.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -8,7 +8,7 @@ class FMCSessionCrypto // SessionKeyExchange (client = side B) + SessionKeys + S
 public:
 	~FMCSessionCrypto() { Reset(); }
 	bool Exchange(const FString& ClientName, int32 Protocol, int64 Salt, bool bAuth, const FString& ServerName, const TArray<uint8>& ServerKeyDer);
-	const TArray<uint8>& PublicKeyDer() const { return OwnDer; }       // ServerboundKeyPacket.clientKey
+	const TArray<uint8>& PublicKeyDer() const { return OwnDer; }
 	const TArray<uint8>& Integrity() const { return Signature; }       // .signature, 32 bytes
 	const FString& AuthDigest() const { return Digest; }                // the server id of joinServer
 	void EnableInbound(); void EnableOutbound(); void Reset();

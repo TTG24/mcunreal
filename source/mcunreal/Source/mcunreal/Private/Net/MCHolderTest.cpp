@@ -2,7 +2,6 @@
 #include "CoreMinimal.h"
 #include "HAL/IConsoleManager.h"
 #include "Gui/MCHudState.h"
-#include "Gui/MCItemValues.h"
 #include "Net/MCConnection.h"
 #include "Net/MCItemHash.h"
 #include "Net/MCRegistryData.h"

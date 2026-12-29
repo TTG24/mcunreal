@@ -1,9 +1,4 @@
-// Only with -mcpaper; the own server (Net/MCOwnServer.h) pauses itself exactly as Java's does and never sleeps. Remove this file with Paper.
-// The pause of the own world (IntegratedServer.tickServer, IntegratedServer.java:145-157, :209-213: while the client pauses, only the connection is
-// ticked). Our own world runs in a server program that has no such switch, and /tick freeze leaves the player ticking (TickRateManager.java:63-65),
-// so the whole program is put to sleep by the system while a pausing screen is open. Nothing is written into the world for it. It wakes for a moment
-// when this client sends something (tickConnection: statistics, options), for console commands, and every 25 seconds, so that neither side takes
-// the other for gone (ReadTimeoutHandler(30), keep-alive 30 s, watchdog 60 s); Paper makes up for at most 5 missed ticks then.
+// Lets the server of the own world sleep while the game is paused.
 #pragma once
 
 #include "CoreMinimal.h"

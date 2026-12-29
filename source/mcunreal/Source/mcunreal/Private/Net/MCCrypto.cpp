@@ -1,5 +1,6 @@
 // MCCrypto.cpp, see MCCrypto.h.
 #include "Net/MCCrypto.h"
+#include "Util/MCDice.h"
 #include "MCUnreal.h"
 #include "Misc/Base64.h"
 
@@ -22,12 +23,6 @@ namespace
 	{
 		TArray<uint8> D; Utf(D, Info); D.Add(1); TArray<uint8> R = Mac(Prk, D); R.SetNum(Len); return R;
 	}
-	struct FJavaRandom // java.util.Random.nextBytes
-	{
-		uint64 S; explicit FJavaRandom(int64 Seed) : S(((uint64)Seed ^ 0x5DEECE66DULL) & ((1ULL << 48) - 1)) {}
-		int32 Next() { S = (S * 0x5DEECE66DULL + 0xBULL) & ((1ULL << 48) - 1); return (int32)(S >> 16); }
-		TArray<uint8> Bytes(int32 N) { TArray<uint8> R; while (R.Num() < N) { int32 V = Next(); for (int32 k = 0; k < 4 && R.Num() < N; ++k, V >>= 8) R.Add((uint8)V); } return R; }
-	};
 }
 
 void FMCSessionCrypto::Reset()
@@ -52,7 +47,7 @@ bool FMCSessionCrypto::Exchange(const FString& ClientName, int32 Protocol, int64
 	TArray<uint8> D; D.Append(ServerKeyDer); D.Add(43); D.Append(OwnDer); const TArray<uint8> A = Mac(AuthKey, D); // computeKeysAuthenticationDigest: 25 bytes in base 32 (hex alphabet)
 	uint32 Acc = 0; int32 Bits = 0; for (int32 i = 0; i < 25; ++i) { Acc = (Acc << 8) | A[i]; Bits += 8; while (Bits >= 5) { Bits -= 5; Digest.AppendChar(TEXT("0123456789ABCDEFGHIJKLMNOPQRSTUV")[(Acc >> Bits) & 31]); } }
 	D.Reset(); Big<int32>(D, Protocol); D.Add(43); Big(D, Salt); D.Add(43); D.Add(bAuth ? 1 : 2); D.Add(43); Utf(D, ServerName); D.Add(43); D.Append(ServerKeyDer); D.Add(43); Utf(D, ClientName); D.Add(43); D.Append(OwnDer); Signature = Mac(IntegrityKey, D); // computeIntegrityDigest
-	int32 Hash = 1; for (const uint8 B : Signature) Hash = (int32)((uint32)Hash * 31u + (uint32)(int32)(int8)B); FJavaRandom R(Hash); IvIn = R.Bytes(16); IvOut = R.Bytes(16); // IVGenerator.generatePair: server to client first
+	int32 Hash = 1; for (const uint8 B : Signature) Hash = (int32)((uint32)Hash * 31u + (uint32)(int32)(int8)B); FMCDice R(Hash); auto Bytes = [&R](int32 N) { TArray<uint8> B; while (B.Num() < N) { int32 V = R.Bits(32); for (int32 K = 0; K < 4 && B.Num() < N; ++K, V >>= 8) B.Add((uint8)V); } return B; }; IvIn = Bytes(16); IvOut = Bytes(16); // IVGenerator.generatePair: server to client first
 	return true;
 }
 

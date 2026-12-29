@@ -10,7 +10,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
-static FString MCQP_Unescape(const FString& S) // StringEscapeUtils.unescapeJava (Main.unescapeJavaArgument)
+static FString MCQP_Unescape(const FString& S)
 {
 	FString R; for (int32 i = 0; i < S.Len(); ++i)
 	{
@@ -22,7 +22,7 @@ static FString MCQP_Unescape(const FString& S) // StringEscapeUtils.unescapeJava
 	}
 	return R;
 }
-static FString MCQP_Escape(const FString& S) // StringEscapeUtils.escapeJava (ExtraCodecs.ESCAPED_STRING)
+static FString MCQP_Escape(const FString& S)
 {
 	FString R; for (const TCHAR C : S)
 	{

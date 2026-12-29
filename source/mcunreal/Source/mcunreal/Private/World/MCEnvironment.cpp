@@ -1,14 +1,15 @@
 #include "World/MCEnvironment.h"
+#include "Util/MCDice.h"
+#include "World/Motes/MCMote.h"
 #include "MCUnreal.h"
-#include "Gui/MCHud.h" // GMCHud.Boss.DarkenScreen()/WorldFog(): boss fog + darkening ramp (GameRenderer.java:297-305)
+#include "Gui/MCHud.h"
 #include "Net/MCBuffer.h"   // FNbtTag
 #include "Net/MCTagStore.h"
 #include "World/MCBlockRegistry.h"
 #include "World/MCItemModels.h"
-#include "World/Particles/MCParticleCore.h"
 #include "Sound/MCSoundLoops.h" // SyncEnvironment
 #include "Dom/JsonValue.h"
-#include "Net/MCProtocol.h" // GMC264TickRateManager.RunsNormally(): ClientLevel.java:306 / GameRenderer.java:296 freeze gates
+#include "Net/MCProtocol.h"
 #include "Player/MCOptions.h" // GMCOptions.Get: cloudRange, hideLightningFlashes, darknessEffectScale
 #include "Dom/JsonObject.h"
 #include "HAL/IConsoleManager.h"
@@ -35,47 +36,29 @@ namespace
 		for (int32 i = 0; i < 8; ++i) if (S == Moon[i]) return FVector4f((float)i, 0, 0, 0);
 		return FVector4f(0, 0, 0, 0);
 	}
-	bool IsStep(const FString& Key) // AttributeType.ofNotInterpolated: a keyframe holds until the next one, and nothing lies between two ticks
+	bool IsStep(const FString& Key)
 	{
 		static const TSet<FString> S = { TEXT("minecraft:gameplay/creaking_active"), TEXT("minecraft:audio/firefly_bush_sounds"), TEXT("minecraft:gameplay/water_evaporates"), TEXT("minecraft:gameplay/piglins_zombify"), TEXT("minecraft:gameplay/fast_lava"),
 			TEXT("minecraft:visual/moon_phase"), TEXT("minecraft:visual/has_sky_occluder"), TEXT("minecraft:visual/default_dripstone_particle"), TEXT("minecraft:audio/background_music"), TEXT("minecraft:audio/ambient_sounds") };
 		return S.Contains(Key);
 	}
 	bool IsJsonAttr(const FString& Key) { return Key == TEXT("minecraft:visual/ambient_particles") || Key == TEXT("minecraft:visual/default_dripstone_particle") || Key == TEXT("minecraft:audio/background_music") || Key == TEXT("minecraft:audio/ambient_sounds"); }
-	// EasingType: 0 linear, 1 constant, 2 cubic_bezier, then in_*, in_out_* and out_* of these
-	const TCHAR* const EaseNames[10] = { TEXT("back"), TEXT("bounce"), TEXT("circ"), TEXT("cubic"), TEXT("elastic"), TEXT("expo"), TEXT("quad"), TEXT("quart"), TEXT("quint"), TEXT("sine") };
-	uint8 EaseOf(const FString& In) { FString S = In; S.RemoveFromStart(TEXT("minecraft:")); if (S == TEXT("constant")) return 1; for (int32 i = 0; i < 10; ++i) for (int32 k = 0; k < 3; ++k) if (S == FString(k == 0 ? TEXT("in_") : k == 1 ? TEXT("in_out_") : TEXT("out_")) + EaseNames[i]) return (uint8)(3 + k * 10 + i); return 0; }
-	float EaseIn(int32 Kind, float x);
-	float EaseOut(int32 Kind, float x) // Ease.java
+	// ---- how a value goes from one key to the next: 0 straight, 1 it jumps, 2 along a curve of its own, from 3 on ten shapes in three ways each: slow at the start, slow at both ends, slow at the end
+	const TCHAR* const Shapes[] = { TEXT("back"), TEXT("bounce"), TEXT("circ"), TEXT("cubic"), TEXT("elastic"), TEXT("expo"), TEXT("quad"), TEXT("quart"), TEXT("quint"), TEXT("sine") }; enum { Back, Bounce, Circle, Cubic, Elastic, Expo, Quad, Quart, Quint, Sine };
+	uint8 EaseOf(const FString& In) { FString S = In; S.RemoveFromStart(TEXT("minecraft:")); if (S == TEXT("constant")) return 1; int32 Way = 0; for (const TCHAR* Start : { TEXT("in_out_"), TEXT("in_"), TEXT("out_") }) { if (S.RemoveFromStart(Start)) for (int32 I = 0; I < 10; ++I) if (S == Shapes[I]) return (uint8)(3 + (Way == 0 ? 10 : Way == 1 ? 0 : 20) + I); ++Way; } return 0; }
+	double Slow(int32 Shape, double X, double Overshoot, double Period) // from 0 to 1, slow at the start
 	{
-		switch (Kind)
+		switch (Shape)
 		{
-		case 0: { const float d = x - 1.0f; return 1.0f + 2.70158f * d * d * d + 1.70158f * d * d; }
-		case 1: { const auto Q = [x](float C) { return 7.5625f * (x - C) * (x - C); }; return x < 0.36363637f ? Q(0.0f) : x < 0.72727275f ? Q(0.54545456f) + 0.75f : x < 0.9090909090909091 ? Q(0.8181818f) + 0.9375f : Q(0.95454544f) + 0.984375f; }
-		case 2: return FMath::Sqrt(1.0f - (x - 1.0f) * (x - 1.0f));
-		case 4: return x == 0.0f || x == 1.0f ? x : (float)(FMath::Pow(2.0, -10.0 * x) * FMath::Sin((x * 10.0 - 0.75) * (UE_DOUBLE_PI * 2.0 / 3.0)) + 1.0);
-		case 5: return x == 1.0f ? 1.0f : 1.0f - (float)FMath::Pow(2.0, -10.0 * x);
-		case 9: return FMath::Sin(x * UE_HALF_PI);
-		default: return 1.0f - EaseIn(Kind, 1.0f - x); // cubic, quad, quart, quint
+		case Back: return X * X * ((Overshoot + 1) * X - Overshoot); case Circle: return 1 - FMath::Sqrt(FMath::Max(0.0, 1 - X * X)); case Expo: return X <= 0 ? 0 : FMath::Pow(2.0, 10 * X - 10); case Sine: return 1 - FMath::Cos(X * UE_DOUBLE_HALF_PI); case Cubic: return X * X * X; case Quart: return FMath::Pow(X, 4); case Quint: return FMath::Pow(X, 5); default: return X * X;
+		case Elastic: return X <= 0 || X >= 1 ? X : -FMath::Pow(2.0, 10 * X - 10) * FMath::Sin((X - 1 - Period / 4) * UE_DOUBLE_TWO_PI / Period); // swings before it goes
+		case Bounce: { const double Y = 1 - X; double Mid = 0, Low = 0; if (Y >= 1 / 2.75) { const bool bLast = Y >= 2.5 / 2.75, bSecond = Y < 2 / 2.75; Mid = (bSecond ? 1.5 : bLast ? 2.625 : 2.25) / 2.75; Low = bSecond ? 0.75 : bLast ? 0.984375 : 0.9375; } return 1 - (7.5625 * FMath::Square(Y - Mid) + Low); } // a ball that comes to rest, backwards
 		}
 	}
-	float EaseIn(int32 Kind, float x)
+	float Eased(uint8 Ease, float X) // Ease: from 3 on
 	{
-		switch (Kind)
-		{
-		case 0: return x * x * (2.70158f * x - 1.70158f); case 1: return 1.0f - EaseOut(1, 1.0f - x); case 2: return 1.0f - FMath::Sqrt(1.0f - x * x); case 3: return x * x * x;
-		case 4: return x == 0.0f || x == 1.0f ? x : (float)(-FMath::Pow(2.0, 10.0 * x - 10.0) * FMath::Sin((x * 10.0 - 10.75) * (UE_DOUBLE_PI * 2.0 / 3.0)));
-		case 5: return x == 0.0f ? 0.0f : (float)FMath::Pow(2.0, 10.0 * x - 10.0); case 6: return x * x; case 7: return x * x * x * x; case 8: return x * x * x * x * x; default: return 1.0f - FMath::Cos(x * UE_HALF_PI);
-		}
+		const int32 Shape = (Ease - 3) % 10, Way = (Ease - 3) / 10; constexpr double Far = 1.70158, Farther = Far * 1.525; if (Way == 0) return (float)Slow(Shape, X, Far, 0.3); if (Way == 2) return (float)(1 - Slow(Shape, 1 - X, Far, 0.3)); const double Half = X < 0.5f ? Slow(Shape, 2.0 * X, Farther, 0.45) / 2 : 1 - Slow(Shape, 2 - 2.0 * X, Farther, 0.45) / 2; return (float)Half;
 	}
-	float EaseInOut(int32 Kind, float x)
-	{
-		if (Kind == 0) { if (x < 0.5f) return 4.0f * x * x * (7.189819f * x - 2.5949094f) / 2.0f; const float d = 2.0f * x - 2.0f; return (d * d * (3.5949094f * d + 2.5949094f) + 2.0f) / 2.0f; }
-		if (Kind == 4) { if (x == 0.0f || x == 1.0f) return x; const double S = FMath::Sin((20.0 * x - 11.125) * (UE_DOUBLE_PI * 4.0 / 9.0)); return x < 0.5f ? (float)(-(FMath::Pow(2.0, 20.0 * x - 10.0) * S) / 2.0) : (float)(FMath::Pow(2.0, -20.0 * x + 10.0) * S / 2.0 + 1.0); }
-		if (Kind == 9) return -(FMath::Cos(UE_PI * x) - 1.0f) / 2.0f;
-		return x < 0.5f ? EaseIn(Kind, 2.0f * x) / 2.0f : 1.0f - EaseIn(Kind, 2.0f - 2.0f * x) / 2.0f; // the others are the two halves of in
-	}
-	// AttributeModifier.OperationId; colours have their own kinds, because addition and blending treat them differently (ColorModifier.java, FloatModifier.java, BooleanModifier.java).
 	enum EMod : uint8 { ModOverride, ModMultiply, ModMaximum, ModMinimum, ModAdd, ModSubtract, ModBlend, ModAddRgb, ModSubtractRgb, ModBlendRgb, ModGray, ModAnd, ModNand, ModOr, ModNor, ModXor, ModXnor };
 	bool IsColorAttr(const FString& Key) { return Key.EndsWith(TEXT("_color")) || Key.EndsWith(TEXT("_tint")); }
 	uint8 ParseMod(const FString& S, bool bColor)
@@ -98,7 +81,7 @@ namespace
 		if (IsColorAttr(Key) && Mod != ModGray)
 		{
 			const TArray<TSharedPtr<FJsonValue>>* L = nullptr;
-			if (V->Type == EJson::Array && V->TryGetArray(L) && L->Num() >= 3) return FVector4f((float)(*L)[0]->AsNumber(), (float)(*L)[1]->AsNumber(), (float)(*L)[2]->AsNumber(), L->Num() > 3 ? (float)(*L)[3]->AsNumber() : 1.0f); // ExtraCodecs.java:139-150
+			if (V->Type == EJson::Array && V->TryGetArray(L) && L->Num() >= 3) return FVector4f((float)(*L)[0]->AsNumber(), (float)(*L)[1]->AsNumber(), (float)(*L)[2]->AsNumber(), L->Num() > 3 ? (float)(*L)[3]->AsNumber() : 1.0f);
 			if (V->Type == EJson::Number) { const uint32 C = (uint32)(int64)V->AsNumber(); FVector4f R = Rgb24(C); if (C >> 24) R.W = (C >> 24) / 255.0f; return R; }
 		}
 		FVector4f R = ParseValue(V); if (Mod == ModBlend) R.Y = 1.0f; // FloatWithAlpha(value): alpha 1
@@ -121,16 +104,12 @@ namespace
 	int32 ParseColor(const TSharedPtr<FJsonObject>& O, const TCHAR* K, int32 Def) { FString S; return O->TryGetStringField(K, S) ? (int32)FCString::Strtoui64(*S + 1, nullptr, 16) : Def; }
 	FVector3f Lerp3(float A, const FVector3f& X, const FVector3f& Y) { return X + (Y - X) * A; }
 	FVector3f Clamp01(const FVector3f& V) { return FVector3f(FMath::Clamp(V.X, 0.f, 1.f), FMath::Clamp(V.Y, 0.f, 1.f), FMath::Clamp(V.Z, 0.f, 1.f)); }
-	// EnvironmentAttributeProbe.ValueProbe.get (:67-73): partialTickLerp(previous-tick sample, current-tick sample).
-	// ANGLE_DEGREES = ofDegrees(90) (AttributeTypes.java): wrap delta, |delta| >= 90 -> to. RGB/ARGB_COLOR = ARGB.srgbLerp
-	// vec3/vec4 = plain per-component lerp (ARGB.java:259-265); FLOAT = Mth.lerp (LerpFunction.java). Same result either way.
 	FVector4f LerpAttrPartial(const FString& Name, const FVector4f& A, const FVector4f& B, float P)
 	{
 		if (Name.Contains(TEXT("angle"))) { const float D = FMath::FindDeltaAngleDegrees(A.X, B.X); return FVector4f(FMath::Abs(D) >= 90.0f ? B.X : A.X + P * D, A.Y, A.Z, A.W); }
 		return A + (B - A) * P;
 	}
 
-	// EnvironmentAttributes.java defaults of the visual attributes.
 	const TMap<FString, FVector4f>& Defaults()
 	{
 		static const TMap<FString, FVector4f> D = {
@@ -182,9 +161,9 @@ void FMCEnvironment::ReadAttributes(const TSharedPtr<FJsonObject>& O, TMap<FStri
 }
 
 // ---- particles of a place
-static bool MCEnv_Particle(const TSharedPtr<FJsonObject>& O, mcp::ParticleOptions& Out) // ParticleTypes.CODEC: "type" and the options of that type
+static bool MCEnv_Particle(const TSharedPtr<FJsonObject>& O, FMCMoteSpec& Out) // ParticleTypes.CODEC: "type" and the options of that type
 {
-	FString T; if (!O || !O->TryGetStringField(TEXT("type"), T)) return false; Out = mcp::ParticleOptions(*T); if (Out.Type < 0) return false;
+	FString T; if (!O || !O->TryGetStringField(TEXT("type"), T)) return false; Out = FMCMoteSpec(*T); if (Out.Type < 0) return false;
 	const auto Color = [&O](const TCHAR* K, int32& C) // an int, or three or four floats
 	{
 		const TArray<TSharedPtr<FJsonValue>>* L = nullptr; double N = 0; if (O->TryGetNumberField(K, N)) { C = (int32)(uint32)(int64)N; return; }
@@ -196,7 +175,7 @@ static bool MCEnv_Particle(const TSharedPtr<FJsonObject>& O, mcp::ParticleOption
 	Num(TEXT("radius"), Out.Radius); Num(TEXT("pop_chance"), Out.PopChance); Num(TEXT("burst_impulse_base"), Out.BaseScale); // current_down, bubble_column_up, geyser_base and geyser_poof
 	const auto Int = [&O](const TCHAR* K, int32& I) { double N = 0; if (O->TryGetNumberField(K, N)) I = (int32)N; }; Int(TEXT("delay"), Out.Delay); Int(TEXT("water_blocks"), Out.WaterBlocks); Int(TEXT("duration"), Out.Duration); Int(TEXT("arrival_in_ticks"), Out.Duration); // shriek, geysers, trail, vibration
 	const auto Vec = [&Out](const FJsonObject& From, const TCHAR* K, double Add) { const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (From.TryGetArrayField(K, L) && L->Num() == 3) Out.Target = FVector((*L)[0]->AsNumber(), (*L)[1]->AsNumber(), (*L)[2]->AsNumber()) + FVector(Add); };
-	Vec(*O, TEXT("target"), 0.0); if (const TSharedPtr<FJsonObject>* Dest = nullptr; O->TryGetObjectField(TEXT("destination"), Dest)) Vec(**Dest, TEXT("pos"), 0.5); // Vec3; BlockPositionSource gives the middle of its block, an entity is not allowed there (VibrationParticleOption.java:14)
+	Vec(*O, TEXT("target"), 0.0); if (const TSharedPtr<FJsonObject>* Dest = nullptr; O->TryGetObjectField(TEXT("destination"), Dest)) Vec(**Dest, TEXT("pos"), 0.5);
 	const TSharedPtr<FJsonObject>* Sub = nullptr; FString Name;
 	if (O->TryGetObjectField(TEXT("item"), Sub)) (*Sub)->TryGetStringField(TEXT("id"), Name); else O->TryGetStringField(TEXT("item"), Name);
 	if (!Name.IsEmpty()) Out.ItemId = FMath::Max(0, MCItemModels::IdOf(Name));
@@ -250,18 +229,18 @@ const FMCEnvironment::FParticlesHere& FMCEnvironment::ParticlesHere(int32 BiomeI
 	if (const FDim* D = bTimedParticles ? Dims.Find(DimId) : nullptr) for (const FString& TId : D->Timelines)
 	{
 		const FTimeline* T = Timelines.Find(TId); const FJsonTrack* K = T ? T->Json.Find(TEXT("minecraft:visual/ambient_particles")) : nullptr; if (!K) continue; const FClock* C = Clocks.Find(T->Clock);
-		int32 A = 0, B = 0; const float X = Segment(*K, T->Period, C ? C->Total : 6000, A, B); TArray<FAmbientParticle> Arg; // LerpFunction.ofListCrossFade: both lists with their share, one alone at 0 and 1
+		int32 A = 0, B = 0; const float X = Segment(*K, T->Period, C ? C->Total : 6000, A, B); TArray<FAmbientParticle> Arg;
 		const auto From = [&](int32 I, float Share) { const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (K->Values[I] && K->Values[I]->TryGetArray(L)) for (const auto& V : *L) if (const TSharedPtr<FJsonObject>* One = nullptr; V && V->TryGetObject(One)) Put(**One, Share, Arg); };
 		if (X != 1.0f) From(A, 1.0f - X); if (X != 0.0f) From(B, X); if (K->Mod == 0) R.List.Reset(); R.List.Append(MoveTemp(Arg));
 	}
 	if (const TSharedPtr<FJsonValue> V = bTimedParticles ? TimelineValue(TEXT("minecraft:visual/default_dripstone_particle")) : nullptr) if (const TSharedPtr<FJsonObject>* O = nullptr; V->TryGetObject(O) && Parsed(*O)) R.Drip = ParsedParticles[O->Get()];
-	if (!R.Drip) R.Drip = MakeShared<mcp::ParticleOptions>(TEXT("dripping_dripstone_water"));
+	if (!R.Drip) R.Drip = MakeShared<FMCMoteSpec>(TEXT("dripping_dripstone_water"));
 	return HereCache.Add(Key, MoveTemp(R));
 }
-const mcp::ParticleOptions* FMCEnvironment::Parsed(const TSharedPtr<FJsonObject>& O) const // null: not a particle
+const FMCMoteSpec* FMCEnvironment::Parsed(const TSharedPtr<FJsonObject>& O) const // null: not a particle
 {
-	if (const TSharedPtr<mcp::ParticleOptions>* K = ParsedParticles.Find(O.Get())) return K->Get(); mcp::ParticleOptions Opt; const bool bOk = MCEnv_Particle(O, Opt);
-	return ParsedParticles.Add(O.Get(), bOk ? MakeShared<mcp::ParticleOptions>(Opt) : TSharedPtr<mcp::ParticleOptions>()).Get();
+	if (const TSharedPtr<FMCMoteSpec>* K = ParsedParticles.Find(O.Get())) return K->Get(); FMCMoteSpec Opt; const bool bOk = MCEnv_Particle(O, Opt);
+	return ParsedParticles.Add(O.Get(), bOk ? MakeShared<FMCMoteSpec>(Opt) : TSharedPtr<FMCMoteSpec>()).Get();
 }
 TSharedPtr<FJsonValue> FMCEnvironment::TimelineValue(const FString& Attribute) const // the last timeline that has it wins: they all override
 {
@@ -283,13 +262,13 @@ FVector4f FMCEnvironment::ApplyRaw(const TSharedPtr<FJsonValue>& Entry, const FS
 	return ParseArg(Key, ModOverride, Entry);
 }
 const TArray<FMCEnvironment::FAmbientParticle>& FMCEnvironment::AmbientParticles(int32 Id) { return ParticlesHere(Id).List; }
-const mcp::ParticleOptions& FMCEnvironment::DripstoneParticle(int32 Id) { return *ParticlesHere(Id).Drip; }
+const FMCMoteSpec& FMCEnvironment::DripstoneParticle(int32 Id) { return *ParticlesHere(Id).Drip; }
 bool FMCEnvironment::FlagAt(const TCHAR* Attribute, int32 Id) const
 {
 	FBiomeMix M; if (BiomeOrder.IsValidIndex(Id)) M.Emplace(BiomeOrder[Id], 1.0f); return ValueAt(Attribute, M.Num() ? &M : nullptr).X != 0.0f;
 }
 
-FMCEnvironment::FDim FMCEnvironment::ReadDim(const TSharedPtr<FJsonObject>& O) // DimensionType.java:81-105
+FMCEnvironment::FDim FMCEnvironment::ReadDim(const TSharedPtr<FJsonObject>& O)
 {
 	FDim D; D.Particles = ReadParticles(O); ReadAttributes(O, D.Attr); FString S;
 	const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (O->TryGetArrayField(TEXT("timelines"), L)) { for (const auto& T : *L) D.Timelines.Add(T->AsString()); } else if (O->TryGetStringField(TEXT("timelines"), S)) D.Timelines.Add(S); // a "#tag" is resolved by SyncRegistries
@@ -300,7 +279,7 @@ FMCEnvironment::FDim FMCEnvironment::ReadDim(const TSharedPtr<FJsonObject>& O) /
 	O->TryGetStringField(TEXT("default_clock"), D.Clock); return D;
 }
 
-FMCEnvironment::FTimeline FMCEnvironment::ReadTimeline(const TSharedPtr<FJsonObject>& O) // Timeline.java:37-45
+FMCEnvironment::FTimeline FMCEnvironment::ReadTimeline(const TSharedPtr<FJsonObject>& O)
 {
 	FTimeline T; if (!O->TryGetStringField(TEXT("clock"), T.Clock)) T.Clock = TEXT("minecraft:overworld");
 	if (!O->TryGetNumberField(TEXT("period"), T.Period)) O->TryGetNumberField(TEXT("period_ticks"), T.Period);
@@ -324,7 +303,7 @@ FMCEnvironment::FTimeline FMCEnvironment::ReadTimeline(const TSharedPtr<FJsonObj
 	return T;
 }
 
-FMCBiomeInfo FMCEnvironment::ReadBiome(const TSharedPtr<FJsonObject>& O) // Biome.NETWORK_CODEC (Biome.java:59-66), BiomeSpecialEffects.CODEC
+FMCBiomeInfo FMCEnvironment::ReadBiome(const TSharedPtr<FJsonObject>& O)
 {
 	FMCBiomeInfo B; double V = 0; FString M;
 	if (O->TryGetNumberField(TEXT("temperature"), V)) B.Temperature = (float)V; if (O->TryGetNumberField(TEXT("downfall"), V)) B.Downfall = (float)V;
@@ -379,19 +358,19 @@ void FMCEnvironment::SetClock(const FString& Id, int64 Total, float Partial, flo
 
 void FMCEnvironment::Tick()
 {
-	if (GMC264TickRateManager.RunsNormally()) // ClientLevel.java:306-311: tickTime skipped while the server is frozen
+	if (GMC264TickRateManager.RunsNormally())
 	{
-		++GameTime; // tickTime :453-457: setGameTime(gameTime + 1), the clocks advance with it
+		++GameTime;
 		for (auto& KV : Clocks) { FClock& C = KV.Value; C.Prev = C.Total; C.Partial += C.Rate; const int64 W = (int64)FMath::FloorToFloat(C.Partial); C.Total += W; C.Partial -= (float)W; }
 	}
 	if (bTimedParticles) HereCache.Reset(); // the timelines have moved on
 	PrevRain = Rain; PrevThunder = Thunder; // the server sends every step of a weather change
-	BlockLightFlicker = (BlockLightFlicker + (FMath::FRand() - FMath::FRand()) * FMath::FRand() * FMath::FRand() * 0.1f) * 0.9f; // LightmapRenderStateExtractor.java:31-36 tick(), GameRenderer.java:289 NOT gated
-	if (GMC264TickRateManager.RunsNormally()) // GameRenderer.java:296-305: boss overlay world darkening ramp inside the runsNormally gate
+	BlockLightFlicker = (BlockLightFlicker + (FMath::FRand() - FMath::FRand()) * FMath::FRand() * FMath::FRand() * 0.1f) * 0.9f;
+	if (GMC264TickRateManager.RunsNormally())
 	{
-		BossDarkenO = BossDarken; // :297 previous value kept for the render lerp
+		BossDarkenO = BossDarken;
 		if (GMCHud.Boss.DarkenScreen()) BossDarken = FMath::Min(1.0f, BossDarken + 0.05f);
-		else if (BossDarken > 0.0f) BossDarken -= 0.0125f; // :303-304 decay, no clamp below 0
+		else if (BossDarken > 0.0f) BossDarken -= 0.0125f;
 	}
 	TickEndFlash();
 	Cache.Reset();
@@ -413,14 +392,14 @@ FVector4f FMCEnvironment::Apply(uint8 Mod, const FVector4f& A, const FVector4f& 
 	case ModAdd: return FVector4f(A.X + B.X, 0, 0, 0);
 	case ModSubtract: return FVector4f(A.X - B.X, 0, 0, 0);
 	case ModBlend: return FVector4f(FMath::Lerp(A.X, B.X, B.Y), 0, 0, 0);
-	case ModAddRgb: return FVector4f(FMath::Min(A.X + B.X, 1.0f), FMath::Min(A.Y + B.Y, 1.0f), FMath::Min(A.Z + B.Z, 1.0f), A.W); // ARGB.java:110-128
+	case ModAddRgb: return FVector4f(FMath::Min(A.X + B.X, 1.0f), FMath::Min(A.Y + B.Y, 1.0f), FMath::Min(A.Z + B.Z, 1.0f), A.W);
 	case ModSubtractRgb: return FVector4f(FMath::Max(A.X - B.X, 0.0f), FMath::Max(A.Y - B.Y, 0.0f), FMath::Max(A.Z - B.Z, 0.0f), A.W);
-	case ModBlendRgb: // ARGB.alphaBlend (:213-250); an opaque destination gives the RGB version
+	case ModBlendRgb:
 	{
 		if (B.W <= 0.0f) return A; const float Al = B.W + A.W * (1.0f - B.W); const auto Ch = [&](float X, float Y) { return (Y * B.W + X * (Al - B.W)) / Al; };
 		return FVector4f(Ch(A.X, B.X), Ch(A.Y, B.Y), Ch(A.Z, B.Z), Al);
 	}
-	case ModGray: { const float G = FMath::Clamp((A.X * 0.3f + A.Y * 0.59f + A.Z * 0.11f) * B.X, 0.0f, 1.0f); return FVector4f(FMath::Lerp(A.X, G, B.Y), FMath::Lerp(A.Y, G, B.Y), FMath::Lerp(A.Z, G, B.Y), A.W); } // ColorModifier.java BLEND_TO_GRAY
+	case ModGray: { const float G = FMath::Clamp((A.X * 0.3f + A.Y * 0.59f + A.Z * 0.11f) * B.X, 0.0f, 1.0f); return FVector4f(FMath::Lerp(A.X, G, B.Y), FMath::Lerp(A.Y, G, B.Y), FMath::Lerp(A.Z, G, B.Y), A.W); }
 	case ModAnd: case ModNand: case ModOr: case ModNor: case ModXor: case ModXnor:
 	{
 		const bool X = A.X != 0.0f, Y = B.X != 0.0f, R = Mod <= ModNand ? X && Y : Mod <= ModNor ? X || Y : X != Y;
@@ -452,7 +431,7 @@ float FMCEnvironment::Segment(const FKeys& T, int32 Period, int64 Ticks, int32& 
 			float Lo = 0.0f, Hi = 1.0f; for (int32 i = 0; i < 64 && Lo < Hi; ++i) { const float E = Curve(T.Bez[0], T.Bez[2], t) - X; if (FMath::Abs(E) < 1.0e-5f) break; (E < 0.0f ? Lo : Hi) = t; t = (Hi + Lo) / 2.0f; } // solveTBisect
 			X = Curve(T.Bez[1], T.Bez[3], t);
 		}
-		else if (T.Ease > 2) { const int32 K = (T.Ease - 3) % 10; X = T.Ease < 13 ? EaseIn(K, X) : T.Ease < 23 ? EaseInOut(K, X) : EaseOut(K, X); }
+		else if (T.Ease > 2) X = Eased(T.Ease, X);
 		return X;
 	};
 	if (Period > 0 && S < T.Ticks[0]) return Seg(N - 1, T.Ticks[N - 1] - Period, 0, T.Ticks[0]);
@@ -462,7 +441,7 @@ float FMCEnvironment::Segment(const FKeys& T, int32 Period, int64 Ticks, int32& 
 
 bool MCEnvLayerIsDisabled(const FString& AttrId, int32 LayerIndex); bool MCEnvAnyLayerDisabled(const FString& AttrId); bool MCEnvIsWeatherAttr(const FString& AttrId); // the F3+5 screen (Gui/MCEnvAttributeScreen.cpp)
 
-void FMCEnvironment::SampleBiomes(const FVector& Pos, TFunctionRef<const FString*(int32, int32, int32)> BiomeAt, FBiomeMix& Out) // GaussianSampler.sample over quart cells
+void FMCEnvironment::SampleBiomes(const FVector& Pos, TFunctionRef<const FString*(int32, int32, int32)> BiomeAt, FBiomeMix& Out)
 {
 	static const double K[7] = { 0, 1, 4, 6, 4, 1, 0 }; Out.Reset(); const FVector P = Pos * 0.25 - FVector(0.5);
 	const int32 IX = FMath::FloorToInt32(P.X), IY = FMath::FloorToInt32(P.Y), IZ = FMath::FloorToInt32(P.Z); const double RX = P.X - IX, RY = P.Y - IY, RZ = P.Z - IZ; double Sum = 0;
@@ -488,7 +467,6 @@ FVector4f FMCEnvironment::Compute(const FString& Name, const FBiomeMix* At, TArr
 	const FVector4f* Def = Defaults().Find(Name);
 	FVector4f V = Def ? *Def : Name == TEXT("minecraft:gameplay/sky_light_level") ? FVector4f(15, 0, 0, 0) : FVector4f(0, 0, 0, 0);
 	const FDim* D = Dims.Find(DimId);
-	// Layers are counted in the order they are added (EnvironmentAttributeSystem.java:372-391), a switched-off one is passed over (:333-335).
 	const bool bAnyOff = MCEnvAnyLayerDisabled(Key); int32 Layer = 0;
 	auto On = [&]() { return !bAnyOff || !MCEnvLayerIsDisabled(Key, Layer++); };
 	const auto Note = [&](int32 Kind, uint8 Mod, bool bOn, const FVector4f& Arg = FVector4f(0, 0, 0, 0)) { if (Trace) { FLayerValue& L = Trace->AddDefaulted_GetRef(); L.Kind = Kind; L.Mod = Mod; L.bOff = !bOn; L.After = V; L.Arg = Arg; } };
@@ -512,10 +490,8 @@ FVector4f FMCEnvironment::Compute(const FString& Name, const FBiomeMix* At, TArr
 		if (!K) continue; if (!On()) { Note(2, K->Mod, false, Sample(*K, T->Period, Clocks.Find(T->Clock) ? Clocks.Find(T->Clock)->Total : 6000)); continue; }
 		const FClock* C = Clocks.Find(T->Clock);
 		const int64 Now = C ? C->Total : 6000, Before = C ? C->Prev : 6000; // a stopped clock has the same value in both ticks
-		// EnvironmentAttributeProbe.ValueProbe.get (:67-73): lerp(previous-tick sample, current-tick sample, partialTicks).
 		V = Apply(K->Mod, V, Before != Now && !IsStep(Key) ? LerpAttrPartial(Name, Sample(*K, T->Period, Before), Sample(*K, T->Period, Now), PartialTick) : Sample(*K, T->Period, Now)); Note(2, K->Mod, true, Sample(*K, T->Period, Now));
 	}
-	// WeatherAttributes: rain and thunder each transform the clear value, blended by their levels. Level.canHaveWeather (Level.java:934-936): sky light, no ceiling, not the End.
 	const float Th = ThunderLevel(), Ra = RainLevel() - Th;
 	const bool bWeatherLayer = D && D->bSkyLight && !D->bCeiling && LevelName != TEXT("minecraft:the_end") && MCEnvIsWeatherAttr(Key), bWeatherOn = !bWeatherLayer || On();
 	if (bWeatherOn && D && D->bSkyLight && !D->bCeiling && LevelName != TEXT("minecraft:the_end") && (Ra > 0.0f || Th > 0.0f))
@@ -540,9 +516,6 @@ FVector4f FMCEnvironment::Compute(const FString& Name, const FBiomeMix* At, TArr
 		if (Th > 0.0f && Weather(V, true, O)) V = V + (O - V) * Th;
 	}
 	if (bWeatherLayer) Note(3, 255, bWeatherOn);
-	// ClientLevel.addEnvironmentAttributeLayers (:275-278): time-based flash layers, after the weather layers.
-	// flashColor = (0.8, 0.8, 1.0) (:274); srgbLerp(0.22, p0, p1) = p0.lerp(p1, alpha) (ARGB.java:259-261),
-	// values are plain 0..1 floats. The hideLightningFlashes option (ClientLevel.java:984) is applied where SkyFlashTime is set, MCWeather.cpp.
 	if (SkyFlashTime > 0 && (Name == TEXT("sky_color") || Name == TEXT("sky_light_factor")) && On())
 	{
 		if (Name == TEXT("sky_color")) V = FVector4f(FMath::Lerp(V.X, 0.8f, 0.22f), FMath::Lerp(V.Y, 0.8f, 0.22f), FMath::Lerp(V.Z, 1.0f, 0.22f), V.W);
@@ -557,15 +530,15 @@ void FMCEnvironment::Lightmap(TFunctionRef<void(int32, int32, const FVector3f&)>
 	const auto Bright = [](float L) { return L / (4.0f - 3.0f * L); };
 	const FVector3f Amb = Rgb(TEXT("ambient_light_color")), NV = Rgb(TEXT("night_vision_color")) * NightVision, Tint = Rgb(TEXT("block_light_tint")), SkyColor = Rgb(TEXT("sky_light_color")), Base(FMath::Max(Amb.X, NV.X), FMath::Max(Amb.Y, NV.Y), FMath::Max(Amb.Z, NV.Z));
 	float SkyFactor = Float(TEXT("sky_light_factor"));
-	const float FI = FMath::Lerp(OldFlashIntensity, FlashIntensity, PartialTick); // EndFlashState.getIntensity (EndFlashState.java:54-56); 0 outside the end
-	if (GMCOptions.Get(TEXT("hideLightningFlashes")) == 0.0) SkyFactor += GMCHud.Boss.WorldFog() ? FI / 3.0f : FI; // LightmapRenderStateExtractor.java:56-64
+	const float FI = FMath::Lerp(OldFlashIntensity, FlashIntensity, PartialTick);
+	if (GMCOptions.Get(TEXT("hideLightningFlashes")) == 0.0) SkyFactor += GMCHud.Boss.WorldFog() ? FI / 3.0f : FI;
 	const float Boss = BossDarkening(PartialTick), Pulse = DarknessPulse();
 	for (int32 Sky = 0; Sky < 16; ++Sky) for (int32 Block = 0; Block < 16; ++Block)
 	{
 		if ((OnlyBlock >= 0 && Block != OnlyBlock) || (OnlySky >= 0 && Sky != OnlySky)) continue; const float BL = Block / 15.0f, SL = Sky / 15.0f; FVector3f C = Base;
 		C += SkyColor * (Bright(SL) * SkyFactor);
 		const float Mix = 0.9f * (2.0f * BL - 1.0f) * (2.0f * BL - 1.0f);
-		C += Lerp3(Mix, Tint, FVector3f(1, 1, 1)) * (Bright(BL) * (BlockLightFlicker + 1.4f)); // LightmapRenderStateExtractor.java:52: blockFactor = flicker + 1.4
+		C += Lerp3(Mix, Tint, FVector3f(1, 1, 1)) * (Bright(BL) * (BlockLightFlicker + 1.4f));
 		C = Lerp3(Boss, C, C * FVector3f(0.7f, 0.6f, 0.6f)); // lightmap.fsh: boss overlay, then the darkness pulse, then the brightness
 		C = Clamp01(C - FVector3f(Pulse, Pulse, Pulse));
 		const float Max = C.GetMax();
@@ -573,15 +546,15 @@ void FMCEnvironment::Lightmap(TFunctionRef<void(int32, int32, const FVector3f&)>
 		Put(Block, Sky, C);
 	}
 }
-FVector3f FMCEnvironment::Lightmap(int32 Block, int32 Sky, float NightVision) const { FVector3f R(0, 0, 0); Block = FMath::Clamp(Block, 0, 15); Sky = FMath::Clamp(Sky, 0, 15); Lightmap([&R](int32, int32, const FVector3f& C) { R = C; }, NightVision, Block, Sky); return R; }
+FVector3f FMCEnvironment::Lightmap(int32 Block, int32 Sky, float NightVision) const { FVector3f One = FVector3f::ZeroVector; Lightmap([&One](int32, int32, const FVector3f& Color) { One = Color; }, NightVision, FMath::Clamp(Block, 0, 15), FMath::Clamp(Sky, 0, 15)); return One; }
 
 float FMCEnvironment::DarknessPulse() const
 {
-	const float DarkOption = (float)GMCOptions.Get(TEXT("darknessEffectScale")); // LightmapRenderStateExtractor.java:38-41, :68-71; GameTime stands in for the player's tickCount
+	const float DarkOption = (float)GMCOptions.Get(TEXT("darknessEffectScale"));
 	return FMath::Max(0.0f, FMath::Cos(((float)(GameTime % 80) - PartialTick) * UE_PI * 0.025f) * 0.45f * DarknessBlend * DarkOption) * DarkOption;
 }
 
-FVector3f FMCEnvironment::AtmosphericColor(const FVector3f& Look) const // AtmosphericFogEnvironment.getBaseColor
+FVector3f FMCEnvironment::AtmosphericColor(const FVector3f& Look) const
 {
 	FVector3f Fog = Rgb(TEXT("fog_color"));
 	if (RenderDistance >= 4)
@@ -600,7 +573,7 @@ FVector3f FMCEnvironment::AtmosphericColor(const FVector3f& Look) const // Atmos
 
 FMCEnvironment::FFog FMCEnvironment::ComputeFog(const FVector3f& Look, const FVector& Eye, int32 Medium, int32 EyeSkyLight, float DeltaTicks)
 {
-	FFog F; const float D = RenderDistance * 16.0f, WaterVision = Medium != 1 ? 0.0f : GetWaterVision(); // WaterFogEnvironment.java:20-22 uses player.getWaterVision()
+	FFog F; const float D = RenderDistance * 16.0f, WaterVision = Medium != 1 ? 0.0f : GetWaterVision();
 
 	// --- distances: the first applicable of lava, powder snow, blindness, darkness, water, atmosphere ---
 	auto Set = [&F](float S, float E, float Sky) { F.EnvStart = S; F.EnvEnd = E; F.SkyEnd = Sky; F.CloudEnd = Sky; };
@@ -612,13 +585,13 @@ FMCEnvironment::FFog FMCEnvironment::ComputeFog(const FVector3f& Look, const FVe
 	else if (Medium == 1) { const float B = Float(TEXT("water_fog_end_distance")) * FMath::Max(0.25f, WaterVision); Set(Float(TEXT("water_fog_start_distance")), B, B); }
 	else
 	{
-		RainFog += (RainTarget - RainFog) * DeltaTicks * 0.2f; // AtmosphericFogEnvironment.java:95, no limit there either
+		RainFog += (RainTarget - RainFog) * DeltaTicks * 0.2f;
 		F.EnvStart = Float(TEXT("fog_start_distance")) - 160.0f * RainFog;
 		const float End = Float(TEXT("fog_end_distance"));
 		F.EnvEnd = FMath::Max(FMath::Min(96.0f, End), End - 256.0f * RainFog);
 		if (RenderDistance > 32) { const float Wider = RenderDistance / 32.0f; F.EnvStart *= Wider; F.EnvEnd *= Wider; } // more than Java can show: the haze keeps its look at 32 chunks, else nothing beyond 64 could be seen
-		F.SkyEnd = FMath::Min(D, Float(TEXT("sky_fog_end_distance"))); F.CloudEnd = FMath::Min((float)GMCOptions.Get(TEXT("cloudRange")) * 16.0f, Float(TEXT("cloud_fog_end_distance"))); // AtmosphericFogEnvironment.java:75-78: cloudRange option * 16
-		if (GMCHud.Boss.WorldFog()) { F.EnvStart = FMath::Min(F.EnvStart, 10.0f); F.EnvEnd = FMath::Min(F.EnvEnd, 96.0f); F.SkyEnd = F.EnvEnd; F.CloudEnd = F.EnvEnd; } // AtmosphericFogEnvironment.java:79-84 boss fog
+		F.SkyEnd = FMath::Min(D, Float(TEXT("sky_fog_end_distance"))); F.CloudEnd = FMath::Min((float)GMCOptions.Get(TEXT("cloudRange")) * 16.0f, Float(TEXT("cloud_fog_end_distance")));
+		if (GMCHud.Boss.WorldFog()) { F.EnvStart = FMath::Min(F.EnvStart, 10.0f); F.EnvEnd = FMath::Min(F.EnvEnd, 96.0f); F.SkyEnd = F.EnvEnd; F.CloudEnd = F.EnvEnd; }
 	}
 	const float Span = FMath::Clamp(D / 10.0f, 4.0f, 64.0f);
 	F.RenderStart = D - Span; F.RenderEnd = D;
@@ -631,37 +604,28 @@ FMCEnvironment::FFog FMCEnvironment::ComputeFog(const FVector3f& Look, const FVe
 	if (Effects.Blindness != 0) Dark = Effects.Blindness > 0 && Effects.Blindness <= 19 ? FMath::Max(Effects.Blindness / 20.0f, Dark) : 1.0f;
 	else if (Effects.Darkness != 0) Dark = FMath::Max(DarknessBlend, Dark);
 	if (Dark > 0.0f && Medium < 2) C *= FMath::Square(1.0f - Dark);
-	const float BossDark = BossDarkening(PartialTick); // darkenWorldAmount (GameRenderer.java:744 -> FogRenderer.java:123-127), all fog types
+	const float BossDark = BossDarkening(PartialTick);
 	if (BossDark > 0.0f) C = Lerp3(BossDark, C, C * FVector3f(0.7f, 0.6f, 0.6f));
-	const float Brighten = Medium == 1 ? WaterVision : Effects.Darkness == 0 ? NightVisionScale(false) : 0.0f; // FogRenderer.java:129-140: water -> getWaterVision, else pure nightVisionScale
+	const float Brighten = Medium == 1 ? WaterVision : Effects.Darkness == 0 ? NightVisionScale(false) : 0.0f;
 	if (C.X != 0.0f && C.Y != 0.0f && C.Z != 0.0f) C = Lerp3(Brighten, C, C * (1.0f / C.GetMax()));
 	F.Color = C;
 	return F;
 }
 
-float FMCEnvironment::GetWaterVision() const // LocalPlayer.java:1159-1173
+float FMCEnvironment::GetWaterVision() const // eyes get used to water: quickly in five seconds, the rest in half a minute
 {
-	if (!bEyeInWater) return 0.0f;
-	const float T = (float)WaterVisionTime;
-	if (T >= 600.0f) return 1.0f;
-	const float A = FMath::Clamp(T / 100.0f, 0.0f, 1.0f), B = T < 100.0f ? 0.0f : FMath::Clamp((T - 100.0f) / 500.0f, 0.0f, 1.0f);
-	return A * 0.6f + B * 0.39999998f;
+	return !bEyeInWater ? 0 : 0.6f * FMath::Min(WaterVisionTime / 100.0f, 1.0f) + 0.4f * FMath::Clamp((WaterVisionTime - 100) / 500.0f, 0.0f, 1.0f);
 }
-
-float FMCEnvironment::NightVisionScale(bool bForLightmap) const
+float FMCEnvironment::NightVisionScale(bool bForLightmap) const // the last ten seconds of the potion flicker; a conduit gives the same in water
 {
-	const int32 D = Effects.NightVision;
-	if (D != 0) return D < 0 || D > 200 ? 1.0f : 0.7f + FMath::Sin((D - PartialTick) * UE_PI * 0.2f) * 0.3f; // GameRenderer.java:413-415: sin((getDuration() - partialTick) * PI * 0.2)
-	if (!bForLightmap) return 0.0f;
-	const float W = GetWaterVision();
-	return W > 0.0f && ConduitPower != 0 ? W : 0.0f; // LightmapRenderStateExtractor.java:75-78: conduit power while eye in water
+	if (const int32 Left = Effects.NightVision) { const bool bLong = Left < 0 || Left > 200; return bLong ? 1 : 0.7f + 0.3f * FMath::Sin((Left - PartialTick) * UE_PI / 5); } return bForLightmap && ConduitPower ? GetWaterVision() : 0;
 }
 
 void FMCEnvironment::TickPlayer(bool bInWater, int32 Conduit)
 {
 	bEyeInWater = bInWater; ConduitPower = Conduit;
-	WaterVisionTime = FMath::Clamp(WaterVisionTime + (bInWater ? (bSpectator ? 10 : 1) : -10), 0, 600); // LocalPlayer.java:860-865
-	DarknessBlend = FMath::Clamp(DarknessBlend + (Effects.Darkness != 0 ? 1.0f : -1.0f) / 22.0f, 0.0f, 1.0f); // MobEffects.DARKNESS setBlendDuration(22)
+	WaterVisionTime = FMath::Clamp(WaterVisionTime + (bInWater ? (bSpectator ? 10 : 1) : -10), 0, 600);
+	DarknessBlend = FMath::Clamp(DarknessBlend + (Effects.Darkness != 0 ? 1.0f : -1.0f) / 22.0f, 0.0f, 1.0f);
 	for (int32* D : { &Effects.NightVision, &Effects.Blindness, &Effects.Darkness, &Effects.FireResistance }) if (*D > 0) --*D;
 }
 
@@ -670,26 +634,11 @@ int32 FMCEnvironment::MoonPhase() const
 	return (int32)Eval(TEXT("moon_phase")).X & 7; // EnvironmentAttributes.MOON_PHASE: the timeline "moon" of the dimension, or what a data pack puts there
 }
 
-void FMCEnvironment::TickEndFlash() // EndFlashState
+void FMCEnvironment::TickEndFlash() // the sky of the end lights up once in every half minute, at a time, for a while and at a place that the clock decides
 {
-	const FClock* C = Clocks.Find(TEXT("minecraft:the_end"));
-	if (SkyboxId != TEXT("end") || !C) { OldFlashIntensity = FlashIntensity; FlashIntensity = 0.0f; FlashStarted = false; return; } // not in the end: no flash, no start (EndFlashState.java:20-24)
-	const int64 Seed = C->Total / 600;
-	if (Seed != FlashSeed)
-	{
-		uint64 S = ((uint64)Seed ^ 0x5DEECE66DULL) & ((1ULL << 48) - 1); // java.util.Random
-		auto Next = [&S](int32 Bits) { S = (S * 0x5DEECE66DULL + 0xBULL) & ((1ULL << 48) - 1); return (int32)(S >> (48 - Bits)); };
-		auto NextInt = [&Next](int32 Bound) { if ((Bound & (Bound - 1)) == 0) return (int32)(((int64)Bound * Next(31)) >> 31); int32 B, V; do { B = Next(31); V = B % Bound; } while ((int32)((uint32)B - (uint32)V + (uint32)(Bound - 1)) < 0); return V; };
-		auto NextFloat = [&Next] { return Next(24) * 5.9604645e-8f; };
-		NextFloat();
-		FlashOffset = NextInt(201);
-		FlashDuration = 100 + NextInt(FMath::Min(380, 600 - FlashOffset) - 100 + 1);
-		FlashX = -60.0f + NextFloat() * 70.0f; FlashY = -180.0f + NextFloat() * 360.0f;
-		FlashSeed = Seed;
-	}
-	const int32 T = (int32)(C->Total % 600);
-	OldFlashIntensity = FlashIntensity; FlashIntensity = FlashDuration > 0 && T >= FlashOffset && T <= FlashOffset + FlashDuration ? FMath::Sin((T - FlashOffset) * UE_PI / FlashDuration) : 0.0f; // EndFlashState.tick: oldIntensity = intensity, then intensity = calculateIntensity (EndFlashState.java:20-24)
-	FlashStarted = FlashIntensity > 0.0f && OldFlashIntensity <= 0.0f; // flashStartedThisTick (EndFlashState.java:58-60)
+	constexpr int32 Round = 600; const FClock* Clock = SkyboxId == TEXT("end") ? Clocks.Find(TEXT("minecraft:the_end")) : nullptr; OldFlashIntensity = Clock ? FlashIntensity : 0; FlashIntensity = 0; FlashStarted = false; if (!Clock) return;
+	if (const int64 Now = Clock->Total / Round; Now != FlashSeed) { FlashSeed = Now; FMCDice Dice(Now); Dice.Unit(); FlashOffset = Dice.Below(201); FlashDuration = 100 + Dice.Below(FMath::Min(380, Round - FlashOffset) - 99); FlashX = Dice.Unit() * 70 - 60; FlashY = Dice.Unit() * 360 - 180; }
+	const float Way = FlashDuration > 0 ? (float)(Clock->Total % Round - FlashOffset) / FlashDuration : -1; if (Way >= 0 && Way <= 1) FlashIntensity = FMath::Sin(Way * UE_PI); FlashStarted = FlashIntensity > 0 && OldFlashIntensity <= 0;
 }
 
 static FAutoConsoleCommand CmdEnvDump(TEXT("mc.env.dump"), TEXT("Log the current environment: time, weather, light, fog."), FConsoleCommandDelegate::CreateLambda([]

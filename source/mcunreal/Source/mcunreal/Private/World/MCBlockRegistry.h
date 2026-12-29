@@ -1,3 +1,4 @@
+// All states of all blocks: name and properties by number.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -39,8 +40,6 @@ public:
 		return States.IsValidIndex(StateId) ? &States[StateId] : nullptr;
 	}
 
-	// Animation metadata for a texture (GAtlasAnims). FrameCount==0 => static.
-	// Meshes bake frame 0; materials can step frames later (SpriteContents.createAnimatedTexture).
 	const GMCAtlas::FCAtlasAnim* GetAnim(uint16 Tile) const
 	{
 		return Tile < GMCAtlas::GAtlasNumTextures ? &GMCAtlas::GAtlasAnims[Tile] : nullptr;

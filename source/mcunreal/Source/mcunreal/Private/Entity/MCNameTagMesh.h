@@ -1,20 +1,13 @@
-// Name tag world meshes: the port of SubmitNodeCollection.submitNameTag (c264 client 26.4) and the
-// EntityRenderer.submitNameDisplay score/name stacking around it. Glyph quads follow the world emission
-// pattern of World/MCSpecialBlocks.cpp DrawText (:81-104) with the BakedSheetGlyph geometry of the source.
+// Written words in the world: names over heads, signs of maps.
 #pragma once
-
 #include "CoreMinimal.h"
-#include "Entity/MCNameTag.h"
 #include "Entity/MCVisualCtx.h"
 #include "Gui/MCGuiOps.h"
 #include "World/MCItemModels.h"
 
-// Emits the name tag (and optional score text) as mcfont quads on the vanilla name tag pose:
-// translate(Attach + (0, 0.5, 0)) -> rotate(camera.orientation) -> scale(0.025, -0.025, 0.025)
-// (SubmitNodeCollection.java:132-135), text centred at x = -font.width/2 (SubmitNodeCollection.java:137),
-// y = MCNameTag_Layers offset (deadmau5 -10); a crouching Avatar lowers the attach in world space by
-// MCNameTagCrouchDrop * Scale before the rotation (Avatar.java:31-33,66-68). Non-discrete (bDiscrete false): the solid pass
-// (opaque white text, emission light, SubmitNodeCollection.java:144) goes to Normal and the see-through pass
-// (faded text + faded black background, :145) to SeeThrough; discrete: one NORMAL pass (:147) into Normal.
-// Score is drawn first, then the name MCNameTagScoreStep higher (EntityRenderer.java:129-136).
-void MCNameTag_Mesh(const FMCRichText& Name, const FMCRichText* Score, const FVector& Attach, bool bDiscrete, bool bDeadmau5, float BackgroundOpacity, const FMCVisualCtx& Ctx, FMCItemMeshes& SeeThrough, FMCItemMeshes& Normal);
+enum class EMCWordsIn : uint8 { Solid, Soft, Through }; // cut out, see-through on both sides, and visible through walls
+float MCWords_Width(const FMCRichText& Text);          // in pixels of the font
+struct FMCWordsLook { FColor Ink = FColor::White, Paper = FColor(0, 0, 0, 0), Halo = FColor(0, 0, 0, 0); EMCWordsIn In = EMCWordsIn::Solid; bool bShade = false; }; // Paper: behind the words, Halo: around every letter, both with alpha 0 when there is none; Shade: a dark copy below
+void MCWords_Draw(const FMCRichText& Text, const FMCPose& Pose, float X, float Y, const FMCWordsLook& Look, const FVector2D& Light, FMCItemMeshes& Out); // one unit of the pose is one pixel, y goes down
+void MCWords_Paper(const FBox2D& Area, const FMCPose& Pose, const FMCWordsLook& Look, const FVector2D& Light, FMCItemMeshes& Out); // only the paper
+void MCNameTag_Mesh(const FMCRichText& Name, const FMCRichText* Below, const FVector& Over, bool bSneaks, bool bEars, const FMCVisualCtx& Ctx, FMCItemMeshes& Out); // Below: a second line under the name; Over: the point it floats above; Ears: higher, there are ears in the way

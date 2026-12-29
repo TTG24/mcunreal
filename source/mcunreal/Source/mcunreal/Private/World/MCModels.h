@@ -1,4 +1,3 @@
-// Block geometry and per-state render facts baked by the 26.4 client itself (Tools/java/DumpModels.java -> Data/mcmodels.bin).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -46,7 +45,7 @@ public:
 	static bool PacksChangeBlocks() { return bPacked; }
 	const FMCRenderState& State(uint32 Id) const { return States.IsValidIndex((int32)Id) ? States[(int32)Id] : States[0]; }
 	const FMCStateModel* Model(uint32 Id) const { const int32 M = State(Id).Model; return Models.IsValidIndex(M) ? &Models[M] : nullptr; }
-	bool ShouldRenderFace(const FMCRenderState& S, const FMCRenderState& N, int32 Dir) const; // Block.shouldRenderFace
+	bool ShouldRenderFace(const FMCRenderState& S, const FMCRenderState& N, int32 Dir) const;
 	// The parts vanilla picks at this position (weighted variants by position seed).
 	void Collect(const FMCStateModel& M, const FMCRenderState& S, int32 X, int32 Y, int32 Z, TArray<const FMCModelPart*, TInlineAllocator<8>>& Out) const;
 	static FVector3f Offset(const FMCRenderState& S, int32 X, int32 Z); // blocks
@@ -65,4 +64,4 @@ private:
 struct FMCBiomeColors { TArray<FColor> Grass, Foliage, Dry, Water; TArray<uint8> Modifier; };
 TSharedPtr<const FMCBiomeColors, ESPMode::ThreadSafe> MCBiomeColors();
 void MCBiomeColors_Build(const TArray<FString>& BiomeOrder);
-FColor MCBiome_GrassAt(const FMCBiomeColors& C, int32 Biome, int32 X, int32 Z); // Biome.getGrassColor incl. swamp and dark forest
+FColor MCBiome_GrassAt(const FMCBiomeColors& C, int32 Biome, int32 X, int32 Z);

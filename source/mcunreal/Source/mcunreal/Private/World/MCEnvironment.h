@@ -12,7 +12,7 @@ struct FMCBiomeInfo
 	uint8 GrassModifier = 0; // 0 none, 1 dark_forest, 2 swamp
 };
 
-namespace mcp { struct ParticleOptions; }
+struct FMCMoteSpec;
 
 class FMCEnvironment
 {
@@ -25,9 +25,9 @@ public:
 	// built-in ones, those without are the ones of the core pack. Id order as synced.
 	void SyncRegistries(const TMap<FString, TArray<TPair<FString, struct FNbtTag>>>& Registries);
 	// AMBIENT_PARTICLES and DEFAULT_DRIPSTONE_PARTICLE at a place: the dimension's value, then the biome's (id as synced; -1 = the dimension alone).
-	struct FAmbientParticle { TSharedPtr<mcp::ParticleOptions> Type; float Chance = 0.0f; };
+	struct FAmbientParticle { TSharedPtr<FMCMoteSpec> Type; float Chance = 0.0f; };
 	const TArray<FAmbientParticle>& AmbientParticles(int32 BiomeId);
-	const mcp::ParticleOptions& DripstoneParticle(int32 BiomeId);
+	const FMCMoteSpec& DripstoneParticle(int32 BiomeId);
 	bool FlagAt(const TCHAR* Attribute, int32 BiomeId) const; // a yes/no attribute at a place
 	// What the dimension's timelines make of an attribute that Sound/MCSoundLoops.cpp keeps itself: a number after its other layers, or a value that only knows "override" (null: no timeline sets it).
 	FVector4f AfterTimelines(const FString& Attribute, const FVector4f& V) const; TSharedPtr<class FJsonValue> TimelineValue(const FString& Attribute) const;
@@ -36,7 +36,7 @@ public:
 	void SetClock(const FString& Id, int64 Total, float Partial, float Rate);
 	void SetRain(float Level) { Rain = PrevRain = FMath::Clamp(Level, 0.0f, 1.0f); }
 	void SetThunder(float Level) { Thunder = PrevThunder = FMath::Clamp(Level, 0.0f, 1.0f); }
-	int32 SkyFlashTime = 0; // ClientLevel.skyFlashTime (ClientLevel.java:987-989), set by AMCWeatherActor each tick
+	int32 SkyFlashTime = 0;
 	void SetBiome(const FString& Id) { BiomeId = Id; }     // biome at the camera
 	// SpatialAttributeInterpolator: the biomes around a place with their shares (sum 1). The camera's are taken once a tick and drawn between two ticks (EnvironmentAttributeProbe).
 	using FBiomeMix = TArray<TPair<FString, float>, TInlineAllocator<4>>;
@@ -59,9 +59,9 @@ public:
 	FVector4f Argb(const TCHAR* Attribute) const { return Eval(Attribute); } // xyz = rgb, w = alpha
 	const FMCBiomeInfo& Biome(const FString& Id) const { const FMCBiomeInfo* B = Biomes.Find(Id); return B ? *B : DefaultBiome; }
 	const FString& DimensionType() const { return DimId; }
-	const FString& LevelId() const { return LevelName; }   // Level.dimension()
-	float AmbientLight() const { return DimAmbient; }      // DimensionType.ambientLight
-	bool NetherShade() const { return bNetherShade; }      // DimensionType.cardinalLightType == NETHER
+	const FString& LevelId() const { return LevelName; }
+	float AmbientLight() const { return DimAmbient; }
+	bool NetherShade() const { return bNetherShade; }
 	const FString& BiomeName() const { return BiomeId; }
 	int32 MinY() const { return DimMinY; }
 	int32 Height() const { return DimHeight; }
@@ -72,28 +72,27 @@ public:
 	void Lightmap(TFunctionRef<void(int32 Block, int32 Sky, const FVector3f& Color)> Put, float NightVision, int32 OnlyBlock = -1, int32 OnlySky = -1) const; // all 256 cells
 	FVector3f Lightmap(int32 Block, int32 Sky, float NightVision = 0.0f) const;
 	struct FFog { FVector3f Color; float EnvStart, EnvEnd, RenderStart, RenderEnd, SkyEnd, CloudEnd; };
-	// FogRenderer.setupFog. Look and Eye in Minecraft axes; Medium: 0 air, 1 water, 2 lava, 3 powder snow.
 	FFog ComputeFog(const FVector3f& Look, const FVector& Eye, int32 Medium, int32 EyeSkyLight, float DeltaTicks);
 	int32 RenderDistance = 12;   // chunks: min(option, server view distance)
 	int32 MoonPhase() const;     // 0 full .. 7
 	FVector3f EndFlash() const { return FVector3f(FlashIntensity, FlashX, FlashY); } // intensity, x angle, y angle
-	bool FlashStartedThisTick() const { return FlashStarted; } // EndFlashState.flashStartedThisTick (EndFlashState.java:58-60)
+	bool FlashStartedThisTick() const { return FlashStarted; }
 
 	// Status effects that change what is seen (durations in ticks, -1 = infinite, 0 = none).
 	struct FVisionEffects { int32 NightVision = 0, Blindness = 0, Darkness = 0, FireResistance = 0; } Effects;
-	float NightVisionScale(bool bForLightmap = true) const; // bForLightmap: LightmapRenderStateExtractor.java:72-79 adds the conduit-power water branch
-	float GetWaterVision() const;   // LocalPlayer.java:1159-1173
+	float NightVisionScale(bool bForLightmap = true) const;
+	float GetWaterVision() const;
 	bool EffectBlocksSky() const { return Effects.Blindness != 0 || Effects.Darkness != 0; }
-	void TickPlayer(bool bInWater, int32 Conduit); // LocalPlayer.waterVisionTime, 20 Hz; Conduit = 1 when CONDUIT_POWER is active
+	void TickPlayer(bool bInWater, int32 Conduit);
 	bool bFlatWorld = false, bSpectator = false, bEyeInWater = false; int32 ConduitPower = 0;
 	float Brightness = 0.5f;
 
 private:
 	struct FEntry { uint8 Mod = 0; FVector4f Arg = FVector4f(0, 0, 0, 0); };            // EMod in MCEnvironment.cpp
 	struct FParticleSet { TArray<TSharedPtr<class FJsonObject>> List; bool bList = false, bAppend = false; TSharedPtr<class FJsonObject> Drip; };
-	mutable TMap<const class FJsonObject*, TSharedPtr<mcp::ParticleOptions>> ParsedParticles; const mcp::ParticleOptions* Parsed(const TSharedPtr<class FJsonObject>& O) const; // the objects live as long as the registries
+	mutable TMap<const class FJsonObject*, TSharedPtr<FMCMoteSpec>> ParsedParticles; const FMCMoteSpec* Parsed(const TSharedPtr<class FJsonObject>& O) const; // the objects live as long as the registries
 	bool bTimedParticles = false; // a timeline of this dimension sets particles: they are worked out again every tick
-	struct FParticlesHere { TArray<FAmbientParticle> List; TSharedPtr<mcp::ParticleOptions> Drip; };
+	struct FParticlesHere { TArray<FAmbientParticle> List; TSharedPtr<FMCMoteSpec> Drip; };
 	static FParticleSet ReadParticles(const TSharedPtr<class FJsonObject>& O); const FParticlesHere& ParticlesHere(int32 BiomeId);
 	TMap<FString, FParticleSet> BiomeParticles, CoreBiomeParticles; TArray<FString> BiomeOrder; TMap<int32, FParticlesHere> HereCache;
 	struct FKeys { uint8 Mod = 0, Ease = 0; float Bez[4] = {}; TArray<int32> Ticks; }; // Ease: MCEnv_Ease
@@ -111,7 +110,7 @@ private:
 	FVector4f Compute(const FString& Attribute, const FBiomeMix* At, TArray<FLayerValue>* Trace) const;
 	FBiomeMix CamMix, PrevMix;
 	static FVector4f Apply(uint8 Mod, const FVector4f& A, const FVector4f& B);
-	static FVector4f Sample(const FTrack& T, int32 Period, int64 Ticks); static float Segment(const FKeys& T, int32 Period, int64 Ticks, int32& A, int32& B); // KeyframeTrackSampler.sample: the two keyframes and the eased part between them
+	static FVector4f Sample(const FTrack& T, int32 Period, int64 Ticks); static float Segment(const FKeys& T, int32 Period, int64 Ticks, int32& A, int32& B);
 
 	TMap<FString, FDim> Dims; TMap<FString, FTimeline> Timelines; TMap<FString, FMCBiomeInfo> Biomes; TMap<FString, TMap<FString, FEntry>> BiomeAttr;
 	TMap<FString, FDim> CoreDims; TMap<FString, FTimeline> CoreTimelines; TMap<FString, FMCBiomeInfo> CoreBiomes; TMap<FString, TMap<FString, FEntry>> CoreBiomeAttr; // mcenv.json
@@ -122,10 +121,10 @@ private:
 	int64 GameTime = 0;
 	float Rain = 0, PrevRain = 0, Thunder = 0, PrevThunder = 0, RainFog = 0;
 	int32 WaterVisionTime = 0; float DarknessBlend = 0;
-	float BossDarken = 0, BossDarkenO = 0, BlockLightFlicker = 0; // GameRenderer.java:112-113 bossOverlayWorldDarkening/O, LightmapRenderStateExtractor.java:24 blockLightFlicker
-	float BossDarkening(float A) const { return FMath::Lerp(BossDarkenO, BossDarken, A); } // GameRenderer.java:760-762 Mth.lerp(a, bossOverlayWorldDarkeningO, bossOverlayWorldDarkening)
+	float BossDarken = 0, BossDarkenO = 0, BlockLightFlicker = 0;
+	float BossDarkening(float A) const { return FMath::Lerp(BossDarkenO, BossDarken, A); }
 	int64 FlashSeed = 0; int32 FlashOffset = 0, FlashDuration = 0; float FlashIntensity = 0, FlashX = 0, FlashY = 0;
-	float OldFlashIntensity = 0.0f; bool FlashStarted = false; // EndFlashState.oldIntensity / flashStartedThisTick (EndFlashState.java:22,58-60)
+	float OldFlashIntensity = 0.0f; bool FlashStarted = false;
 	void TickEndFlash();
 	FVector3f AtmosphericColor(const FVector3f& Look) const;
 	mutable TMap<FString, FVector4f> Cache; // cleared every tick, every frame (partial tick) and on every change

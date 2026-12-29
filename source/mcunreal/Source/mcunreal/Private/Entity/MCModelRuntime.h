@@ -47,7 +47,8 @@ struct Mth
 	static float rotLerp(float a, float f, float t) { return f + a * wrapDegrees(t - f); }
 	static float rotLerpRad(float a, float f, float t) { float d = t - f; while (d < (float)-Math::PI) d += (float)(Math::PI * 2); while (d >= (float)Math::PI) d -= (float)(Math::PI * 2); return f + a * d; }
 	static float triangleWave(float i, float p) { return (std::fabs(std::fmod(i, p) - p * 0.5f) - p * 0.25f) / (p * 0.25f); }
-	static float catmullrom(float a, float p0, float p1, float p2, float p3) { return 0.5f * (2.0f * p1 + (p2 - p0) * a + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * a * a + (3.0f * p1 - p0 - 3.0f * p2 + p3) * a * a * a); }
+	static float through(float a, float p0, float p1, float p2, float p3) { const float In = (p2 - p0) / 2, Out = (p3 - p1) / 2, Way = p2 - p1; return p1 + a * (In + a * (3 * Way - 2 * In - Out + a * (In + Out - 2 * Way))); } // a smooth way from p1 to p2; the ones before and after bend it
+	
 	static int32 floor(float v) { return (int32)std::floor(v); }
 };
 struct Ease // net.minecraft.util.Ease
@@ -59,7 +60,7 @@ struct Ease // net.minecraft.util.Ease
 	static float outBack(float x) { return 1.0f + 2.70158f * cu(x - 1.0f) + 1.70158f * sq(x - 1.0f); }
 	static float outCirc(float x) { return (float)std::sqrt(1.0f - sq(x - 1.0f)); } static float inCirc(float x) { return (float)(-std::sqrt(1.0f - x * x)) + 1.0f; }
 	static float inOutBack(float x) { const float c = 2.5949094f; return x < 0.5f ? 4.0f * x * x * ((c + 1) * 2.0f * x - c) / 2.0f : ((2.0f * x - 2.0f) * (2.0f * x - 2.0f) * ((c + 1) * (x * 2.0f - 2.0f) + c) + 2.0f) / 2.0f; }
-	static float inOutElastic(float x) { const float c = (float)(Math::PI * 4.0 / 9.0); if (x == 0.0f) return 0.0f; if (x == 1.0f) return 1.0f; const float s = Mth::sin((20.0 * x - 11.125) * c); return x < 0.5f ? (float)(-(std::pow(2.0, 20.0 * x - 10.0) * s) / 2.0) : (float)(std::pow(2.0, -20.0 * x + 10.0) * s / 2.0 + 1.0); }
+	static float spring(float x) { if (x <= 0 || x >= 1) return x <= 0 ? 0.0f : 1.0f; const double Swing = std::pow(2.0, -10 * std::fabs(2.0 * x - 1)) / 2 * std::sin((20.0 * x - 11.125) * Math::PI * 4 / 9); return (float)(x < 0.5f ? -Swing : 1 + Swing); } // overshoots before it comes to rest
 };
 
 struct Vector3f { float X = 0, Y = 0, Z = 0; float x() const { return X; } float y() const { return Y; } float z() const { return Z; } };
@@ -146,7 +147,7 @@ struct KeyframeAnimation
 			const auto& K = E.second->Keys; const int N = (int)K.size(); int I = 0; while (I < N && !(T <= K[I].T)) ++I;
 			const int P = std::max(0, I - 1), X = std::min(N - 1, P + 1); const float A = X != P ? Math::clamp((T - K[P].T) / (K[X].T - K[P].T), 0.0f, 1.0f) : 0.0f;
 			Vector3f V;
-			if (K[X].bCatmull) { const Vector3f &a = K[std::max(0, P - 1)].Post, &b = K[P].Post, &c = K[X].Post, &d = K[std::min(N - 1, X + 1)].Post; V = { Mth::catmullrom(A, a.X, b.X, c.X, d.X) * Scale, Mth::catmullrom(A, a.Y, b.Y, c.Y, d.Y) * Scale, Mth::catmullrom(A, a.Z, b.Z, c.Z, d.Z) * Scale }; }
+			if (K[X].bCatmull) { const Vector3f &a = K[std::max(0, P - 1)].Post, &b = K[P].Post, &c = K[X].Post, &d = K[std::min(N - 1, X + 1)].Post; V = { Mth::through(A, a.X, b.X, c.X, d.X) * Scale, Mth::through(A, a.Y, b.Y, c.Y, d.Y) * Scale, Mth::through(A, a.Z, b.Z, c.Z, d.Z) * Scale }; }
 			else { const Vector3f &a = K[P].Post, &b = K[X].Pre; V = { (a.X + (b.X - a.X) * A) * Scale, (a.Y + (b.Y - a.Y) * A) * Scale, (a.Z + (b.Z - a.Z) * A) * Scale }; }
 			if (E.second->Target == 0) E.first->offsetPos(V); else if (E.second->Target == 1) E.first->offsetRotation(V); else E.first->offsetScale(V);
 		}
@@ -168,11 +169,11 @@ struct RenderState // one creature or thing at the moment it is drawn
 	struct Sample { double Y = 0; float YRot = 0; double y() const { return Y; } float yRot() const { return YRot; } };
 	Sample flightHistory[64];              // ender dragon, index = ticks ago
 	Sample getHistoricalPos(int32 Delay) const { const Sample &A = flightHistory[Delay & 63], &B = flightHistory[(Delay + 1) & 63]; return { B.Y + (A.Y - B.Y) * partialTicks, Mth::rotLerp(partialTicks, B.YRot, A.YRot) }; }
-	Vec3 beamOffset; bool hasBeamOffset = false;      // EnderDragonRenderState.beamOffset @Nullable; set EnderDragonRenderer.java:200-206, read :76-80
+	Vec3 beamOffset; bool hasBeamOffset = false;
 	float getHeadPartYOffset(int32 Part, const Sample& Body, const Sample& P) const { return (float)(isLandingOrTakingOff ? Part / Math::max(distanceToEgg / 4.0, 1.0) : isSitting ? (double)Part : Part == 6 ? 0.0 : P.Y - Body.Y); }
 	int32 getArmPose(int32 Arm) const { return Arm == 0 ? leftArmPose : rightArmPose; }
 };
-inline int32 asArm(int32 Hand, int32 MainArm) { return Hand == 0 ? MainArm : 1 - MainArm; } // InteractionHand.asArm; arm 0 = left, 1 = right
+inline int32 asArm(int32 Hand, int32 MainArm) { return Hand == 0 ? MainArm : 1 - MainArm; }
 struct SwingAnimationType { enum : int32 { NONE, WHACK, STAB }; };
 
 struct Model

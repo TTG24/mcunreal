@@ -14,7 +14,7 @@ DUMP = os.path.join(PROJ, '..', 'mc264-data', 'blockstatedump.tsv')
 DEFAULTS = os.path.join(PROJ, 'Content', 'MCUnreal', 'Data', 'mcitemdefaults.txt')
 OUT = os.path.join(PROJ, 'Source', 'mcunreal', 'Public', 'Generated', 'MCMenuRules.generated.h')
 JAR = os.path.join(PROJ, '..', 'mc264-data', 'client-26.4.jar')
-EQUIPPABLE, REPAIRABLE = 32, 33  # DataComponents.java registration order
+EQUIPPABLE, REPAIRABLE = 32, 33
 
 
 def read(p):
@@ -93,7 +93,6 @@ for n in has:
 unused = [x for x in eq if x not in has and not any(x in y for y in ('wool_carpet', 'carpet', 'dyed_carpet', 'harness'))]
 assert not unused, unused
 
-# ---- repairable (ToolMaterial.java, ArmorMaterials.java, Items.java) ----
 itags = dict(re.findall(r'TagKey<Item> ([A-Z0-9_]+) = bind\("([^"]+)"\)', read('tags/ItemTags.java')))
 tool = dict(re.findall(r'ToolMaterial ([A-Z]+) = new ToolMaterial\([^;]*ItemTags\.([A-Z_]+)\);', read('world/item/ToolMaterial.java')))
 armor = dict(re.findall(r'ArmorMaterial ([A-Z_]+) = new ArmorMaterial\([^;]*?ItemTags\.([A-Z_]+),', read('world/item/equipment/ArmorMaterials.java')))
@@ -105,7 +104,7 @@ for st in re.split(r';\s*\n', items):
     if a: rep[m.group(1).lower()] = '#' + itags[a.group(2)] if a.group(1) else a.group(2).lower(); continue
     a = re.search(r'\bToolMaterial\.([A-Z]+)', st)
     if a: rep[m.group(1).lower()] = '#' + itags[tool[a.group(1)]]; continue
-    a = re.search(r'\.(?:humanoidArmor|wolfArmor)\(ArmorMaterials\.([A-Z_]+)', st)  # not horseArmor / nautilusArmor (Item.java)
+    a = re.search(r'\.(?:humanoidArmor|wolfArmor)\(ArmorMaterials\.([A-Z_]+)', st)
     if a: rep[m.group(1).lower()] = '#' + itags[armor[a.group(1)]]
 hasrep = [l.split('\t')[0] for l in open(DEFAULTS, encoding='utf-8') if str(REPAIRABLE) in l.split('\t')[1].strip().split(',')]
 assert set(hasrep) == set(rep), (set(hasrep) ^ set(rep))

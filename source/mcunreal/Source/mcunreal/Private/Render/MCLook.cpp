@@ -9,7 +9,7 @@
 #include "MCLitVoxel.h"
 #include "MCUltra.h"
 #include "Render/MCChunkActor.h"
-#include "Render/MCWeather.h"
+#include "World/MCClimate.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/Texture2D.h"
@@ -223,7 +223,7 @@ static void RainMap(const FVector& Eye, bool bAnew) // where rain falls as rain,
 	static TArray<FColor> Map; static int32 At = 0; static bool bChanged = false; if (bAnew || Map.Num() != 128 * 128) { Map.Init(FColor(0, 0, 0, 0), 128 * 128); At = 0; bChanged = true; } const int32 CX = FMath::FloorToInt32(Eye.X / 400.0), CZ = FMath::FloorToInt32(Eye.Y / 400.0);
 	for (int32 n = 0; n < 256; ++n) // from the middle outwards would need a list: rows from the middle do as well
 	{
-		const int32 Row = At >> 7, x = CX - 64 + (At & 127), z = CZ + (Row & 1 ? -(Row + 1) / 2 : Row / 2); FColor& V = Map[(z & 127) * 128 + (x & 127)]; const FColor To = AMCWeatherActor::Land(x * 4 + 2, z * 4 + 2); if (V != To) { V = To; bChanged = true; }
+		const int32 Row = At >> 7, x = CX - 64 + (At & 127), z = CZ + (Row & 1 ? -(Row + 1) / 2 : Row / 2); FColor& V = Map[(z & 127) * 128 + (x & 127)]; const FColor To = MCClimate::Land(x * 4 + 2, z * 4 + 2); if (V != To) { V = To; bChanged = true; }
 		if (++At == 128 * 128) { At = 0; if (bChanged) { bChanged = false; MCUltra_RainMap(TArray<FColor>(Map)); } break; }
 	}
 }
@@ -336,7 +336,7 @@ void MCLook_Tick(UWorld* W, const FVector& Eye, bool bSnow, float DeltaTicks)
 	S.Flash = E.SkyFlashTime > 0 && GMCOptions.Get(TEXT("hideLightningFlashes")) == 0.0 ? 1.0f : 0.0f; S.DrawDistance = E.RenderDistance * 16.0f; S.Brightness = E.Brightness; S.NightVision = E.NightVisionScale();
 	const FIntVector P(FMath::FloorToInt32(M.X), FMath::FloorToInt32(M.Y), FMath::FloorToInt32(M.Z)); S.EyeSky = S.Dimension == 1 ? 1.0f : AMCSkyActor::EyeSkyLight / 15.0f; S.EyeBlock = WM ? WM->GetBlockLight(P.X, P.Y, P.Z) / 15.0f : 0.0f;
 	S.Medium = GMCCameraFog >= 0 ? (GMCCameraFog == 0 ? 2 : GMCCameraFog == 2 ? 3 : GMCCameraFog == 1 ? 1 : 0) : GMCPlayer.bEyeInLava ? 2 : bSnow ? 3 : GMCPlayer.bEyeInWater ? 1 : 0; /* in third person the camera can be under water while the player is not: the water was drawn as if from above then, and the player stood there twice */ S.bBlind = E.EffectBlocksSky(); S.Dark = E.DarknessPulse(); Biomes(E, S);
-	S.CloudHeight = E.Float(TEXT("cloud_height")); S.CloudThick = GMCOptions.Get(TEXT("renderClouds")) > 1.5 ? 6.0f : 0.6f; S.CloudFar = (float)GMCOptions.Get(TEXT("cloudRange")) * 16.0f; S.Filter = MCTexFilterValue(); S.bVignette = GMCOptions.Get(TEXT("vignette")) > 0.0; { const FColor L = AMCWeatherActor::Land(P.X, P.Z); S.bRainHere = L.R > 0; S.bSnowFalls = L.G > 0; S.bDry = false; { FMCEnvironment::FBiomeMix Mx; E.ViewMix(Mx); float D = 0, A = 0; for (const auto& B : Mx) { A += B.Value; if (B.Key.Contains(TEXT("desert")) || B.Key.Contains(TEXT("badlands"))) D += B.Value; } S.bDry = D > A * 0.5f && A > 0; } S.bSpectator = GMCPlayer.bSpectator; const auto Opt = [](const TCHAR* N, bool bNot) { const FMCOption* O = GMCOptions.Find(N); return O ? O->Value > 0.0 : bNot; }; S.bOres = Opt(TEXT("ultraOres"), false); S.bHang = Opt(TEXT("ultraHang"), true); S.bSand = Opt(TEXT("ultraSand"), true); S.bPiles = Opt(TEXT("ultraPiles"), true); S.bMoonNights = Opt(TEXT("ultraMoon"), true); S.bSkinDetail = Opt(TEXT("ultraSkins"), false); S.bSkinWeather = Opt(TEXT("ultraWeather"), true); }
+	S.CloudHeight = E.Float(TEXT("cloud_height")); S.CloudThick = GMCOptions.Get(TEXT("renderClouds")) > 1.5 ? 6.0f : 0.6f; S.CloudFar = (float)GMCOptions.Get(TEXT("cloudRange")) * 16.0f; S.Filter = MCTexFilterValue(); S.bVignette = GMCOptions.Get(TEXT("vignette")) > 0.0; { const FColor L = MCClimate::Land(P.X, P.Z); S.bRainHere = L.R > 0; S.bSnowFalls = L.G > 0; S.bDry = false; { FMCEnvironment::FBiomeMix Mx; E.ViewMix(Mx); float D = 0, A = 0; for (const auto& B : Mx) { A += B.Value; if (B.Key.Contains(TEXT("desert")) || B.Key.Contains(TEXT("badlands"))) D += B.Value; } S.bDry = D > A * 0.5f && A > 0; } S.bSpectator = GMCPlayer.bSpectator; const auto Opt = [](const TCHAR* N, bool bNot) { const FMCOption* O = GMCOptions.Find(N); return O ? O->Value > 0.0 : bNot; }; S.bOres = Opt(TEXT("ultraOres"), false); S.bHang = Opt(TEXT("ultraHang"), true); S.bSand = Opt(TEXT("ultraSand"), true); S.bPiles = Opt(TEXT("ultraPiles"), true); S.bMoonNights = Opt(TEXT("ultraMoon"), true); S.bSkinDetail = Opt(TEXT("ultraSkins"), false); S.bSkinWeather = Opt(TEXT("ultraWeather"), true); }
 	MCLook_Voxels(W->GetSubsystem<UMCWorldManager>(), Eye, E.LevelId(), true); { static TWeakObjectPtr<UWorld> Of; MCUltraFx_Tick(W, Eye, S, Of != W); Of = W; S.Focus = MCUltraFx_Focus(); } GLook->Frame(S); Rays(W, Eye);
 }
 

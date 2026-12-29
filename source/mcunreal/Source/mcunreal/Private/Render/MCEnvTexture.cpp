@@ -53,7 +53,7 @@ void MCEnvTexture_Update(const FVector3f& Look, const FVector& Eye, bool bWater,
 	R[7] = FLinearColor(Flash.X, FMath::DegreesToRadians(Flash.Y), FMath::DegreesToRadians(Flash.Z), 0.0f);
 	R[8] = V4(E.Argb(TEXT("cloud_color")));
 	{
-		const FMCCloudFog& C = GMCCloudFog; const bool bIn = C.Kind > 0 && C.Bits.Num() == 2048 && GMCOptions.Get(TEXT("improvedTransparency")) > 0.0 && GMCOptions.Get(TEXT("improvedFog")) > 0.0; // LevelRenderer.getImprovedFogTextures: the clouds have a picture of their own only with Improved Transparency
+		const FMCCloudFog& C = GMCCloudFog; const bool bIn = C.Kind > 0 && C.Bits.Num() == 2048 && GMCOptions.Get(TEXT("improvedTransparency")) > 0.0 && GMCOptions.Get(TEXT("improvedFog")) > 0.0;
 		R[9] = FLinearColor(C.Bottom, C.X, C.Z, bIn ? (float)C.Kind : 0.0f); R[10] = FLinearColor(C.Reach, 0, 0, 0);
 		if (bIn) for (int32 i = 0; i < 1024; ++i) { const uint32 A = C.Bits[i * 2], B = C.Bits[i * 2 + 1]; GTexels[CloudRow * W + i] = FLinearColor((float)(A & 0xffff), (float)(A >> 16), (float)(B & 0xffff), (float)(B >> 16)); }
 	}

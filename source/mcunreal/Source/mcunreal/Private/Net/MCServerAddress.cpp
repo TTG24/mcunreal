@@ -6,7 +6,6 @@
 #include "Windows/HideWindowsPlatformTypes.h"
 #pragma comment(lib, "dnsapi.lib")
 
-// HostAndPort.fromString (Guava) without the default port; false = IllegalArgumentException or an empty host.
 static bool ParseHostPort(const FString& S, FString& Host, int32& Port)
 {
 	Port = -1; FString PortStr; if (S.IsEmpty()) return false;
@@ -20,10 +19,10 @@ static bool ParseHostPort(const FString& S, FString& Host, int32& Port)
 	else
 	{
 		int32 First = INDEX_NONE, Last = INDEX_NONE; S.FindChar(TEXT(':'), First); S.FindLastChar(TEXT(':'), Last);
-		if (First == INDEX_NONE || First != Last) Host = S; // no port, or two and more colons: all of it is the host
+		if (First == INDEX_NONE || First != Last) Host = S;
 		else { Host = S.Left(First); PortStr = S.Mid(First + 1); }
 	}
-	if (PortStr.Len() > 18) return false; // Integer.parseInt throws
+	if (PortStr.Len() > 18) return false;
 	if (!PortStr.IsEmpty())
 	{
 		int64 P = 0; for (TCHAR C : PortStr) { if (C < TEXT('0') || C > TEXT('9')) return false; P = P * 10 + (C - TEXT('0')); }
@@ -57,7 +56,7 @@ static bool ResolveIPv4(const FString& Host, FString& OutIp)
 bool MCServerAddress_Resolve(const FString& Host, uint16 Port, FString& OutIp, uint16& OutPort)
 {
 	FString Target = Host; OutPort = Port; in_addr Literal;
-	if (Port == 25565 && InetPtonW(AF_INET, *Host, &Literal) != 1) // ServerRedirectHandler.java: only for the default port
+	if (Port == 25565 && InetPtonW(AF_INET, *Host, &Literal) != 1)
 	{
 		PDNS_RECORDW Rec = nullptr;
 		if (DnsQuery_W(*(TEXT("_minecraft._tcp.") + Host), DNS_TYPE_SRV, DNS_QUERY_STANDARD, nullptr, &Rec, nullptr) == 0)

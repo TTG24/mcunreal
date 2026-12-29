@@ -28,7 +28,6 @@ void MCGuiEntity_ReloadPacks() { GGuiEntityImages.Empty(); }
 
 void MCGuiEntity_UiLight(FVector Out[2])
 {
-	// INVENTORY_DIFFUSE_LIGHT_0/1, Lighting.java:21-22; ENTITY_IN_UI stores them unposed, Lighting.java:42
 	Out[0] = FVector(0.2, -1.0, 1.0).GetSafeNormal(); Out[1] = FVector(-0.2, -1.0, 0.0).GetSafeNormal();
 }
 
@@ -85,11 +84,11 @@ bool MCGuiEntity_Raster(const FMCItemMeshes& Meshes, int32 W, int32 H, TArray<FC
 
 FMCPose MCGuiEntity_FollowMouse(int32 X0, int32 Y0, int32 X1, int32 Y1, float Size, float OffsetY, float MouseX, float MouseY, float RotationScale, float EntityHeight, float EyeHeight, double GuiScale, float& BodyRot, float& YRot, float& XRot)
 {
-	const float TranslateY = EntityHeight / 2.0F + OffsetY; // :56
-	const float CenterX = (X0 + X1) / 2.0F, CenterY = (Y0 + Y1) / 2.0F + (TranslateY - EyeHeight) * Size; // :57-58
-	const float XAngle = FMath::Atan((CenterX - MouseX) * RotationScale), YAngle = FMath::Atan((CenterY - MouseY) * RotationScale); // :59-60
-	BodyRot = 180.0F + XAngle * 20.0F; YRot = XAngle * 20.0F; XRot = -YAngle * 20.0F; // :65-68
-	const double S = Size * GuiScale; FMCPose P; P.Translate((X1 - X0) * GuiScale * 0.5, (Y1 - Y0) * GuiScale * 0.5, 0); P.Scale(S, S, -S); // PictureInPictureRenderer.prepare; getTranslateY = height / 2
-	P.Translate(0, TranslateY, 0); P.Rot(ZP, UE_DOUBLE_PI); P.Rot(XP, FMath::DegreesToRadians(YAngle * 20.0F)); // :61-63
+	const float TranslateY = EntityHeight / 2.0F + OffsetY;
+	const float CenterX = (X0 + X1) / 2.0F, CenterY = (Y0 + Y1) / 2.0F + (TranslateY - EyeHeight) * Size;
+	const float XAngle = FMath::Atan((CenterX - MouseX) * RotationScale), YAngle = FMath::Atan((CenterY - MouseY) * RotationScale);
+	BodyRot = 180.0F + XAngle * 20.0F; YRot = XAngle * 20.0F; XRot = -YAngle * 20.0F;
+	const double S = Size * GuiScale; FMCPose P; P.Translate((X1 - X0) * GuiScale * 0.5, (Y1 - Y0) * GuiScale * 0.5, 0); P.Scale(S, S, -S);
+	P.Translate(0, TranslateY, 0); P.Rot(ZP, UE_DOUBLE_PI); P.Rot(XP, FMath::DegreesToRadians(YAngle * 20.0F));
 	return P;
 }

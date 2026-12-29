@@ -1,50 +1,5 @@
 #!/usr/bin/env python3
-"""P5F — MC 26.4 default font extractor (bitmap-only; unifont TTF NOT shipped in 26.4).
-
-Source data (G:/minecraftunreal/mc264-data/client-26.4.jar):
-  assets/minecraft/font/default.json            providers = [reference space, reference default, reference unifont]
-  assets/minecraft/font/include/space.json      {"type":"space","advances":{" ":4,"\u200c":0}}
-  assets/minecraft/font/include/default.json    3 bitmap providers, in order:
-                                                nonlatin_european.png (ascent 7, 67 rows x 16 cols)
-                                                accented.png (height 12, ascent 10, 75 rows x 16 cols)
-                                                ascii.png (ascent 7, 16 rows x 16 cols)
-  assets/minecraft/font/include/unifont.json    EMPTY providers list -> NOTE: no TTF unifont in 26.4,
-                                                every CP outside the 3 bitmap pages renders as the
-                                                SpecialGlyphs.MISSING 5x8 box (advance 6).
-  assets/minecraft/textures/font/{ascii,accented,nonlatin_european}.png  (P-mode palette PNGs)
-
-Layout code (G:/minecraftunreal/java-src/):
-  c264/net/minecraft/client/gui/font/providers/BitmapProvider.java
-    :135 glyphWidth = w / grid[0].length        (ascii/nonlatin 8, accented 9)
-    :136 glyphHeight = h / grid.length          (ascii/nonlatin 8, accented 12)
-    :137 pixelScale = height / glyphHeight      (= 1 for all three pages)
-    :153 cell origin = (slotX*glyphWidth, slotY*glyphHeight)
-    :157 advance = (int)(0.5 + actualGlyphWidth*pixelScale) + 1
-    :172-186 getActualGlyphWidth = rightmost non-zero col (luminance-or-alpha != 0) + 1
-  c264/com/mojang/blaze3d/font/GlyphBitmap.java:24-26  getTop = 7 - bearingTop(ascent)
-                                                -> ascii/nonlatin top = 0, accented top = -3
-  c264/net/minecraft/client/gui/Font.java:33             lineHeight = 9
-  c264/net/minecraft/client/gui/Font.java:345-352        shadow = ARGB.scaleRGB(textColor, 0.25F)
-  c264/com/mojang/blaze3d/font/GlyphInfo.java:14         getShadowOffset default = 1.0F
-  c264/net/minecraft/client/gui/contextualbar/ContextualBar.java:33-41  XP level 4-pass:
-                                                (x+1,y),(x-1,y),(x,y+1),(x,y-1) -16777216 then (x,y) -8323296,
-                                                x=(guiW-width)/2, y=guiH-24-9-2
-  c264/net/minecraft/client/gui/font/glyphs/SpecialGlyphs.java:13-17     MISSING = generate(5,8, edge? -1 : 0)
-  c264/net/minecraft/client/gui/font/FontSet.java:87,133 missing-glyph bake; first-provider-wins selection
-  c264/net/minecraft/client/gui/font/FontOption.java:11 default.json include/default carries
-    "filter":{"uniform":false} -> FontOption.UNIFORM is a *provider-selection* option only, it does
-    not alter bitmap glyph geometry (no code path reads it in BitmapProvider/GlyphBitmap).
-
-Coverage: U+0020..U+00FF (224 CPs). Missing CPs in range (0x7F-0x9F, 0xA0, 0xB8 unless a bitmap
-page provides them) -> MISSING box glyph, advance 6.
-
-Emits:
-  Content/MCUnreal/Textures/mcfont.png                 (POT 512x1024 atlas: 3 font pages + box glyph)
-  Source/mcunreal/Public/Generated/MCFont.generated.h
-
-Re-runnable: PYTHONIOENCODING=utf-8 python Tools/build_font.py
-Fails loud (sys.exit) on any unexpected jar/layout mismatch.
-"""
+"""Makes one of the files of the game."""
 import json
 import os
 import sys
@@ -60,9 +15,8 @@ OUT_PNG = os.path.join(REPO, "Content/MCUnreal/Textures/mcfont.png")
 GAP = 2          # empty px between packed pages/box (nearest sampling; cells are exact rects)
 CP_MIN, CP_MAX = 0x20, 0xFF
 
-# Missing-glyph box: SpecialGlyphs.MISSING = generate(5,8, edge ? -1 : 0) (SpecialGlyphs.java:14-17)
 BOX_W, BOX_H = 5, 8
-BOX_ADVANCE = BOX_W + 1  # SpecialGlyphs.getAdvance() = image.getWidth()+1 (:43)
+BOX_ADVANCE = BOX_W + 1
 
 KIND_BITMAP = 0
 KIND_SPACE = 1   # blank glyph, advance from include/space.json (no pixels)
@@ -113,17 +67,16 @@ def main():
             die(f"bitmap provider file unexpected: {fname}")
         if not fname.startswith("minecraft:"):
             die(f"bitmap provider file not namespaced: {fname}")
-        # BitmapProvider.java:128 `Identifier texture = this.file.withPrefix("textures/")`
         raw = zf.read("assets/minecraft/textures/" + fname.split(":", 1)[1])
         img = Image.open(__import__("io").BytesIO(raw)).convert("RGBA")
         grid = [[ord(c) for c in row] for row in pr["chars"]]
         rows = len(grid)
         cols = len(grid[0])
-        glyph_w = img.width // cols   # BitmapProvider.java:135
-        glyph_h = img.height // rows  # BitmapProvider.java:136
-        height = pr.get("height", 8)  # BitmapProvider.java Definition CODEC optionalFieldOf("height", 8)
+        glyph_w = img.width // cols
+        glyph_h = img.height // rows
+        height = pr.get("height", 8)
         ascent = pr["ascent"]
-        pixel_scale = height / glyph_h  # BitmapProvider.java:137 (== 1 for all 3 pages in 26.4)
+        pixel_scale = height / glyph_h
         name = fname.split("/", 1)[1]
         pages.append({"name": name, "img": img, "gw": glyph_w, "gh": glyph_h,
                       "ascent": ascent, "grid": grid, "scale": pixel_scale})
@@ -137,9 +90,7 @@ def main():
         if (p["name"], p["img"].width, p["img"].height, p["gw"], p["gh"], p["ascent"]) != (nm, w, h, gw, gh, asc):
             die(f"page {p['name']} dims/cells/ascent changed: {p['img'].size} {p['gw']}x{p['gh']} asc {p['ascent']}")
 
-    # ---- CP -> glyph resolution (first provider wins, FontSet.java:133-155) -------
     def luminance_or_alpha(px):
-        # NativeImage.getLuminanceOrAlpha: alpha if translucent, else luminance (BitmapProvider.java:172-186)
         r, g, b, a = px
         if a == 0:
             return 0
@@ -154,8 +105,8 @@ def main():
             x = sx * gw + width
             for y in range(gh):
                 if luminance_or_alpha(px[x, sy * gh + y]) != 0:
-                    return width + 1  # BitmapProvider.java:180
-        return 0 + 1  # BitmapProvider.java:185 (all-empty cell -> width 0 -> +1)
+                    return width + 1
+        return 0 + 1
 
     glyphs = []  # ordered by cp-CP_MIN
     cp_to_cell = {}  # cp -> (page_idx, sx, sy)
@@ -175,10 +126,10 @@ def main():
             pidx, sx, sy = cp_to_cell[cp]
             page = pages[pidx]
             aw = actual_glyph_width(page, sx, sy)
-            adv = int(0.5 + aw * page["scale"]) + 1  # BitmapProvider.java:157
+            adv = int(0.5 + aw * page["scale"]) + 1
             glyphs.append({"cp": cp, "kind": KIND_BITMAP, "page": pidx, "sx": sx, "sy": sy,
                            "w": page["gw"], "h": page["gh"], "adv": adv,
-                           "top": 7 - page["ascent"]})  # GlyphBitmap.java:24-26
+                           "top": 7 - page["ascent"]})
         else:
             glyphs.append({"cp": cp, "kind": KIND_MISSING, "page": -1, "sx": 0, "sy": 0,
                            "w": BOX_W, "h": BOX_H, "adv": BOX_ADVANCE, "top": 0})
@@ -221,7 +172,6 @@ def main():
         px, py = page_pos[pidx]
         atlas.paste(page["img"], (px, py))
         page["ox"], page["oy"] = px, py
-    # missing-glyph box: white outline, transparent interior (SpecialGlyphs.java:14-17 edge ? -1 : 0)
     bx, by = box_pos
     boxpx = atlas.load()
     for yy in range(BOX_H):

@@ -1,11 +1,4 @@
-"""Makes the game's own files (Content/MCUnreal) from the files the launcher got from Mojang, on the player's own computer: nothing of Mojang is given away with MCUnreal.
-
-  python.exe setup.bin --files <launcher game folder> --out <empty folder> --java <java.exe> --own <folder with the parts of MCUnreal itself> [--only name,name]
-
-setup.bin is made by pack_setup.py: this script and the project's own scripts (mcunreal/tools), compiled. They carry fixed paths, which are bent into <out>/stage while they are loaded. Beside it lies dump.jar, small programs
-that ask the real game for its values. The Java that runs them is the one the Minecraft Launcher brought along; the Python with Pillow lies in the folder python. The result is <out>/Content/MCUnreal; <out>/report.json says
-what was made and what is missing. One line of JSON per step goes to standard output, for the launcher's progress bar.
-"""
+"""Makes one of the files of the game."""
 import argparse, glob, io, json, marshal, os, re, shutil, subprocess, sys, tempfile, time, traceback, types, zipfile
 
 A = argparse.ArgumentParser(); [A.add_argument('--' + n, required=n in ('files', 'out'), default='') for n in ('files', 'out', 'java', 'own', 'only')]; A = A.parse_args()
@@ -142,13 +135,8 @@ STEPS = [ # name, words for the player, what to do, files it makes
  ('misc', 'Preparing the pictures', lambda: (jar(T + 'misc/', C + '/Textures/misc', lambda n: n in ('forcefield.png', 'shadow.png')), white(), jar(T + 'environment/', C + '/Textures/mob/environment', lambda n: n == 'end_sky.png'),
   jar(T + 'misc/', C + '/Textures/gui', lambda n: n == 'underwater.png'), jar(T + 'block/', C + '/Textures/gui', lambda n: n == 'nether_portal.png'), jar(T + 'item/', C + '/Textures/gui', lambda n: 'bundle_open' in n)), ['Textures/misc/']),
  ('gui', 'Preparing the menus', py('build_gui_atlas.py'), ['Data/mcguiatlas.bin', 'Textures/mcguiatlas.png']),
- ('containers', 'Preparing the menus', py('build_container_sprites.py'), ['Textures/mccontainers.png']),
- ('cont2', 'Preparing the menus', py('cont2_build.py'), ['Textures/mccont2.png']),
- ('cont3', 'Preparing the menus', py('cont3_build.py'), ['Textures/mccont3.png']),
  ('font', 'Preparing the writing', py('build_font.py'), ['Textures/mcfont.png']),
  ('unifont', 'Preparing the writing', py('build_unifont.py'), ['Data/unifont.bin']),
- ('hud', 'Preparing the menus', py('build_gui_sprites.py', facts=True), ['Textures/mcgui.png']),
- ('menu', 'Preparing the menus', py('build_menu_sprites.py', facts=True), ['Textures/mcmenu.png']),
  ('effects', 'Preparing the menus', py('lang_eff_build.py', facts=True), ['Textures/mclangeff.png']),
  ('itemicons', 'Drawing the items', py('build_item_icons.py', facts=True), ['Textures/mcitems.png']),
  ('itemraw', 'Drawing the items', py('bake_item_atlas.py', after=['Textures/mcitems.png']), ['Textures/entity/items.raw']),

@@ -1,5 +1,3 @@
-// MCFriendsExtra.cpp, see MCFriendsExtra.h for the abbreviations. CS = ConfirmScreen.java, FTW = FocusableTextWidget.java, MTW = MultiLineTextWidget.java,
-// PPW = PlayerProfileWidget.java, PSW = PresenceStatusWidget.java, PUS = PopupScreen.java.
 #include "Gui/MCFriendsExtra.h"
 #include "Gui/MCChat.h"           // GMCBootState
 #include "Gui/MCGameScreens.h"    // the social screen's muted players
@@ -38,7 +36,7 @@ bool MCFe_LinkAt(const TArray<FMCRichText>& Lines, int32 MidX, int32 Y, int32 Mx
 static TArray<FMCRichText> MCFe_Split(const FMCRichText& T, int32 W, int32 MaxRows) { TArray<FMCRichText> L; MCGui_Split(T, W, L); if (L.Num() > MaxRows) L.SetNum(MaxRows); return L; }
 static int32 MCFe_Widest(const TArray<FMCRichText>& L) { int32 W = 0; for (const FMCRichText& S : L) W = FMath::Max(W, MCGui_Width(S)); return W; }
 static int32 MCFe_Vk(int32 Vk) { return Vk == 27 ? 41 : Vk == 13 || Vk == 88 ? 40 : Vk; } // the two key tables the callers use
-static void MCFe_NavKeys(FMCFocusNav& Nav, int32 Vk, bool bShift) { if (Vk == 9) Nav.Tab(!bShift); else if (Vk >= 1073741903 && Vk <= 1073741906) Nav.Arrow(3 - (Vk - 1073741903)); } // Screen.java:144-149
+static void MCFe_NavKeys(FMCFocusNav& Nav, int32 Vk, bool bShift) { if (Vk == 9) Nav.Tab(!bShift); else if (Vk >= 1073741903 && Vk <= 1073741906) Nav.Arrow(3 - (Vk - 1073741903)); }
 
 // ---- SpriteIconButton ----
 void FMCSpriteButton::Set(int32 Id, int32 X, int32 Y, int32 W, const TCHAR* InSprite, const TCHAR* InHighlighted, int32 InSW, int32 InSH, const TCHAR* Tooltip)
@@ -48,12 +46,12 @@ void FMCSpriteButton::Set(int32 Id, int32 X, int32 Y, int32 W, const TCHAR* InSp
 void FMCSpriteButton::Draw(FMCGuiList& L, int32 Mx, int32 My, double NowMs) const
 {
 	if (!B.bVisible) return;
-	if (bLoading) { L.Sprite(TEXT("widget/button_disabled"), B.X, B.Y, B.W, B.H); L.Sprite(TEXT("widget/loading"), B.X + (B.W - 5) / 2, B.Y + (B.H - 2) / 2, 5, 2); return; } // LB.extractLoadingStateIfLoading (:78-88)
+	if (bLoading) { L.Sprite(TEXT("widget/button_disabled"), B.X, B.Y, B.W, B.H); L.Sprite(TEXT("widget/loading"), B.X + (B.W - 5) / 2, B.Y + (B.H - 2) / 2, 5, 2); return; }
 	if (!bIcon) { B.Draw(L, Mx, My, NowMs); return; } // TEXT_ONLY
 	const bool bOver = B.bKeyboard ? B.bFocused : Mx >= B.X && My >= B.Y && Mx < B.X + B.W && My < B.Y + B.H;
 	FMCButton Bare = B; Bare.Text.Reset(); Bare.Draw(L, Mx, My, NowMs); const FString& S = bOver ? SpriteHighlighted : Sprite;
-	if (!bText) { L.Sprite(S, B.X + B.W / 2 - SW / 2, B.Y + B.H / 2 - SH / 2, SW, SH); return; } // ScaledWidgetSprites.extractCenteredSprite
-	const int32 Left = B.X + 2, Right = B.X + B.W - SW - 4, Mid = B.X + B.W / 2, TW = L.WidthOf(B.Text); // SIB.extractTextAndIcon (:50-66)
+	if (!bText) { L.Sprite(S, B.X + B.W / 2 - SW / 2, B.Y + B.H / 2 - SH / 2, SW, SH); return; }
+	const int32 Left = B.X + 2, Right = B.X + B.W - SW - 4, Mid = B.X + B.W / 2, TW = L.WidthOf(B.Text);
 	MCScrollingLabel(L, MCWidgetLabel(B.Text, B.bActive), Mid, Left, Right, B.Y, B.Y + B.H, NowMs);
 	L.Sprite(S, TW < Right - Left + 2 ? Mid + TW / 2 + 4 : B.X + B.W - SW - 2, B.Y + B.H / 2 - SH / 2, SW, SH);
 }
@@ -65,14 +63,13 @@ void FMCLinkPage::Open(const FString& InUrl, bool bInPrivacy) { Url = InUrl; bPr
 void FMCLinkPage::Draw(FMCGuiList& L, int32 W, int32 H, int32 Mx, int32 My, double NowMs)
 {
 	L.MenuBackground(W, H, MCFe_InWorld());
-	// PCL.init (:26-37): title in up to 4 rows, message, address; CLS(callback, url, trusted): the question is the title, the address the message
 	FMCRichText Title = MCPlainText(MCLang(bPrivacy ? TEXT("gui.privacy_link.title") : TEXT("chat.link.confirmTrusted"))); if (bPrivacy) for (FMCTextRun& R : Title) { R.bHasColor = true; R.Color = 0xFFFF00; R.bUnderlined = true; }
 	const TArray<FMCRichText> TL = bPrivacy ? MCFe_Split(Title, W - 50, 4) : TArray<FMCRichText>{ Title }, ML = MCFe_Split(MCPlainText(bPrivacy ? MCLang(TEXT("gui.privacy_link.message")) : Url), W - 50, 15);
 	const FMCRichText UrlLine = MCPlainText(Url); const int32 UrlW = bPrivacy ? MCGui_Width(UrlLine) : 0, RowW = 100 * 3 + 4 * 2;
 	const int32 ColH = TL.Num() * 9 + 8 + ML.Num() * 9 + 8 + (bPrivacy ? 9 + 8 : 0) + 16 + 20; // spacing 8, the button row has paddingTop 16 (CS:45-56)
 	const int32 ColW = FMath::Max(FMath::Max(RowW, UrlW), FMath::Max(MCFe_Widest(TL), MCFe_Widest(ML))), X = (int32)(0.5f * (W - ColW)); int32 Y = (int32)(0.5f * (H - ColH)); const int32 Mid = X + ColW / 2;
 	Y = MCFe_Centered(L, TL, Mid, Y, -1) + 8; Y = MCFe_Centered(L, ML, Mid, Y, -1) + 8; if (bPrivacy) { L.Centered(UrlLine, Mid, Y, -1); Y += 9 + 8; }
-	Nav.ScreenW = W; Nav.ScreenH = H; Nav.Items.Reset(); static const TCHAR* Keys[3] = { TEXT("chat.link.open"), TEXT("chat.copy"), TEXT("gui.cancel") }; // CLS:33, :63, :22
+	Nav.ScreenW = W; Nav.ScreenH = H; Nav.Items.Reset(); static const TCHAR* Keys[3] = { TEXT("chat.link.open"), TEXT("chat.copy"), TEXT("gui.cancel") };
 	for (int32 i = 0; i < 3; ++i)
 	{
 		FMCButton B; B.X = X + (ColW - RowW) / 2 + i * 104; B.Y = Y + 16; B.W = 100; B.Id = 91601 + i; B.Text = MCPlainText(MCLang(Keys[i])); B.bKeyboard = bKeyboard; B.bFocused = bKeyboard && Nav.Focused == i; B.Draw(L, Mx, My, NowMs);
@@ -93,10 +90,10 @@ bool FMCLinkPage::Key(int32 Vk, bool bShift)
 // ---- PopupScreen ----
 void FMCPopupPage::Draw(FMCGuiList& L, int32 W, int32 H, int32 Mx, int32 My, double NowMs)
 {
-	L.MenuBackground(W, H, MCFe_InWorld()); constexpr int32 Inner = 250 - 36; const int32 N = FMath::Max(1, Choices.Num()), BW = FMath::Min((Inner - 6 * (N - 1)) / N, 150), RowW = N * BW + 6 * (N - 1);
+	if (bOver) L.Gradient(0, 0, W, H, 0xC0101010, 0xD0101010); else L.MenuBackground(W, H, MCFe_InWorld()); constexpr int32 Inner = 250 - 36; const int32 N = FMath::Max(1, Choices.Num()), BW = FMath::Min((Inner - 6 * (N - 1)) / N, 150), RowW = N * BW + 6 * (N - 1);
 	FMCRichText Bold = Title; for (FMCTextRun& R : Bold) R.bBold = true; TArray<TArray<FMCRichText>> Texts; Texts.Add(MCFe_Split(Bold, Inner, MAX_int32)); for (const FMCRichText& M : Messages) Texts.Add(MCFe_Split(M, Inner, MAX_int32));
 	int32 ColW = RowW, ColH = 20; for (const TArray<FMCRichText>& T : Texts) { ColW = FMath::Max(ColW, MCFe_Widest(T)); ColH += T.Num() * 9 + 12; }
-	const int32 X = (int32)(0.5f * (W - ColW)); int32 Y = (int32)(0.5f * (H - ColH)); L.Sprite(TEXT("popup/background"), X - 18, Y - 18, ColW + 36, ColH + 36); // :120-122
+	const int32 X = (int32)(0.5f * (W - ColW)); int32 Y = (int32)(0.5f * (H - ColH)); L.Sprite(TEXT("popup/background"), X - 18, Y - 18, ColW + 36, ColH + 36);
 	for (const TArray<FMCRichText>& T : Texts) Y = MCFe_Centered(L, T, X + ColW / 2, Y, -1) + 12;
 	Nav.ScreenW = W; Nav.ScreenH = H; Nav.Items.Reset();
 	for (int32 i = 0; i < Choices.Num(); ++i)
@@ -125,7 +122,7 @@ void FMCFriendsConfirmPage::Draw(FMCGuiList& L, int32 W, int32 H, int32 Mx, int3
 	const int32 BoxW = W - 180, BoxH = MCFe_Split(Message, BoxW, MAX_int32).Num() * 9 + 8; // FTW.updateHeight splits at the widget's own width
 	const int32 RowW = 150 * 2 + 4, ColW = FMath::Max(FMath::Max(BoxW + 20, RowW), MCGui_Width(Title)), ColH = 9 + 8 + BoxH + 10 + 8 + 16 + 20; // the cell pads 10, 5, 10, 5 (FLC:29)
 	const int32 X = (int32)(0.5f * (W - ColW)), Y = (int32)(0.5f * (H - ColH));
-	L.Sprite(TEXT("friends/background_dark"), X - 18, Y - 18, ColW + 37, ColH + 37); // FLC.extractBackground (:62-73)
+	L.Sprite(TEXT("friends/background_dark"), X - 18, Y - 18, ColW + 37, ColH + 37);
 	L.String(Title, X + (int32)(0.5f * (ColW - MCGui_Width(Title))), Y, -1);
 	TextX = X + (ColW - BoxW - 20) / 2 + 10 + BoxW / 2; TextY = Y + 9 + 8 + 5 + 4; MCFe_Centered(L, Lines, TextX, TextY, -1);
 	if (bKeyboard && Nav.Focused == 0) { const int32 X0 = TextX - BoxW / 2, Y0 = TextY - 4; L.Fill(X0, Y0, X0 + BoxW, Y0 + 1, -1); L.Fill(X0, Y0 + BoxH - 1, X0 + BoxW, Y0 + BoxH, -1); L.Fill(X0, Y0 + 1, X0 + 1, Y0 + BoxH - 1, -1); L.Fill(X0 + BoxW - 1, Y0 + 1, X0 + BoxW, Y0 + BoxH - 1, -1); }
@@ -155,11 +152,11 @@ static TUniquePtr<FMCLivingVisual> GMCFeAvatar; // the portrait's body
 
 void FMCFriendOptionsPage::Open(const FGuid& InId, const FString& InName, bool bInFriend)
 {
-	*this = FMCFriendOptionsPage(); bOpen = true; bFriend = bInFriend; Id = InId; Name = InName; if (const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id)) Name = E->Name; // openPlayerOptions (FriendsOverlayScreen.java:257-303): the server's name first
+	*this = FMCFriendOptionsPage(); bOpen = true; bFriend = bInFriend; Id = InId; Name = InName; if (const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id)) Name = E->Name;
 	GMCFeAvatar = FMCLivingVisual::Create(TEXT("minecraft:player"));
 }
 
-void FMCFriendOptionsPage::Buttons() // refreshState (POS:217-259), updateFriendButtons (:268-291), setFriendButtonStates (:293-317)
+void FMCFriendOptionsPage::Buttons()
 {
 	const bool bList = GMCSocial.State() == EMCFriendListState::Success; const EMCFriendState S = GMCSocial.FriendState(Id); const EMCFriendAction P = bList ? GMCSocial.Pending(Id) : EMCFriendAction::None;
 	const bool bIncoming = bList && S == EMCFriendState::RequestReceived, bNone = P == EMCFriendAction::None;
@@ -170,7 +167,7 @@ void FMCFriendOptionsPage::Buttons() // refreshState (POS:217-259), updateFriend
 	Accept.B.bVisible = Decline.B.bVisible = bIncoming; Accept.B.bActive = Decline.B.bActive = bNone; Accept.bText = Decline.bText = true; Accept.bLoading = P == EMCFriendAction::AcceptIncoming; Decline.bLoading = P == EMCFriendAction::DeclineIncoming;
 	Accept.B.Text = MCPlainText(MCLang(TEXT("gui.friends.accept"))); Decline.B.Text = MCPlainText(MCLang(TEXT("gui.friends.decline")));
 	const bool bMuted = GMCGameScreens.Social.IsHidden(Id); Mute.Text = MCPlainText(MCLang(bMuted ? TEXT("gui.player_options.unmute") : TEXT("gui.player_options.mute"))); Mute.TooltipKey = bMuted ? TEXT("gui.player_options.unmute.tooltip") : TEXT("gui.player_options.mute.tooltip");
-	const FMCReportButton RB = MCReportUi_PlayerButton(Id); Report.Text = MCPlainText(RB.Text); Report.bActive = RB.bActive; Report.TooltipKey = RB.TipKey; bDraft = RB.bIcon; // POS:143-146, :233-245
+	const FMCReportButton RB = MCReportUi_PlayerButton(Id); Report.Text = MCPlainText(RB.Text); Report.bActive = RB.bActive; Report.TooltipKey = RB.TipKey; bDraft = RB.bIcon;
 }
 
 void FMCFriendOptionsPage::Draw(FMCGuiList& L, int32 W, int32 H, int32 Mx, int32 My, double NowMs)

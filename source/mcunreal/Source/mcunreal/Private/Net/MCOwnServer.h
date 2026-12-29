@@ -1,6 +1,4 @@
-// MCOwnServer.h - the client's side of the own worlds' server: Minecraft's own server code run as Java's IntegratedServer (tools/ownserver, Content/MCUnreal/Data/mcownserver.jar), in a program of its own.
-// What Java's client reads from and calls on Minecraft.getSingleplayerServer() goes over one connection to the server's console port on 127.0.0.1: "@pause", "@options", ... there, "@state ..." back whenever
-// something changes (OwnServer.command and OwnServer.state). With -mcpaper the own worlds run on the old Paper server instead, and none of this is used.
+// MCOwnServer.h: the server of the own world, a program beside this one: starts it, speaks with it, stops it.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -22,5 +20,5 @@ namespace MCOwnServer
 	FState State();
 	bool Say(const FString& Command);        // without waiting; false = there is no connection now
 	FString Call(const FString& Command);    // waits for the answer (Java calls the server's methods on its own thread as well); empty = no answer
-	bool Saving();                           // server != null && server.isCurrentlySaving() (Hud.java:1174-1175)
+	bool Saving();
 }

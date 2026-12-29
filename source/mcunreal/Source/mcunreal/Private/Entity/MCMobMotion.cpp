@@ -422,7 +422,7 @@ struct Biped
 	void Swim(const State& S) const
 	{
 		const float T = S.swimAmount, At = std::fmod(S.walkAnimationPos, 26.0f); if (!S.isFallFlying) Head->xRot = ToAngle(T, Head->xRot, Deg(-45));
-		if (!S.isUsingItem) // a stroke of 26: arms sweep out (14), pull through (8), come back together (4)
+		if (!S.isUsingItem)
 		{
 			const float Pull = (At - 14) / 8, Join = (At - 22) / 4, Lift = Half * (At < 14 ? 0 : At < 22 ? Pull : 1 - Join), Open = 1.8707964f * (At < 14 ? At * (65 - At) / 714 : At < 22 ? 1 - Pull : 0);
 			const int32 Busy = S.swingHand >= 0 ? asArm(S.swingHand, S.mainArm) : -1; const float TR = S.rightArmPose == HeldSpear || Busy == 1 ? 0 : T, TL = S.leftArmPose == HeldSpear || Busy == 0 ? 0 : T;

@@ -9,21 +9,21 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "MCUnreal.h"
-#include "Entity/MCEntityActor.h"  // Q316 animal armour glint: AMCEntityActor::Eid to find the entity record in Upload
+#include "Entity/MCEntityActor.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Net/MCConnection.h"      // UMCConnection::EntityStore
 #include "ProceduralMeshComponent.h"
 #include "Sound/MCSoundLoops.h"    // MCSound_Connection
 #include "World/MCSpecialBlocks.h"
-#include "World/MCBlockFx.h" // Q263 entry 5: MCBlockFx::PortalMaterial for the "@portal"/"@gateway" keys the EndCube item branch emits
+#include "World/MCBlockFx.h"
 #include "Async/ParallelFor.h"
 #include "Render/MCPlainView.h"
-#include "Render/MCGlint.h"       // MCGlint_Offsets, MCGlintScale: the glint scroll of TextureTransform.java:31-38
-#include "Render/MCTextureUtil.h" // MCDecodePngToBGRA for the sprite and glint pictures; MCAtlasPixels for the Q388 block atlas fallback copy
-#include "Net/MCServerPacks.h"    // Q388: MCGMCPackTextureFind / FMCGPackTexture, the pack item + block texture overrides
-#include "Engine/Texture2D.h"     // Q388: UTexture2D / FTexture2DMipMap in MCItemModels::ReloadPackSheet's in-place refill
-#include "TextureResource.h"      // Q388: FTexturePlatformData definition, as MCModelDraw.cpp:2
+#include "Render/MCGlint.h"
+#include "Render/MCTextureUtil.h"
+#include "Net/MCServerPacks.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
 #include "Render/MCAtlasLayout.h"
 #include "World/MCBlockRegistry.h" // GMCAtlas::GAtlasRects + GMCBlockModels::GCBTextureNames: the block atlas the chat "blocks" sprites fall back to
 #include "Player/MCOptions.h"     // GMCOptions.Get("glintStrength"), as MCItemIcon.cpp:120
@@ -45,11 +45,13 @@ namespace
 			{ UE_LOG(LogMCUnreal, Error, TEXT("ITEMS: cannot load the item models (run Tools/java/run_dump_items.sh, then Tools/build_item_sprites.py)")); return R; }
 			int32 O = 4; auto Rd = [&](auto& V) { FMemory::Memcpy(&V, &B[O], sizeof(V)); O += sizeof(V); }; auto Int = [&] { int32 V; Rd(V); return V; }; auto Str = [&] { const int32 N = B[O++]; const FString V(FUTF8ToTCHAR((const ANSICHAR*)&B[O], N)); O += N; return V; };
 			int32 Head[3]; FMemory::Memcpy(Head, S.GetData(), 12); const uint16* Rect = reinterpret_cast<const uint16*>(S.GetData() + 12); const int32 NS = Int(); for (int32 i = 0; i < NS; ++i) Str(); check(NS == Head[2]);
+			// Where on the sheet, upwards as the card counts. The card keeps such numbers with 11 bits, a quarter of a pixel here: rounded over the edge, the picture beside it showed as a thin line along flowers in the hand
+			const auto On = [](float At, int32 First, int32 Size, int32 All) { constexpr float Hair = 1e-5f; const float Lo = (float)First / All + Hair, Hi = (float)(First + Size) / All - Hair; FFloat16 H(FMath::Clamp((First + At * Size) / All, Lo, Hi)); while (H.GetFloat() < Lo) ++H.Encoded; while (H.GetFloat() > Hi) --H.Encoded; return H.GetFloat(); };
 			R.Lists.SetNum(Int());
 			for (auto& L : R.Lists)
 			{
 				uint16 N; Rd(N); L.SetNum(N);
-				for (FQuad& Q : L) { Rd(Q.Dir); Rd(Q.Tint); Rd(Q.Emission); Rd(Q.bTranslucent); Rd(Q.Shade); uint16 Sp; Rd(Sp); Rd(Q.P); for (int32 k = 0; k < 4; ++k) { float U, V; Rd(U); Rd(V); Q.U[k] = (Rect[Sp * 4] + U * Rect[Sp * 4 + 2]) / Head[0]; Q.V[k] = (Rect[Sp * 4 + 1] + V * Rect[Sp * 4 + 3]) / Head[1]; } }
+				for (FQuad& Q : L) { Rd(Q.Dir); Rd(Q.Tint); Rd(Q.Emission); Rd(Q.bTranslucent); Rd(Q.Shade); uint16 Sp; Rd(Sp); Rd(Q.P); for (int32 k = 0; k < 4; ++k) { float U, V; Rd(U); Rd(V); Q.U[k] = On(U, Rect[Sp * 4], Rect[Sp * 4 + 2], Head[0]); Q.V[k] = 1 - On(1 - V, Head[1] - Rect[Sp * 4 + 1] - Rect[Sp * 4 + 3], Rect[Sp * 4 + 3], Head[1]); } }
 			}
 			// Layers on the same face (grass sides, potion contents, dyed leather) must not share a depth: see MCModels.cpp. Each later one moves out by 1/500 block.
 			for (auto& L : R.Lists) for (int32 i = 1; i < L.Num(); ++i)
@@ -82,8 +84,6 @@ namespace
 	const FContext* Find(int32 Id, EMCItemContext C) { const FData& D = Data(); return D.Items.IsValidIndex(Id) && D.Items[Id].Ctx.IsValidIndex((int32)C) ? &D.Items[Id].Ctx[(int32)C] : nullptr; }
 
 	enum EMCItemTintKind : uint8 { TckBaked, TckDye, TckPotion, TckFirework, TckGrass, TckDyeOver }; // which ItemTintSource the item model's tint layers use
-	// potion/splash/lingering/tipped_arrow -> Potion (ItemModelGenerators.java:503 via :511-519); leather armor set + leather horse armor -> Dye (:169, :298/:310, :845);
-	// firework_star -> [BLANK_LAYER constant, Firework] (:872 via generateItemWithTintedOverlay :158, BLANK_LAYER :55); grass block/fern/short grass/bush -> Grass (BlockModelGenerators.java:1097, :2695, :4289-4322).
 	EMCItemTintKind TintKindOf(const FString& NameIn)
 	{
 		FString Name = NameIn; Name.RemoveFromStart(TEXT("minecraft:")); const bool bCase = Name.Contains(TEXT("@=")); if (const int32 At = Name.Find(TEXT("@=")); At > 0) Name.LeftInline(At);
@@ -98,7 +98,7 @@ namespace
 		return (EMCItemTintKind)K.Add(Name, R);
 	}
 
-	void Apply(const FLayer& L, EMCItemContext C, FMCPose& P) // ItemTransform.apply, then the layer's own transform
+	void Apply(const FLayer& L, EMCItemContext C, FMCPose& P)
 	{
 		if (L.bTransform)
 		{
@@ -124,7 +124,7 @@ namespace
 		if (!bInited) { bInited = true; I = GSpriteOriginal(); }
 		return I;
 	}
-	FGImg& GBlockAtlasImg() // Textures/mcatlas.png, the block atlas GMCAtlas samples (MCAtlas.generated.h:6); Q388: ReloadPackSheet keeps it in sync with MCAtlasPixels (pack block overrides)
+	FGImg& GBlockAtlasImg()
 	{
 		static FGImg I; static bool bLoaded = false;
 		if (!bLoaded) { bLoaded = true; TArray<uint8> Png; if (FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/mcblocks.png")))) MCDecodePngToBGRA(Png, I.W, I.H, I.P); }
@@ -148,7 +148,10 @@ namespace
 		return R;
 	}
 	// Pictures read once, dropped by ReloadPackSheet: the packs' picture, else the game's own.
-	TMap<FString, FGImg> GItemPics; TMap<FString, FIntPoint> GItemGlintSize; TMap<int32, FBox> GItemBounds;
+	struct FPictures // by name; each stays where it is when more come in: the glint keeps pointers to them
+	{
+		TMap<FString, TUniquePtr<FGImg>> All; FGImg* Find(const FString& N) { TUniquePtr<FGImg>* P = All.Find(N); return P ? P->Get() : nullptr; } FGImg& FindOrAdd(const FString& N) { TUniquePtr<FGImg>& P = All.FindOrAdd(N); if (!P) P = MakeUnique<FGImg>(); return *P; } FGImg& Add(const FString& N, FGImg&& I) { FGImg& P = FindOrAdd(N); P = MoveTemp(I); return P; } void Reset() { All.Reset(); }
+	} GItemPics; TMap<FString, FIntPoint> GItemGlintSize; TMap<int32, FBox> GItemBounds;
 	const FGImg& GItemPic(const FString& Own, const FString& Pack)
 	{
 		if (const FGImg* I = GItemPics.Find(Own)) return *I; FGImg R; TArray<uint8> Png;
@@ -156,8 +159,8 @@ namespace
 		else if (FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/") + Own + TEXT(".png")))) MCDecodePngToBGRA(Png, R.W, R.H, R.P);
 		return GItemPics.Add(Own, MoveTemp(R));
 	}
-	const FGImg& GGlintImg() { return GItemPic(TEXT("gui/enchanted_glint_item"), TEXT("textures/misc/enchanted_glint_item.png")); } // ItemFeatureRenderer.java:17
-	const FGImg& GArmorGlintImg() { return GItemPic(TEXT("gui/enchanted_glint_armor"), TEXT("textures/misc/enchanted_glint_armor.png")); } // ItemFeatureRenderer.java:16, the worn armour glint picture's sampler
+	const FGImg& GGlintImg() { return GItemPic(TEXT("gui/enchanted_glint_item"), TEXT("textures/misc/enchanted_glint_item.png")); }
+	const FGImg& GArmorGlintImg() { return GItemPic(TEXT("gui/enchanted_glint_armor"), TEXT("textures/misc/enchanted_glint_armor.png")); }
 	const FGImg& GModelTexImg(const FString& Tex) { FString Ns, P = Tex; bool bMob = P.RemoveFromStart(TEXT("mob/")); if (bMob && P.RemoveFromStart(TEXT("@"))) bMob = false; const FString Rest = P; if (Rest.Split(TEXT(":"), &Ns, &P)) Ns += TEXT(":"); else Ns.Reset(); return GItemPic(Tex, Ns + TEXT("textures/") + (bMob ? TEXT("entity/") : TEXT("")) + P + TEXT(".png")); } // "mob/equipment/horse_body/leather": the glint picture's opaque mask
 	FIntPoint GGlintSize(const FString& Key, const FGImg& T) // the model texture times 2, at most 128 wide; kept when a pack brings other sizes, because the texture is refilled in place
 	{
@@ -175,11 +178,11 @@ namespace
 		{
 			A.W = A.FW = T->W; A.FH = T->H; A.Strip = T->BGRA; TSharedPtr<FJsonObject> Root; const TSharedPtr<FJsonObject>* An = nullptr; const FString* M = GMCServerPackMeta.Find(Key);
 			if (!M || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(*M), Root) || !Root || !Root->TryGetObjectField(TEXT("animation"), An)) return true;
-			int32 W = 0, H = 0, Time = 1; const bool bW = (*An)->TryGetNumberField(TEXT("width"), W), bH = (*An)->TryGetNumberField(TEXT("height"), H); if (bW && !bH) H = T->H; else if (bH && !bW) W = T->W; else if (!bW) W = H = FMath::Min(T->W, T->H); // AnimationMetadataSection.calculateFrameSize
+			int32 W = 0, H = 0, Time = 1; const bool bW = (*An)->TryGetNumberField(TEXT("width"), W), bH = (*An)->TryGetNumberField(TEXT("height"), H); if (bW && !bH) H = T->H; else if (bH && !bW) W = T->W; else if (!bW) W = H = FMath::Min(T->W, T->H);
 			if (W <= 0 || H <= 0 || T->W % W || T->H % H) return true; A.FW = W; A.FH = H; (*An)->TryGetNumberField(TEXT("frametime"), Time); (*An)->TryGetBoolField(TEXT("interpolate"), A.bLerp); const int32 N = T->W / W * (T->H / H); const TArray<TSharedPtr<FJsonValue>>* L = nullptr;
 			if ((*An)->TryGetArrayField(TEXT("frames"), L)) for (const auto& V : *L) { int32 I = -1, Ti = Time; const TSharedPtr<FJsonObject>* O = nullptr; if (V->TryGetObject(O)) { (*O)->TryGetNumberField(TEXT("index"), I); (*O)->TryGetNumberField(TEXT("time"), Ti); } else V->TryGetNumber(I); if (I >= 0 && I < N && Ti > 0) A.Frames.Add(FIntPoint(I, Ti)); }
 			else for (int32 i = 0; i < N; ++i) A.Frames.Add(FIntPoint(i, FMath::Max(1, Time)));
-			if (A.Frames.Num()) FirstFrame = A.Frames[0].X; if (A.Frames.Num() < 2) A.Frames.Reset(); // SpriteContents.createAnimatedTexture: one frame stands still
+			if (A.Frames.Num()) FirstFrame = A.Frames[0].X; if (A.Frames.Num() < 2) A.Frames.Reset();
 		}
 		else
 		{
@@ -205,11 +208,6 @@ namespace
 		GItemFrame(A, A.Frames[f].X, A.Frames[(f + 1) % A.Frames.Num()].X, A.bLerp ? (float)At / A.Frames[f].Y : 0.0f, A.Dst.Width(), A.Dst.Height(), A.Now); return true;
 	}
 
-	// The glint texture of one sprite rectangle or one whole model texture: the glint colour where the source is opaque, black
-	// elsewhere. The colour is the DrawFoil maths (MCItemIcon.cpp:96-110): (strength * glint)^2 with the glint uv scaled by Scale
-	// (TextureTransform.java:13-15: item 8, entity 0.5, armor entity 0.16), turned by pi/18 (:36) and scrolled by
-	// translation(-layerOffset0, layerOffset1) (:35), MCGlint_Offsets as MCItemIcon.cpp:121. Shared by the flat items (GItemGlintPass)
-	// and the models (MCItemModels::GlintModel, GAnimalGlintPass), as the card asks.
 	void GBuildGlintTex(const FGImg& Spr, float U0, float V0, float U1, float V1, int32 W, int32 H, float Scale, const FGImg& G, TArray<FColor>& Px)
 	{
 		Px.SetNum(W * H);
@@ -231,18 +229,12 @@ namespace
 		}
 	}
 
-	// Q502: FoilType.SPECIAL (CuboidItemModelWrapper.java:79-84 hasSpecialAnimatedTexture = ItemTags.COMPASSES || Items.CLOCK,
-	// :124-126 the names): compass, recovery compass, lodestone compass and clock glint as a sheeted decal, not the sprite uv.
 	bool GIsSpecialGlint(const FString& NameIn)
 	{
 		FString N = NameIn; N.RemoveFromStart(TEXT("minecraft:"));
-		return N == TEXT("compass") || N == TEXT("recovery_compass") || N == TEXT("lodestone_compass") || N == TEXT("clock"); // CuboidItemModelWrapper.java:124-126
+		return N == TEXT("compass") || N == TEXT("recovery_compass") || N == TEXT("lodestone_compass") || N == TEXT("clock");
 	}
 
-	// The SPECIAL glint picture (Q502): each texel's sheeted uv3 (ItemFeatureRenderer.java:20 SPECIAL_FOIL_TEXTURE_SCALE =
-	// 1/128) is the mask source -- the sprite rectangle the uv3 range maps onto, alpha < 26 -> black as GBuildGlintTex :170 --
-	// and the glint colour samples enchanted_glint_item.png with GLINT_TEXTURING (scale 8, rotateZ(pi/18), translation(-o0, o1),
-	// TextureTransform.java:13,:35-36) at uv3 * 8, the GBuildGlintTex :171-174 maths on uv3 instead of the sprite uv.
 	void GBuildSpecialGlintTex(const FGImg& Spr, float SU0, float SV0, float SU1, float SV1, double TX0, double TY0, double TX1, double TY1, const FGImg& G, TArray<FColor>& Px)
 	{
 		const int32 W = 64, H = 64; Px.SetNum(W * H);
@@ -253,11 +245,11 @@ namespace
 		const double RX = TX1 > TX0 ? (double)(SU1 - SU0) / (TX1 - TX0) : 0.0, RY = TY1 > TY0 ? (double)(SV1 - SV0) / (TY1 - TY0) : 0.0; // the uv3 range mapped onto the sprite rectangle
 		for (int32 y = 0; y < H; ++y) for (int32 x = 0; x < W; ++x)
 		{
-			const double U = TX0 + (x + 0.5) / (double)W * (TX1 - TX0), V = TY0 + (y + 0.5) / (double)H * (TY1 - TY0); // the texel's uv3, row y at V as GBuildGlintTex :167
+			const double U = TX0 + (x + 0.5) / (double)W * (TX1 - TX0), V = TY0 + (y + 0.5) / (double)H * (TY1 - TY0);
 			FColor& C = Px[y * W + x];
 			const int32 SX = FMath::Clamp((int32)((SU0 + (U - TX0) * RX) * Spr.W), 0, FMath::Max(0, Spr.W - 1)), SY = FMath::Clamp((int32)((SV0 + (V - TY0) * RY) * Spr.H), 0, FMath::Max(0, Spr.H - 1));
-			if (!Spr.W || !Spr.H || Spr.P[(SY * Spr.W + SX) * 4 + 3] < 26) { C = FColor(0, 0, 0, 255); continue; } // ALPHA_CUTOUT 0.1, as GBuildGlintTex :170
-			const double GU = U * MCGlintScale::Item * Cs - V * MCGlintScale::Item * Sn - O.O0, GV = U * MCGlintScale::Item * Sn + V * MCGlintScale::Item * Cs + O.O1; // GLINT_TEXTURING scale 8 (TextureTransform.java:13)
+			if (!Spr.W || !Spr.H || Spr.P[(SY * Spr.W + SX) * 4 + 3] < 26) { C = FColor(0, 0, 0, 255); continue; }
+			const double GU = U * MCGlintScale::Item * Cs - V * MCGlintScale::Item * Sn - O.O0, GV = U * MCGlintScale::Item * Sn + V * MCGlintScale::Item * Cs + O.O1;
 			const double FX = GU * G.W - 0.5, FY = GV * G.H - 0.5; const int32 IX = FMath::FloorToInt32(FX), IY = FMath::FloorToInt32(FY); const double AX = FX - IX, AY = FY - IY; // "blur": linear between texels, the picture wraps
 			auto At = [&G](int32 X, int32 Y) { return &G.P[((((Y % G.H) + G.H) % G.H) * G.W + ((X % G.W) + G.W) % G.W) * 4]; }; const uint8* P00 = At(IX, IY), * P10 = At(IX + 1, IY), * P01 = At(IX, IY + 1), * P11 = At(IX + 1, IY + 1); uint8 Rgb[3] = { 0, 0, 0 };
 			for (int32 c = 0; c < 3; ++c) { const int32 k = 2 - c; const double S = ((P00[k] * (1 - AX) + P10[k] * AX) * (1 - AY) + (P01[k] * (1 - AX) + P11[k] * AX) * AY) / 255.0; Rgb[c] = (uint8)FMath::Clamp(FMath::RoundToInt32(FMath::Square(S * Strength) * 255.0), 0, 255); } // (strength * glint)^2
@@ -298,19 +290,15 @@ namespace
 		FMCGlintState O; MCGlint_Offsets((int64)(FPlatformTime::Seconds() * 1000.0), O); if (S.At.Num()) GShinePaint(S, O, GShineBright()); MCWorldTexture_Set(Name, W, H, S.Px);
 	}
 
-	// The glint pass of MCItemModels::Emit (ItemFeatureRenderer.java:48-52 foilType STANDARD -> itemGlintRenderType, :43-55
-	// SPECIAL -> putBakedQuadWithGlint): every sprite quad a second time into "glint/<item>|g" (additive, both sides), vertex
-	// colour white, full light (240 = 15 * 16, LightCoordsUtil.java:9). STANDARD items use the sprite rectangle uv mapped to
-	// 0..1; SPECIAL items (Q502) use the sheeted decal uv3. The texture refreshes at most once per frame.
 	void GItemGlintPass(int32 Id, const FData& D, const FContext& C, EMCItemContext Ctx, const FMCPose& Pose, FMCItemMeshes& Out, const FVector& Origin, uint8 Overlay)
 	{
-		const bool bSpecial = GIsSpecialGlint(D.Items[Id].Name); // CuboidItemModelWrapper.java:79-84, :124-126
-		const double FS = (Ctx == EMCItemContext::FirstPersonLeft || Ctx == EMCItemContext::FirstPersonRight) ? 0.75 : 1.0; // computeFoilDecalPose (ItemFeatureRenderer.java:73-82): first person 0.75, else 1.0; the GUI 0.5 never reaches here, Emit :289 skips Gui
-		auto Sheet = [&](const FQuad& Q, const FVector& Nm, int32 Vk, double& OU, double& OV) // Q502: setSheetedDecalUv (VertexConsumer.java:86-107): world = q / F (inverse(pose) * pose * q, the pose cancels), uv3 = -world.xy * 1/128
+		const bool bSpecial = GIsSpecialGlint(D.Items[Id].Name);
+		const double FS = (Ctx == EMCItemContext::FirstPersonLeft || Ctx == EMCItemContext::FirstPersonRight) ? 0.75 : 1.0;
+		auto Sheet = [&](const FQuad& Q, const FVector& Nm, int32 Vk, double& OU, double& OV)
 		{
-			const double X = Q.P[Vk * 3] / FS, Y = Q.P[Vk * 3 + 1] / FS, Z = Q.P[Vk * 3 + 2] / FS; // rotateY(pi), rotateX(-pi/2), rotate(direction.getRotation()) (SheetedDecalTextureGenerator.java:96-98) reduce to the six face maps below, as MCModel_CrackUV (MCModelDraw.cpp:131)
-			const double Dm[6] = { -Nm.Y, Nm.Y, -Nm.Z, Nm.Z, -Nm.X, Nm.X }; int32 Fc = 0; for (int32 i = 1; i < 6; ++i) if (Dm[i] > Dm[Fc] + 1e-6) Fc = i; // Direction.getApproximateNearest (Direction.java:319-336): max dot, strict >, ties -> first (DOWN)
-			OU = (Fc <= 1 ? X : Fc == 2 ? -X : Fc == 3 ? X : Fc == 4 ? -Z : Z) * 0.0078125; OV = (Fc == 0 ? -Z : Fc == 1 ? Z : -Y) * 0.0078125; // DOWN (x,-z), UP (x,z), NORTH (-x,-y), SOUTH (x,-y), WEST (-z,-y), EAST (z,-y); SPECIAL_FOIL_TEXTURE_SCALE 1/128 (ItemFeatureRenderer.java:20)
+			const double X = Q.P[Vk * 3] / FS, Y = Q.P[Vk * 3 + 1] / FS, Z = Q.P[Vk * 3 + 2] / FS;
+			const double Dm[6] = { -Nm.Y, Nm.Y, -Nm.Z, Nm.Z, -Nm.X, Nm.X }; int32 Fc = 0; for (int32 i = 1; i < 6; ++i) if (Dm[i] > Dm[Fc] + 1e-6) Fc = i;
+			OU = (Fc <= 1 ? X : Fc == 2 ? -X : Fc == 3 ? X : Fc == 4 ? -Z : Z) * 0.0078125; OV = (Fc == 0 ? -Z : Fc == 1 ? Z : -Y) * 0.0078125;
 		};
 		float U0 = 1.0f, V0 = 1.0f, U1 = 0.0f, V1 = 0.0f; double TX0 = 1e9, TY0 = 1e9, TX1 = -1e9, TY1 = -1e9;
 		for (const FLayer& L : C.Layers)
@@ -324,13 +312,13 @@ namespace
 			}
 		}
 		if (!(U1 > U0)) U1 = U0 + 1e-4f; if (!(V1 > V0)) V1 = V0 + 1e-4f; // a degenerate rectangle still maps to 0..1
-		if (!(TX1 > TX0)) TX1 = TX0 + 1e-6; if (!(TY1 > TY0)) TY1 = TY0 + 1e-6; // the same for the uv3 range (Q502)
+		if (!(TX1 > TX0)) TX1 = TX0 + 1e-6; if (!(TY1 > TY0)) TY1 = TY0 + 1e-6;
 		const FString Key = TEXT("glint/") + D.Items[Id].Name + TEXT("|g");
 		static TMap<FString, uint64> Frames; const uint64 Now = GFrameCounter;
 		if (!bSpecial) { if (const FString Tn = Key.Left(Key.Len() - 2); !GShineAsk(Tn)) { bool bMoves = false; const FGImg& Sh = GSpriteImg(); const FIntPoint Mid(FMath::FloorToInt32((U0 + U1) * 0.5 * Sh.W), FMath::FloorToInt32((V0 + V1) * 0.5 * Sh.H)); for (const FItemAnim& A : GItemAnims) bMoves |= A.Tex == TEXT("mcitemsprites") && A.Dst.Contains(Mid); GShineMake(Tn, Sh, U0, V0, U1, V1, 64, 64, MCGlintScale::Item, GGlintImg(), bMoves); } }
 		else if (Frames.FindRef(Key) != Now)
 		{
-			Frames.Add(Key, Now); TArray<FColor> Px; GBuildSpecialGlintTex(GSpriteImg(), U0, V0, U1, V1, TX0, TY0, TX1, TY1, GGlintImg(), Px); // Q502: the SPECIAL sheeted picture
+			Frames.Add(Key, Now); TArray<FColor> Px; GBuildSpecialGlintTex(GSpriteImg(), U0, V0, U1, V1, TX0, TY0, TX1, TY1, GGlintImg(), Px);
 			MCWorldTexture_Set(Key.Left(Key.Len() - 2), 64, 64, Px);
 		}
 		FMCModelMesh& M = Out.FindOrAdd(Key);
@@ -348,14 +336,6 @@ namespace
 		}
 	}
 
-	// Q316: the worn ANIMAL armour glint. MCAnimalGear.cpp's MCGearLayers (:36-47) is not edited by this card, so the glint is a
-	// post-pass on the meshes MCItemModels::Upload receives: every "mob/equipment/<body>" mesh (horse, wolf, llama, harness and
-	// nautilus armour plus the saddles; the humanoid sets and the elytra go through MCHumanoidGear.cpp's GlintModel calls) of an
-	// entity whose body (slot 6) or saddle (slot 7) stack has foil (SimpleEquipmentLayer.java:58-76 passes its own slot's stack to
-	// EquipmentLayerRenderer.renderLayers) is submitted a second time, white, full light, uv unchanged, into
-	// "glint/mob_equipment_...|g". EquipmentLayerRenderer.java:80-88: only the FIRST drawn layer glints; in the row table
-	// (MCArmorLooks.cpp:32-116) every "_overlay" row follows its base row of the same set, so skipping the overlays keeps that rule.
-	// Scale 0.16 and enchanted_glint_armor as the armor glint render type (RenderTypes.java:87-103, TextureTransform.java:38).
 	void GAnimalGlintPass(UProceduralMeshComponent* Mesh, const FMCItemMeshes& Meshes, FMCItemMeshes& Out)
 	{
 		const AMCEntityActor* Actor = Mesh ? Cast<AMCEntityActor>(Mesh->GetOwner()) : nullptr;
@@ -366,16 +346,16 @@ namespace
 		{
 			const FString& Key = KV.Key;
 			if (!Key.StartsWith(TEXT("mob/equipment/")) || Key.Contains(TEXT("humanoid")) || Key.Contains(TEXT("wings"))) continue;
-			if (Key.EndsWith(TEXT("_overlay"))) continue; // :86-88 the first drawn layer only
-			const FMCEquipItem& E = R->Equip[Key.Contains(TEXT("_saddle")) ? 7 : 6]; // SimpleEquipmentLayer.java:58-60 its own slot's stack
-			if (E.IsEmpty() || !E.bFoil) continue; // EquipmentLayerRenderer.java:74,77 hasFoil
+			if (Key.EndsWith(TEXT("_overlay"))) continue;
+			const FMCEquipItem& E = R->Equip[Key.Contains(TEXT("_saddle")) ? 7 : 6];
+			if (E.IsEmpty() || !E.bFoil) continue;
 			const FString GKey = TEXT("glint/") + Key.Replace(TEXT("/"), TEXT("_")) + TEXT("|g");
 			if (const FString Tn = GKey.Left(GKey.Len() - 2); !GShineAsk(Tn)) if (const FGImg& T = GModelTexImg(Key); T.W && T.H) { const FIntPoint Sz = GGlintSize(GKey, T); GShineMake(Tn, T, 0.0f, 0.0f, 1.0f, 1.0f, Sz.X, Sz.Y, MCGlintScale::Armor, GArmorGlintImg(), false); } // Content/MCUnreal/Textures/mob/equipment/... .png
 			FMCModelMesh& G = Out.FindOrAdd(GKey); const int32 V = G.P.Num(); // the same triangles, posed already by MCGearLayers
 			G.P.Append(KV.Value.P); G.N.Append(KV.Value.N); G.UV.Append(KV.Value.UV);
 			for (int32 I : KV.Value.T) G.T.Add(I + V);
 			for (const FColor& C : KV.Value.C) G.C.Add(FColor(255, 255, 255, C.A)); // white, the hurt overlay's alpha kept
-			for (int32 i = 0; i < KV.Value.P.Num(); ++i) G.L.Add(FVector2D(240.0, 240.0)); // full light as GItemGlintPass (:149)
+			for (int32 i = 0; i < KV.Value.P.Num(); ++i) G.L.Add(FVector2D(240.0, 240.0));
 		}
 	}
 }
@@ -389,7 +369,7 @@ int32 MCItemModels::ViewOf(int32 Id, const FString& Trim, int32 Dye, const TShar
 	const auto Case = [&](const FString& V) { const int32* I = D.Ids.Find(N + TEXT("@=") + V); return I ? *I : -1; };
 	if (!Trim.IsEmpty()) { FString T = Trim; T.RemoveFromStart(TEXT("minecraft:")); if (const int32 I = Case(T); I >= 0) return I; }
 	if (Dye >= 0) if (const int32 I = Case(TEXT("dyed")); I >= 0) return I;
-	if (Comps) for (const auto& KV : Comps->BlockState) if (KV.Key == TEXT("honey_level") || KV.Key == TEXT("level") || KV.Key == TEXT("copper_golem_pose") || KV.Key == TEXT("mode")) if (const int32 I = Case(KV.Value); I >= 0) return I; // ItemBlockState.java:24-25
+	if (Comps) for (const auto& KV : Comps->BlockState) if (KV.Key == TEXT("honey_level") || KV.Key == TEXT("level") || KV.Key == TEXT("copper_golem_pose") || KV.Key == TEXT("mode")) if (const int32 I = Case(KV.Value); I >= 0) return I;
 	return Id;
 }
 static bool GMCPackPlain = false; // Emit is drawing the plain item for a definition of a pack
@@ -403,7 +383,7 @@ bool MCItemModels::UsesBlockLight(int32 Id, EMCItemContext C, const FMCItemTints
 
 FMCItemTints MCItemModels::TintsOf(int32 Dye, bool bHasPotion, int32 PotionColor, const TArray<int32>& FireworkExplosion, bool bFoil, const TArray<TPair<FString, int32>>& BannerPatterns, int32 BaseColor)
 {
-	FMCItemTints T; T.bFoil = bFoil; T.Dye = Dye; T.bHasPotion = bHasPotion; T.PotionColor = PotionColor; T.FireworkColors = FireworkExplosion; T.BannerPatterns = BannerPatterns; T.BaseColor = BaseColor; return T; // Q337: the stack's own banner layers + base colour (BannerPatternLayers.java:88-89, DataComponents.java:326-328)
+	FMCItemTints T; T.bFoil = bFoil; T.Dye = Dye; T.bHasPotion = bHasPotion; T.PotionColor = PotionColor; T.FireworkColors = FireworkExplosion; T.BannerPatterns = BannerPatterns; T.BaseColor = BaseColor; return T;
 }
 
 // FoilType.SPECIAL on the model of a pack: every quad gets its own piece of one picture, which holds the shine at the sheeted decal place of each point and is black where the quad's texture is see-through.
@@ -451,7 +431,6 @@ void MCItemModels::SetPicture(const FString& Tex, int32 W, int32 H, const TArray
 bool MCItemModels::IsSpecialGlint(int32 ViewId) { FString N = NameOf(ViewId); if (const int32 At = N.Find(TEXT("@")); At >= 0) N.LeftInline(At); return GIsSpecialGlint(N); }
 TMap<FString, TArray<FVector2D>>* MCItemModels::DecalUV = nullptr;
 
-// SheetedDecalTextureGenerator.setSheetedDecalUv with the GUI's decal pose (computeFoilDecalPose: the matrix times 0.5, so its inverse gives twice the place in the model), scale 1 / 128
 static FVector2D MCItemDecalAt(int32 Dir, const float* Q)
 {
 	const double X = Q[0] / 64.0, Y = Q[1] / 64.0, Z = Q[2] / 64.0;
@@ -460,7 +439,7 @@ static FVector2D MCItemDecalAt(int32 Dir, const float* Q)
 
 void MCItemModels::Emit(int32 Id, EMCItemContext Ctx, const FMCPose& Pose, const FVector2D& Light, FMCItemMeshes& Out, const FVector& Origin, uint8 Overlay, const FMCItemTints* Tint, int32 Seed)
 {
-	(void)Seed; // the baked dump has one resolved layer set per item + context (ItemModelResolver.java:64 ItemModel.update variant resolution already applied)
+	(void)Seed;
 	if (TArray<FMCPackItemLayer> Ls; MCPackLayers(Id, Tint, Ctx, Ls))
 	{
 		for (const FMCPackItemLayer& L : Ls)
@@ -492,27 +471,27 @@ void MCItemModels::Emit(int32 Id, EMCItemContext Ctx, const FMCPose& Pose, const
 	}
 	if (Tint) Id = ViewOf(Id, Tint->Trim, Tint->Dye, Tint->Comps);
 	const FContext* C = Find(Id, Ctx); if (!C) return; const FData& D = Data(); const FVector L0 = GMCModelLight[0], L1 = GMCModelLight[1];
-	const EMCItemTintKind TK = Tint ? TintKindOf(D.Items[Id].Name) : TckBaked; // the stack's tint sources, CuboidItemModelWrapper.java:87-91
+	const EMCItemTintKind TK = Tint ? TintKindOf(D.Items[Id].Name) : TckBaked;
 	for (const FLayer& L : C->Layers)
 	{
 		FMCPose P = Pose; Apply(L, Ctx, P);
-		if (!L.Special.IsEmpty()) { MCSpecial::SetItemBannerData(Id, Tint ? Tint->BannerPatterns : TArray<TPair<FString, int32>>(), Tint ? Tint->BaseColor : -1); MCSpecial::EmitItem(L.Special, D.Items[Id].Name, P, Light, Out, Origin); if (Tint && Tint->bFoil && Ctx != EMCItemContext::Gui) MCSpecial::GlintItem(L.Special, P, Out, Origin, Tint->BannerPatterns.Num() || Tint->BaseColor >= 0 ? Tint->BannerPatterns.Num() : -1); continue; } // Q316: TridentSpecialRenderer.java:32-37 / ShieldSpecialRenderer.java:54-66 submit hasFoil to the glint render type; the Gui icon draws its own glint as :196. Q337: the emitting stack's BANNER_PATTERNS / BASE_COLOR fed to EmitItem right before the call (ShieldSpecialRenderer.java:49-53)
+		if (!L.Special.IsEmpty()) { MCSpecial::EmitItem(L.Special, D.Items[Id].Name, P, Light, Out, Origin, Tint); if (Tint && Tint->bFoil && Ctx != EMCItemContext::Gui) MCSpecial::GlintItem(L.Special, P, Out, Origin, Tint->BannerPatterns.Num() || Tint->BaseColor >= 0 ? Tint->BannerPatterns.Num() : -1); continue; }
 		for (const FQuad& Q : D.Lists[L.Quads])
 		{
 			FMCModelMesh& M = Out.FindOrAdd(Q.bTranslucent ? TEXT("mcitemsprites|t") : TEXT("mcitemsprites"));
 			const int32 Dr = FMath::Min<int32>(Q.Dir, 5); const FVector Nm = P.Normal(GN[Dr][0], GN[Dr][1], GN[Dr][2]); const double Li = FMath::Min(1.0, (FMath::Max(0.0, L0 | Nm) + FMath::Max(0.0, L1 | Nm)) * 0.6 + 0.4);
 			uint32 T = L.Tints.IsValidIndex(Q.Tint) ? L.Tints[Q.Tint] : 0xFFFFFFFFu;
-			if (Tint && Q.Tint >= 0) switch (TK) // Q.Tint -1 = untinted quad, BakedQuad.MaterialInfo.isTinted (ItemFeatureRenderer.java:88-89)
+			if (Tint && Q.Tint >= 0) switch (TK)
 			{
-			case TckDye: if (Tint->Dye >= 0) T = (uint32)(Tint->Dye | (int32)0xFF000000); break; // Dye.java:19 DyedItemColor.getOrDefault(stack, default)
+			case TckDye: if (Tint->Dye >= 0) T = (uint32)(Tint->Dye | (int32)0xFF000000); break;
 			case TckDyeOver: if (Tint->Dye >= 0 && Q.Tint == 1) T = (uint32)(Tint->Dye | (int32)0xFF000000); break;
-			case TckPotion: T = (uint32)((Tint->PotionColor >= 0 ? Tint->PotionColor : -13083194) | (int32)0xFF000000); break; // Potion.java:19-26 default -13083194 (0xFF385DC6); empty/water bottles fall back to it (PotionContents.java:125-127, :151 totalWeight==0 -> getColorOptional empty)
-			case TckFirework: // Firework.java:29-48 on the FIREWORK_EXPLOSION colors; tint index 0 is the BLANK_LAYER constant (ItemModelGenerators.java:55,158), index 1 the Firework source (:872)
-				if (Q.Tint == 1 && Tint->FireworkColors.Num() == 1) T = (uint32)(Tint->FireworkColors[0] | (int32)0xFF000000); // :33-34 ARGB.opaque
-				else if (Q.Tint == 1 && Tint->FireworkColors.Num() > 1) { int32 Sr = 0, Sg = 0, Sb = 0; for (int32 V : Tint->FireworkColors) { Sr += (V >> 16 & 255); Sg += (V >> 8 & 255); Sb += (V & 255); } T = (uint32)(0xFF000000 | ((Sr / Tint->FireworkColors.Num()) << 16) | ((Sg / Tint->FireworkColors.Num()) << 8) | (Sb / Tint->FireworkColors.Num())); } // :37-48 mean of the channels, int division truncates
+			case TckPotion: T = (uint32)((Tint->PotionColor >= 0 ? Tint->PotionColor : -13083194) | (int32)0xFF000000); break;
+			case TckFirework:
+				if (Q.Tint == 1 && Tint->FireworkColors.Num() == 1) T = (uint32)(Tint->FireworkColors[0] | (int32)0xFF000000);
+				else if (Q.Tint == 1 && Tint->FireworkColors.Num() > 1) { int32 Sr = 0, Sg = 0, Sb = 0; for (int32 V : Tint->FireworkColors) { Sr += (V >> 16 & 255); Sg += (V >> 8 & 255); Sb += (V & 255); } T = (uint32)(0xFF000000 | ((Sr / Tint->FireworkColors.Num()) << 16) | ((Sg / Tint->FireworkColors.Num()) << 8) | (Sb / Tint->FireworkColors.Num())); }
 				break;
-			case TckGrass: if (Tint->Grass >= 0) T = (uint32)Tint->Grass; break; // GrassColorSource.java:27 GrassColor.get(temperature, downfall); vanilla models pass no level, so the baked default stands
-			default: if (Tint->Cmd >= 0) T = (uint32)(Tint->Cmd | (int32)0xFF000000); else if (Tint->Team >= 0) T = (uint32)Tint->Team; break; // CustomModelDataSource.java:25-30, TeamColor.java:21-31; no vanilla item model uses these sources
+			case TckGrass: if (Tint->Grass >= 0) T = (uint32)Tint->Grass; break;
+			default: if (Tint->Cmd >= 0) T = (uint32)(Tint->Cmd | (int32)0xFF000000); else if (Tint->Team >= 0) T = (uint32)Tint->Team; break;
 			}
 			const FColor Col((uint8)((T >> 16 & 255) * Li + 0.5), (uint8)((T >> 8 & 255) * Li + 0.5), (uint8)((T & 255) * Li + 0.5), Overlay);
 			const FVector2D Lt(FMath::Max<double>(Light.X, Q.Emission * 16), FMath::Max<double>(Light.Y, Q.Emission * 16)); const int32 V = M.P.Num();
@@ -525,16 +504,11 @@ void MCItemModels::Emit(int32 Id, EMCItemContext Ctx, const FMCPose& Pose, const
 
 void MCItemModels::GlintModel(const mcm::ModelPart& Root, const FMCPose& P, const FString& Texture, uint8 Overlay, double Lift, FMCItemMeshes& Out, float Scale, bool bArmorGlint, const FVector& Origin)
 {
-	// Q316: the model's triangles a second time into "glint/<Texture with / -> _>|g" (EquipmentLayerRenderer.java:86
-	// armorCutoutNoCullGlint, RenderTypes.java:87-103; TridentSpecialRenderer.java:32-37 entitySolidGlint). The picture is the
-	// model texture times 2 (at most 128 wide) holding the glint colour where the model texture is opaque, black elsewhere;
-	// the model's own uv samples it because MCModel_Emit stores (u, 1 - v) (MCModelDraw.cpp:129) and GBuildGlintTex builds
-	// row y at v = y / H, the Java v. Rebuilt at most once per frame, only for keys drawn in that frame.
 	const FString Key = TEXT("glint/") + Texture.Replace(TEXT("/"), TEXT("_")) + TEXT("|g");
 	if (const FString Tn = Key.Left(Key.Len() - 2); !GShineAsk(Tn)) if (const FGImg& T = GModelTexImg(Texture); T.W && T.H) { const FIntPoint Sz = GGlintSize(Key, T); GShineMake(Tn, T, 0.0f, 0.0f, 1.0f, 1.0f, Sz.X, Sz.Y, Scale, bArmorGlint ? GArmorGlintImg() : GGlintImg(), false); } // Content/MCUnreal/Textures/<Texture>.png
 	FMCModelMesh& M = Out.FindOrAdd(Key);
 	MCModel_Emit(Root, P, FColor::White, Overlay, Lift, M, Origin);
-	while (M.L.Num() < M.P.Num()) M.L.Add(FVector2D(240.0, 240.0)); // full light as GItemGlintPass (:149), LightCoordsUtil.java:9
+	while (M.L.Num() < M.P.Num()) M.L.Add(FVector2D(240.0, 240.0));
 }
 
 bool MCItemModels::AskGlint(const FString& Key) { return GShineAsk(Key.EndsWith(TEXT("|g")) ? Key.Left(Key.Len() - 2) : Key); }
@@ -546,7 +520,6 @@ void MCItemModels::TickGlint() // the pictures of all that shines in this pictur
 
 bool MCItemModels::HasFoil(int32 Id) { const FContext* X = Find(Id, EMCItemContext::Gui); if (X) for (const FLayer& L : X->Layers) if (L.Foil) return true; return false; }
 
-// Q424: sprite name -> block atlas texture index (GCBTextureNames == GAtlasRects order), for SpritePicture.
 const TMap<FString, int32>& GItemAtlasTiles()
 {
 	static const TMap<FString, int32> M = []
@@ -589,7 +562,6 @@ int32 MCItemModels::AnimAt(const FString& Tex, double U, double V)
 int32 MCItemModels::AnimState(int32 Index) { return GItemAnims.IsValidIndex(Index) ? GItemAnims[Index].Stamp : -1; }
 const uint8* MCItemModels::AnimPixels(const FString& Tex) { const int32* A = GItemAnimPk.Find(Tex); return A && GItemAnims[*A].Now.Num() ? GItemAnims[*A].Now.GetData() : nullptr; }
 
-// TextureAtlas.cycleAnimationFrames for the item atlas, with the clock of MCAtlas_TickAnimations.
 void MCItemModels::TickSheet(int64 Tick)
 {
 	GItemAnimTick = Tick; FGImg& Sheet = GSpriteImg();
@@ -643,7 +615,7 @@ void MCItemModels::ReloadPackSheet()
 	UE_LOG(LogMCUnreal, Log, TEXT("ITEMS: %d sheet rectangles redrawn from the pack pictures (x%d), %d animated"), Hit, K, GItemAnims.Num());
 }
 
-FBox MCItemModels::GuiBounds(int32 Id, const FMCItemTints* Tint) // TrackingItemStackRenderState.getModelBoundingBox of the icon
+FBox MCItemModels::GuiBounds(int32 Id, const FMCItemTints* Tint)
 {
 	FMCItemMeshes M; Emit(Id, EMCItemContext::Gui, FMCPose(), FVector2D::ZeroVector, M, FVector::ZeroVector, 255, Tint); FBox B(ForceInit); for (const auto& KV : M) if (!KV.Key.StartsWith(TEXT("glint/"))) for (const FVector& P : KV.Value.P) B += FVector(P.X, P.Z, P.Y) / 100.0;
 	return B.IsValid ? B : FBox(FVector::ZeroVector, FVector::ZeroVector);
@@ -659,7 +631,7 @@ FBox MCItemModels::Bounds(int32 Id, EMCItemContext C)
 int32 MCItemModels::Upload(UProceduralMeshComponent* Mesh, const FMCItemMeshes& Meshes, int32 Sections, int32 First, const FVector* GpuAt)
 {
 	int32 Sec = First;
-	FMCItemMeshes Glint; GAnimalGlintPass(Mesh, Meshes, Glint); const bool bInside = GpuAt && MCLook_On(); TSet<uint32> Foil; if (bInside && GMCOptions.Get(TEXT("glintStrength")) > 0.0) for (const FMCItemMeshes* Set : { &Meshes, (const FMCItemMeshes*)&Glint }) for (const auto& KV : *Set) if (KV.Key.StartsWith(TEXT("glint/"))) { const FMCModelMesh& M = KV.Value; for (int32 t = 0; t + 2 < M.T.Num(); t += 3) Foil.Add(MCGpuModels::QuadKey(M, M.T[t], M.T[t + 2])); } /* the realistic look: the glint is part of the surface; as a second skin over it, placed by the processor over what the card places, it flickered */ // Q316: the worn animal armour glint sections follow the body sections
+	FMCItemMeshes Glint; GAnimalGlintPass(Mesh, Meshes, Glint); const bool bInside = GpuAt && MCLook_On(); TSet<uint32> Foil; if (bInside && GMCOptions.Get(TEXT("glintStrength")) > 0.0) for (const FMCItemMeshes* Set : { &Meshes, (const FMCItemMeshes*)&Glint }) for (const auto& KV : *Set) if (KV.Key.StartsWith(TEXT("glint/"))) { const FMCModelMesh& M = KV.Value; for (int32 t = 0; t + 2 < M.T.Num(); t += 3) Foil.Add(MCGpuModels::QuadKey(M, M.T[t], M.T[t + 2])); } /* the realistic look: the glint is part of the surface; as a second skin over it, placed by the processor over what the card places, it flickered */
 	for (const auto& KV : Meshes)
 	{
 		const FMCModelMesh& M = KV.Value; if (!M.P.Num() || (bInside && KV.Key.StartsWith(TEXT("glint/")))) continue; FString Tex = KV.Key; const bool bG = Tex.RemoveFromEnd(TEXT("|g")), bS = Tex.RemoveFromEnd(TEXT("|s")), bA = Tex.RemoveFromEnd(TEXT("|a")) || bS || bG, bT = Tex.RemoveFromEnd(TEXT("|t")) || bA; UMaterialInterface* Mat = Tex[0] == TEXT('@') ? MCBlockFx::PortalMaterial(Tex == TEXT("@gateway")) : MCWorldTextureMaterial(Tex, bT, bA, bS, bG); if (!Mat) continue; if (GpuAt && Tex[0] != TEXT('@') && (!bT || Tex == TEXT("misc/shadow"))) { MCGpuModels::Mesh(M, Mat, *GpuAt, 0, true, Foil.Num() ? &Foil : nullptr); continue; } // '@' keys = the portal shader, as in MCSpecialBlocks.cpp Draw

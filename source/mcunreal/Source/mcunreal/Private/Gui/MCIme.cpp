@@ -27,11 +27,11 @@
 #if PLATFORM_WINDOWS
 static struct { TCHAR C = 0; uint64 Frame = 0; } GMCTyped[256]; static uint32 GMCTypedVk = 0; // the last character of each key, and the key that went down last
 
-static void MCIme_ToScreen(TCHAR C) // KeyboardHandler.charTyped -> the open screen, for the screens that the controller feeds (the menus and the chat have the focus themselves)
+static void MCIme_ToScreen(TCHAR C)
 {
 	if (C < 32 || C == 127 || MCPacks_OverlayUp() || GMCBootState != EMCBootState::Playing || GMCChatOpen || GMCDeathOpen || !GEngine || !GEngine->GameViewport) return;
 	const TSharedPtr<SViewport> V = GEngine->GameViewport->GetGameViewportWidget(); if (!V || !V->HasKeyboardFocus()) return;
-	if (GMCHud.bBookOpen) GMCHud.BookChar(C); else if (GMCHud.bSignOpen) GMCHud.SignChar(C); else if (GMCGameScreens.Kind != FMCGameScreens::EKind::None) GMCGameScreens.Char(C);
+	if (GMCHud.Book.bOpen) GMCHud.Book.Char(C); else if (GMCHud.Sign.bOpen) GMCHud.Sign.Char(C); else if (GMCGameScreens.Kind != FMCGameScreens::EKind::None) GMCGameScreens.Char(C);
 	else if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative) { if (GMCScr.Creative.CapturesInput()) GMCScr.Creative.Char(C); }
 	else if (GMCScr.Kind == MC_SCR_ANVIL && GMCScr.AnvilBox.bFocused) { const FString Had = GMCScr.AnvilBox.Value; GMCScr.AnvilBox.Char(C); if (!GMCScr.AnvilBox.Value.Equals(Had, ESearchCase::CaseSensitive)) MCAnvil_NameChanged(); }
 	else if (GMCScr.Kind != MC_SCR_CLOSED) GMCScr.Book.Char(C);
@@ -96,7 +96,6 @@ static FAutoConsoleCommand MCTestHWheel(TEXT("mc.test.hwheel"), TEXT("mc.test.hw
 }));
 #endif
 
-double GMCContainerWheelX = 0.0;
 TArray<double> MCWheel_TakeX()
 {
 #if PLATFORM_WINDOWS
@@ -168,7 +167,7 @@ namespace
 		if (GMCImeFlush)
 		{
 			GMCImeFlush = false; const FString T = GMCIme.Text; GMCIme = FMCImeState(); if (GMCImeNote && T.Len()) { GMCImeNote->NotifyTextChanged(0, T.Len(), 0); GMCImeNote->NotifySelectionChanged(); }
-			if (bWant && !MCPacks_OverlayUp()) for (const TCHAR C : T) // KeyboardHandler.textInput -> charTyped: a text that is finished while the packs reload is lost, as in Java
+			if (bWant && !MCPacks_OverlayUp()) for (const TCHAR C : T)
 				 FSlateApplication::Get().ProcessKeyCharEvent(FCharacterEvent(C, FModifierKeysState(), 0, false));
 		}
 		if (bWant == GMCImeOn) return true; GMCImeOn = bWant;
@@ -199,7 +198,7 @@ void MCIme_Overlay(FMCGuiList& Out, const FMCGuiList& For, int32 GuiW, int32 Gui
 	}
 	if (!bText) return;
 	Out.Sprite(TEXT("widget/preedit"), Left - 5, Top - 5, TW + 10, Bottom - Top + 10); Out.String(T, Left, Top, -16777216, false);
-	if ((int64)(FPlatformTime::Seconds() * 1000.0 - GMCIme.SinceMs) / 300 % 2 == 0) // TextCursorUtils.isCursorVisible
+	if ((int64)(FPlatformTime::Seconds() * 1000.0 - GMCIme.SinceMs) / 300 % 2 == 0)
 	{
 		const FMCRichText B = MCPlainText(GMCIme.Text.Left(GMCIme.Caret)); const int32 CX = Left + MCGui_Width(B); Out.Fill(CX, Top - 1, CX + 1, Top + 10, -16777216);
 	}

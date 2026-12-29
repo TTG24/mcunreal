@@ -1,3 +1,4 @@
+// MCBuffer.h: reads and writes the bytes of a packet: numbers, texts, places, trees of data.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,6 +20,7 @@ public:
 	void WriteInt(int32 V) { WriteUInt(static_cast<uint32>(V)); }
 	void WriteULong(uint64 V) { for (int i = 7; i >= 0; --i) Data.Add((V >> (i * 8)) & 0xFF); }
 	void WriteLong(int64 V) { WriteULong(static_cast<uint64>(V)); }
+	void WriteBlock(const FIntVector& B) { WriteULong((uint64)(B.X & 0x3FFFFFF) << 38 | (uint64)(B.Z & 0x3FFFFFF) << 12 | (uint64)(B.Y & 0xFFF)); } // the place of a block in one number
 	void WriteFloat(float V) { uint32 B; FMemory::Memcpy(&B, &V, 4); WriteUInt(B); }
 	void WriteDouble(double V) { uint64 B; FMemory::Memcpy(&B, &V, 8); WriteULong(B); }
 
@@ -147,7 +149,7 @@ public:
 	}
 
 	void SkipSound() { if (ReadVarInt() == 0) { ReadUtf(); if (ReadBool()) ReadFloat(); } } // SoundEvent.STREAM_CODEC: registry id + 1, or 0 and the sound in place
-	FString ReadUtf(int32 MaxBytes = 32767 * 3) // Utf8.java: at most 32767 characters, three bytes each
+	FString ReadUtf(int32 MaxBytes = 32767 * 3)
 	{
 		int32 Len = ReadVarInt();
 		if (Len < 0) Len = 0;
@@ -262,7 +264,7 @@ struct FNbtTag
 
 	// Default: written explicitly so FNbtTag X; / FNbtTag() stays available alongside the
 	// user-written copy/move constructors below (registry entries MCConnection.cpp:1244, packet
-	// readers, FMCMCDialogActionData::Payload/Dialog and every struct holding them).
+	// readers, FMCDialogData::Payload/Dialog and every struct holding them).
 	FNbtTag() = default;
 
 	// Deep copy: List/Compound own children through TUniquePtr (deleted copy), so the implicit copy is
@@ -298,8 +300,8 @@ struct FNbtTag
 	// Assign: written out because the TUniquePtr-owning members delete both implicit ones — the
 	// user-declared move ctor above deletes the implicit copy assignment and the user-declared
 	// copy ctor deletes the implicit move assignment. Without these FNbtTag is unassignable, which
-	// deletes FMCMCServerDialog's implicit operator= (Dialog.Dialog = MoveTemp(Dlg),
-	// MCGameScreens.cpp ShowDialog) and TArray<FMCMCActionButton> copies (Conn->ServerLinks).
+	// deletes FMCDialogData's implicit operator= (Dialog.Dialog = MoveTemp(Dlg),
+	// MCGameScreens.cpp ShowDialog) and TArray<FMCDialogData> copies (Conn->ServerLinks).
 	FNbtTag& operator=(const FNbtTag& O)
 	{
 		if (this != &O)

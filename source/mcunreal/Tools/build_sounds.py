@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Q05 build_sounds.py - prepare ALL game sounds from the vanilla asset index.
-
-Reads the PrismLauncher asset index used by Minecraft 26.4
-(%APPDATA%/PrismLauncher/meta/net.minecraft/26.4.json -> assetIndex.id ->
-indexes/<id>.json), parses minecraft/sounds.json from the object store
-(objects/<first 2 hex of sha1>/<sha1>), copies every referenced .ogg into
-G:/minecraftunreal/mcunreal/Content/MCUnreal/SoundsOgg/<path>.ogg and writes
-G:/minecraftunreal/mcunreal/Content/MCUnreal/Data/mcsounds.bin (little endian):
-
-  "MCS2" | i32 nEvents { u16 len, name; u8 replace; u16 len, subtitle key; u16 nSounds {
-      u16 len, path-or-event-name; u8 isEvent; f32 volume; f32 pitch;
-      i32 weight; u8 stream; i32 attenuationDistance; u8 preload } }
-
-Defaults ported from
-G:/minecraftunreal/java-src/c264/net/minecraft/client/resources/
-sounds/SoundEventRegistrationSerializer.java:
-  replace                = false   (line 24)
-  volume                 = 1.0     (lines 39, 52)
-  pitch                  = 1.0     (lines 39, 54)
-  weight                 = 1       (lines 39, 56)
-  preload                = false   (lines 39, 58)
-  stream                 = false   (lines 39, 59)
-  attenuation_distance   = 16      (lines 39, 60)
-  Sound.Type             = FILE    (lines 39, 51)
-Standard library only.
-"""
+"""Makes one of the files of the game."""
 import json
 import os
 import shutil
@@ -73,7 +48,6 @@ def main():
     total_ogg_bytes = 0
 
     for event_name, ev in sounds_json.items():
-        # SoundEventRegistrationSerializer.java line 24: replace default false.
         replace = 1 if ev.get("replace", False) else 0
         sound_list = []
         for s in ev.get("sounds", []):

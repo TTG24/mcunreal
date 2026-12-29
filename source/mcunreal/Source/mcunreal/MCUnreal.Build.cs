@@ -35,7 +35,7 @@ public class MCUnreal : ModuleRules
 		});
 
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "ICU", "OpenSSL"); // OpenSSL: login encryption (Net/MCCrypto.cpp); ICU: // right-to-left text (Gui/MCRichText.cpp)
-		AddEngineThirdPartyPrivateStaticDependencies(Target, "FreeType2", "UElibPNG"); // TrueType fonts of resource packs (Gui/MCGuiDraw.cpp)
+		AddEngineThirdPartyPrivateStaticDependencies(Target, "FreeType2", "UElibPNG"); // TrueType fonts of resource packs (Gui/MCFonts.cpp)
 
 		// The build for everyone (dev/release/build.sh): no test commands, no console, no places of the maker's computer
 		PublicDefinitions.Add("MC_PUBLIC=" + (System.Environment.GetEnvironmentVariable("MC_PUBLIC") == "1" ? "1" : "0"));

@@ -1,3 +1,4 @@
+// A line to a server: sends and receives bytes on a thread of its own.
 #pragma once
 
 #include "CoreMinimal.h"

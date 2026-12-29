@@ -14,9 +14,9 @@ FMCSignedChat GMCSignedChat;
 
 namespace
 {
-	FMCAccountKeys GKeys; // AccountProfileKeyPairManager.keyPair
+	FMCAccountKeys GKeys;
 	int64 NowMs() { return (int64)(FDateTime::UtcNow() - FDateTime::FromUnixTimestamp(0)).GetTotalMilliseconds(); }
-	TArray<uint8> Payload(const FGuid& Sender, const FGuid& Session, int32 Index, int64 Salt, int64 TimeMs, const FString& Text, const TArray<TArray<uint8>>& Seen) // PlayerChatMessage.updateSignature
+	TArray<uint8> Payload(const FGuid& Sender, const FGuid& Session, int32 Index, int64 Salt, int64 TimeMs, const FString& Text, const TArray<TArray<uint8>>& Seen)
 	{
 		FMCWriter W; W.WriteInt(1); W.WriteUUID(Sender); W.WriteUUID(Session); W.WriteInt(Index); W.WriteLong(Salt); W.WriteLong(FMath::FloorToInt64(TimeMs / 1000.0)); const FTCHARToUTF8 U(*Text); W.WriteInt(U.Length()); W.Data.Append((const uint8*)U.Get(), U.Length()); W.WriteInt(Seen.Num()); for (const TArray<uint8>& S : Seen) W.Data.Append(S);
 		return MoveTemp(W.Data);
@@ -27,7 +27,7 @@ namespace
 void FMCSignedChat::Login(UMCConnection& C, bool bOnline, bool bServerEnforces)
 {
 	for (FSeen& S : Tracked) S = FSeen(); Tail = Offset = Link = 0; LastTracked.Reset(); Session.Invalidate(); Conn = &C; Profile = C.GetProfileId(); ++Epoch; bOnlineMode = bOnline; NextTry = 0;
-	Checked.Reset(); MCReport_LoginFallback(GMCServerPacks.ServerKey, GMCServerPacks.ServerKey == MCOwnWorldKey()); MCQuickPlayLog_Login(C.JoinGameGameType); // ClientPacketListener.handleLogin (:513)
+	Checked.Reset(); MCReport_LoginFallback(GMCServerPacks.ServerKey, GMCServerPacks.ServerKey == MCOwnWorldKey()); MCQuickPlayLog_Login(C.JoinGameGameType);
 	bEnforced = bServerEnforces && MCAccount_HasServiceKeys(); if (bOnline) Prepare();
 }
 
@@ -48,7 +48,7 @@ void FMCSignedChat::StartSession() // setKeyPair: ServerboundChatSessionUpdatePa
 
 void FMCSignedChat::Tick(UMCConnection& C) { if (Session.IsValid() && Conn.Get() == &C && FPlatformTime::Seconds() > NextTry && NowMs() > GKeys.RefreshMs) Prepare(); }
 
-void FMCSignedChat::Processed(const TArray<uint8>& Sig, bool bShown) // LastSeenMessagesTracker.addPending
+void FMCSignedChat::Processed(const TArray<uint8>& Sig, bool bShown)
 {
 	if (Sig.Num() != 256 || Sig == LastTracked) return; LastTracked = Sig; FSeen& S = Tracked[Tail]; Tail = (Tail + 1) % 20; ++Offset; S.bUsed = bShown; S.Sig = bShown ? Sig : TArray<uint8>();
 	if (Offset > 64) if (UMCConnection* C = Conn.Get(); C && C->IsInPlay()) { FMCWriter W; W.WriteVarInt(Offset); Offset = 0; C->SendPlayPacket(0x06, W.Data); } // sendChatAcknowledgement
@@ -62,7 +62,7 @@ FMCSignedChat::FUpdate FMCSignedChat::Generate() // generateAndApplyUpdate
 }
 void FMCSignedChat::WriteUpdate(FMCWriter& W, const FUpdate& U) { W.WriteVarInt(U.Offset); W.Data.Append(U.Bits, 3); W.WriteByte(U.Checksum); }
 
-TArray<uint8> FMCSignedChat::Sign(const FString& Text, int64 TimeMs, int64 Salt, const FUpdate& U) // SignedMessageChain.encoder; empty without a session
+TArray<uint8> FMCSignedChat::Sign(const FString& Text, int64 TimeMs, int64 Salt, const FUpdate& U)
 {
 	TArray<uint8> Out; if (!Session.IsValid() || !GKeys.IsValid()) return Out; if (!MCCrypto_SignSha256Rsa(GKeys.PrivatePem, Payload(Profile, Session, Link, Salt, TimeMs, Text, U.Sigs), Out) || Out.Num() != 256) { Out.Reset(); return Out; } ++Link; return Out;
 }
@@ -78,7 +78,7 @@ void FMCSignedChat::WriteCommand(FMCWriter& W, const FString& Command, const TAr
 	W.WriteUtf(Command, 32767); W.WriteLong(T); W.WriteLong(Salt); W.WriteVarInt(N); W.Data.Append(A.Data); WriteUpdate(W, U);
 }
 
-bool FMCSignedChat::Accept(FMCChatKey& K, const FGuid& Player) const // ProfilePublicKey.createValidated
+bool FMCSignedChat::Accept(FMCChatKey& K, const FGuid& Player) const
 {
 	if (!MCAccount_HasServiceKeys()) return false; FMCWriter W; W.WriteUUID(Player); W.WriteLong(K.Expires); W.Data.Append(K.Key); return MCAccount_CheckService(true, W.Data, K.LastSig); // LastSig carries the key's signature until here
 }

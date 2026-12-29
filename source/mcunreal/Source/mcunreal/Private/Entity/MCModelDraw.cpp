@@ -11,7 +11,7 @@
 #include "Render/MCTextureUtil.h"
 #include "Net/MCServerPacks.h"
 
-extern const FColor GMCDye[16] = { FColor(0xF9,0xFF,0xFE), FColor(0xF9,0x80,0x1D), FColor(0xC7,0x4E,0xBD), FColor(0x3A,0xB3,0xDA), FColor(0xFE,0xD8,0x3D), FColor(0x80,0xC7,0x1F), FColor(0xF3,0x8B,0xAA), FColor(0x47,0x4F,0x52), FColor(0x9D,0x9D,0x97), FColor(0x16,0x9C,0x9C), FColor(0x89,0x32,0xB8), FColor(0x3C,0x44,0xAA), FColor(0x83,0x54,0x32), FColor(0x5E,0x7C,0x16), FColor(0xB0,0x2E,0x26), FColor(0x1D,0x1D,0x21) }; // DyeColor.textureDiffuseColor
+extern const FColor GMCDye[16] = { FColor(0xF9,0xFF,0xFE), FColor(0xF9,0x80,0x1D), FColor(0xC7,0x4E,0xBD), FColor(0x3A,0xB3,0xDA), FColor(0xFE,0xD8,0x3D), FColor(0x80,0xC7,0x1F), FColor(0xF3,0x8B,0xAA), FColor(0x47,0x4F,0x52), FColor(0x9D,0x9D,0x97), FColor(0x16,0x9C,0x9C), FColor(0x89,0x32,0xB8), FColor(0x3C,0x44,0xAA), FColor(0x83,0x54,0x32), FColor(0x5E,0x7C,0x16), FColor(0xB0,0x2E,0x26), FColor(0x1D,0x1D,0x21) };
 
 bool MCModels_Load()
 {
@@ -83,11 +83,11 @@ void MCWorldTexture_Set(const FString& Name, int32 W, int32 H, const TArray<FCol
 	T->UpdateTextureRegions(0, 1, Reg, W * 4, 4, Buf, [](uint8* B, const FUpdateTextureRegion2D* Rg) { FMemory::Free(B); delete Rg; });
 }
 
-void MCWorldTexture_Patch(const FString& Name, int32 X, int32 Y, int32 W, int32 H, const uint8* BgraTopFirst) // Q485c: the unifont pages grow one glyph at a time (MCGuiDraw.cpp UniFind)
+void MCWorldTexture_Patch(const FString& Name, int32 X, int32 Y, int32 W, int32 H, const uint8* BgraTopFirst)
 {
 	UTexture2D* T = Texs.FindRef(Name); if (!T || !BgraTopFirst || W <= 0 || H <= 0) return;
 	FTexturePlatformData* D = T->GetPlatformData(); if (!D || X + W > D->SizeX || Y + H > D->SizeY) return;
-	TArray<uint8> Buf; Buf.SetNumUninitialized(W * H * 4); // rows bottom-up like MCWorldTexture_Set :70
+	TArray<uint8> Buf; Buf.SetNumUninitialized(W * H * 4);
 	for (int32 y = 0; y < H; ++y) FMemory::Memcpy(&Buf[(SIZE_T)(H - 1 - y) * W * 4], BgraTopFirst + (SIZE_T)y * W * 4, W * 4);
 	const int32 TY = D->SizeY - Y - H; // the texture stores the bottom row first, so picture row Y sits at TY from the top
 	FUpdateTextureRegion2D* Reg = new FUpdateTextureRegion2D(X, TY, 0, 0, W, H);
@@ -122,12 +122,8 @@ UMaterialInterface* MCWorldTextureMaterial(const FString& Name, bool bTranslucen
 	return Mats.Add(Key, Mat);
 }
 
-
 FVector GMCModelLight[2] = { FVector(0.2, 1.0, -0.7).GetSafeNormal(), FVector(-0.2, 1.0, 0.7).GetSafeNormal() };
 
-// ModelPart.render + entity.vsh: minecraft_mix_light with Lighting's level lights.
-// SheetedDecalTextureGenerator.setNormal (:75-84): the texture follows the block, not the model: one tile per block, by the nearest direction of the face.
-// The ten stages lie side by side in one strip, so the picture can not repeat by itself: a face that reaches over the edge of a block (a sign that is turned, a banner) is cut there. Until 1.0.3 the rest was stretched.
 void MCModel_CrackUV(FMCModelMesh& O, int32 First, int32 Stage)
 {
 	struct FPt { FVector P; double U, V; }; const int32 Num = (O.P.Num() - First) / 4; if (Num <= 0) return; const TArray<FVector> P(O.P.GetData() + First, Num * 4), Ns(O.N.GetData() + First, Num * 4); const TArray<FColor> Cs(O.C.GetData() + First, Num * 4); const bool bLight = O.L.Num() >= O.P.Num(); TArray<FVector2D> Ls; if (bLight) Ls.Append(O.L.GetData() + First, Num * 4);

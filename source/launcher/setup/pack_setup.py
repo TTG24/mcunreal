@@ -12,9 +12,7 @@ FACTS = "__import__('json').load(open('@facts@', encoding='utf-8'))"
 def cut(s, a, b, new): i = s.index(a); j = s.index(b, i); return s[:i] + new + s[j:]
 def only_picture(s): m = list(re.finditer(r'^( +)atlas\.save\(OUT_PNG\)\n', s, re.M)); assert len(m) == 1; return s[:m[0].end()] + m[0][1] + 'return\n' + s[m[0].end():]      # the header beside it is for the source code
 def fit(name, s):
-    if name == 'build_gui_sprites.py': s = only_picture(s); s = s.replace('refs = cross_check_identifiers(imgs)', 'refs = {}').replace('hearts = parse_heart_types()', 'hearts = {}').replace('layout = build_layout_constants()', 'layout = []')
-    elif name == 'build_menu_sprites.py': s = only_picture(s).replace('layout = build_layout_constants()', 'layout = []')
-    elif name == 'lang_eff_build.py': s = cut(only_picture(s), '    # ---- effect order from', '    # ---- icons: jar', f'    E = {FACTS}["effects"]; order = [e[0] for e in E]; beneficial = [int(e[1]) for e in E]\n')
+    if name == 'lang_eff_build.py': s = cut(only_picture(s), '    # ---- effect order from', '    # ---- icons: jar', f'    E = {FACTS}["effects"]; order = [e[0] for e in E]; beneficial = [int(e[1]) for e in E]\n')
     elif name == 'build_item_icons.py': s = cut(only_picture(s), '    # ---- item wire ids', '    # ---- texture resolution', f'    wire = [(i, p.upper(), p) for i, p in enumerate({FACTS}["items"])]\n')
     elif name == 'build_atlas.py': s = cut(s, '    # (b) every TexIdx', '    with open(MODELS_H', '    return\n')                                                                                          # the rest checks the source code
     elif name == 'build_particles.py': s = cut(s, "src = open('G:/minecraftunreal/java-src", 'for t, o in types:', f"types = [(t, 'true' if o else 'false') for t, o in {FACTS}['particles']]\n")

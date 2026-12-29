@@ -38,7 +38,7 @@ namespace
 	}
 	uint64 SrvSleepBorn(HANDLE P) { FILETIME C, E, K, U; return P && ::GetProcessTimes(P, &C, &E, &K, &U) ? (uint64)C.dwHighDateTime << 32 | C.dwLowDateTime : 0; }
 	bool SrvSleepIsJava(HANDLE P) { WCHAR N[1024]; DWORD L = 1024; return P && ::QueryFullProcessImageNameW(P, 0, N, &L) && FPaths::GetCleanFilename(FString(N)).StartsWith(TEXT("java")); }
-	DWORD SrvSleepOwner(int32 Port) // the program that listens on the port of the own world: java itself, not the cmd.exe that started it
+	DWORD SrvSleepOwner(int32 Port)
 	{
 		TArray<uint8> B; DWORD Size = 0; ::GetExtendedTcpTable(nullptr, &Size, 0, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
 		const auto Look = [&](ULONG Family) -> DWORD

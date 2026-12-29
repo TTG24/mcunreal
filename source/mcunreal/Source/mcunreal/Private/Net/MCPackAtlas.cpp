@@ -21,14 +21,14 @@ UTexture2D* MCSkyTexture(); // Render/MCSkyRenderer.cpp
 
 namespace
 {
-	FString MCPackA_Key(const FString& Id, const TCHAR* Folder, const TCHAR* Ext) { FString Ns, P; if (!Id.Split(TEXT(":"), &Ns, &P)) { Ns = TEXT("minecraft"); P = Id; } if (Ns.IsEmpty()) Ns = TEXT("minecraft"); return TEXT("assets/") + Ns + TEXT("/") + Folder + P + Ext; } // FileToIdConverter.idToFile
+	FString MCPackA_Key(const FString& Id, const TCHAR* Folder, const TCHAR* Ext) { FString Ns, P; if (!Id.Split(TEXT(":"), &Ns, &P)) { Ns = TEXT("minecraft"); P = Id; } if (Ns.IsEmpty()) Ns = TEXT("minecraft"); return TEXT("assets/") + Ns + TEXT("/") + Folder + P + Ext; }
 	FString MCPackA_Full(const FString& Id) { return Id.StartsWith(TEXT(":")) ? TEXT("minecraft") + Id : Id.Contains(TEXT(":")) ? Id : TEXT("minecraft:") + Id; }
 	bool MCPackA_ValidId(const FString& Id) // Identifier: [a-z0-9_.-] : [a-z0-9/._-]
 	{
 		FString Ns, P; MCPackA_Full(Id).Split(TEXT(":"), &Ns, &P);
 		const auto Ok = [](const FString& S, bool bPath) { for (const TCHAR C : S) if (!((C >= 'a' && C <= 'z') || (C >= '0' && C <= '9') || C == '_' || C == '-' || C == '.' || (bPath && C == '/'))) return false; return true; }; return Ok(Ns, false) && Ok(P, true);
 	}
-	bool MCPackA_Find(const FString& Pattern, const FString& S) { if (Pattern.IsEmpty()) return true; FRegexMatcher M(FRegexPattern(Pattern), S); return M.FindNext(); } // Pattern.asPredicate = find()
+	bool MCPackA_Find(const FString& Pattern, const FString& S) { if (Pattern.IsEmpty()) return true; FRegexMatcher M(FRegexPattern(Pattern), S); return M.FindNext(); }
 	TSharedPtr<FJsonObject> MCPackA_Json(const TArray<uint8>& B) { TSharedPtr<FJsonObject> R; FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString::ConstructFromPtrSize((const UTF8CHAR*)B.GetData(), B.Num())), R); return R; }
 	TSharedPtr<FJsonObject> MCPackA_Json(const FString& T) { TSharedPtr<FJsonObject> R; FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(T), R); return R; }
 
@@ -61,7 +61,6 @@ namespace
 	uint32 MCPackA_Argb(const uint8* P) { return (uint32)P[3] << 24 | (uint32)P[2] << 16 | (uint32)P[1] << 8 | P[0]; }
 	void MCPackA_Put(uint8* P, uint32 C) { P[0] = (uint8)C; P[1] = (uint8)(C >> 8); P[2] = (uint8)(C >> 16); P[3] = (uint8)(C >> 24); }
 
-	// PaletteMapping.create + apply; false = "different sizes"
 	bool MCPackA_Map(const TArray<uint32>& Base, const TArray<uint32>& Target, TMap<uint32, uint32>& Out) { if (Base.Num() != Target.Num()) return false; for (int32 i = 0; i < Base.Num(); ++i) if (Base[i] >> 24) Out.Add(Base[i] | 0xFF000000u, Target[i]); return true; }
 	void MCPackA_Recolour(FMCGPackTexture& T, const TMap<uint32, uint32>& M)
 	{
@@ -310,7 +309,6 @@ void MCPackAtlas_Apply(const FMCPackStack& Stack, TMap<FString, FMCGPackTexture>
 		UE_LOG(LogMCUnreal, Log, TEXT("PACK: atlas %s: %d sprites, %d from another place"), Def[0], M.Num(), Changed);
 	}
 
-	// the game's own pictures a "filter" hides: whoever asks for the file gets the missing picture (TextureContents.createMissing)
 	for (const FString& K : Hidden) if (!Tex.Contains(K) && !New.Contains(K)) { FMCGPackTexture T; MCPack_MissingPicture(T); New.Add(K, MoveTemp(T)); }
 
 	// PalettedTextureManager for worn trims: textures/trims/entity/<layer>/<pattern>.png with every palette of textures/palettes/trim
@@ -382,7 +380,7 @@ void MCPackSheets_Refill()
 bool MCPackRes_ColorMaps(TArray<uint8>& Maps)
 {
 	const TCHAR* N[] = { TEXT("grass"), TEXT("foliage"), TEXT("dry_foliage") }; bool bAny = false; if (Maps.Num() < 3 * 65536 * 3) return false;
-	for (int32 m = 0; m < 3; ++m) if (const FMCGPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("colormap/") + N[m] + TEXT(".png"))) // GrassColor.get: the pixel at the index, whatever the size; beyond the end -65281
+	for (int32 m = 0; m < 3; ++m) if (const FMCGPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("colormap/") + N[m] + TEXT(".png")))
 	{
 		bAny = true; for (int32 i = 0; i < 65536; ++i) { uint8* D = &Maps[(m * 65536 + i) * 3]; const bool bIn = i < T->W * T->H; D[0] = bIn ? T->BGRA[i * 4 + 2] : 255; D[1] = bIn ? T->BGRA[i * 4 + 1] : 0; D[2] = bIn ? T->BGRA[i * 4] : 255; }
 	}
@@ -391,7 +389,7 @@ bool MCPackRes_ColorMaps(TArray<uint8>& Maps)
 
 bool MCPackRes_Clouds(int32& W, int32& H, TArray<bool>& Cells)
 {
-	const FMCGPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("environment/clouds.png")); if (!T) return false; W = T->W; H = T->H; Cells.SetNum(W * H); for (int32 i = 0; i < W * H; ++i) Cells[i] = T->BGRA[i * 4 + 3] >= 10; return true; // CloudRenderer.isCellEmpty
+	const FMCGPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("environment/clouds.png")); if (!T) return false; W = T->W; H = T->H; Cells.SetNum(W * H); for (int32 i = 0; i < W * H; ++i) Cells[i] = T->BGRA[i * 4 + 3] >= 10; return true;
 }
 
 // ---- files

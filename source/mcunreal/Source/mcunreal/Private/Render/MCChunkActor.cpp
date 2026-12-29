@@ -11,7 +11,7 @@
 #include "UObject/UObjectIterator.h"
 #include "World/MCBlockFx.h"
 #include "World/MCBlockEmit.h"
-#include "World/MCModels.h" // Q430: FMCModelStore baked quads + position seed for the destroy overlay
+#include "World/MCModels.h"
 #include "Entity/MCModelDraw.h"
 #include "MCUnreal.h"
 #include "Components/SceneComponent.h"
@@ -51,58 +51,30 @@
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "World/MCBlockRegistry.h"
-#include "Player/MCOptions.h" // Q261: GMCOptions.Get("chunkSectionFadeInTime")
+#include "Player/MCOptions.h"
+#include "Render/MCMips.h"
 #include "Render/MCTextureUtil.h"
-#include "Util/MCLogThrottle.h" // PERF JOB 1: MCSetSectionMesh rate-limit
-#include "Algo/Sort.h" // Q347: Algo::StableSort (Java IntArrays.mergeSort is stable, VertexSorting.java:30)
+#include "Util/MCLogThrottle.h"
+#include "Algo/Sort.h"
 
 static TSet<TWeakObjectPtr<AMCChunkActor>> WithSpecials; // chunks with block entities (DrawAllSpecials)
 float MCTexFilterValue();
 
-// TEXA4 T2 bisect cvar: which node feeds EmissiveColor on the block material.
-// 0 = Mul(atlas RGBA, vertexColor RGB) — the run-41 suspect that rendered pure grey (VC dropped,
-//     Tex*white); retested now that MCTextureUtil may have fixed the black-sampler root cause.
-// 1 = VertexColor DIRECTLY — the run-41 proven fallback (screen == baked tint*light*shade*AO).
-
-// MESHPOL Job 3 — mc.render.animtex cvar (task card): 1 = animated atlas tiles on (default),
-// 0 = frozen at mesher-baked frame 0. Mechanism: CPU UV-offset table per tile per frame —
-// AnimateTiles rewrites UV0 and re-uploads the mesh section; NO texture re-upload (the atlas
-// strip frames all live in the one mcatlas.png, addressed via GMCAtlas::GAtlasFrameUV).
-// Global clock = vanilla tick rate 20 tps: Ticks = WorldTimeSeconds * 20,
-// Frame = (Ticks / FrameTime) % FrameCount (existing AnimateTiles, MCChunkActor.cpp).
-// mcmeta values cited from client-26.4.jar (packed into GMCAtlas::GAtlasAnims,
-// MCAtlas.generated.h): water_still.png.mcmeta {"animation":{"frametime":2}} ->
-// {FrameCount=32, FrameTime=2} (:3001); lava_still.png.mcmeta frametime=2 + explicit frames ->
-// {FrameCount=38, FrameTime=2} (:3002); fire_0.png.mcmeta explicit frames list, no frametime ->
-// vanilla default :2843
 static TAutoConsoleVariable<int32> CVarMCAnimTex(
 	TEXT("mc.render.animtex"), 1,
 	TEXT("Animated atlas tiles (water/lava/fire UV frame stepping at 20 tps from mcmeta frametime/frames). 1=on, 0=frozen."));
 
 namespace
 {
-	// Shared runtime atlas texture + materials (created once per process).
-	// TEXA4 T2: material caches are now indexed by mc.mat.wire (0=Mul, 1=VC-direct) so both
-	// wirings can be compared within one run by flipping the cvar before the first chunk meshes.
 	UTexture2D* GAtlasTexture = nullptr;
 	UMaterialInterface* GDebugRedMaterial = nullptr;
 
 	UTexture2D* GetAtlasTexture()
 	{
-		// WORLD GW1: the cache is a raw static pointer invisible to GC. A transient-package
-		// texture/material whose last UPROPERTY reference (a chunk PMC's material slot) dies with
-		// a culled actor is collected, leaving the cache dangling -> SetSectionMesh AVs at
-		// Mesh->SetMaterial (observed 2026-12-20 14:41 + 17:24, EXCEPTION_ACCESS_VIOLATION
-		// 0x22260 = offset into the freed UMaterial). Validate + rebuild if stale.
 		if (GAtlasTexture) return IsValid(GAtlasTexture) ? GAtlasTexture : (GAtlasTexture = nullptr);
-		// TEXA4 T1/T2: atlas now goes through MCTextureUtil (mc.tex.path selects the creation
-		// path; default A = CreateTransient + props BEFORE manual BulkData mip0 fill +
-		// UpdateResource — the run-28 black-sampler suspect was props-AFTER-import with no
-		// second UpdateResource). SRGB=1 -> hardware sRGB decode on sample (T3 color pipeline).
 		GAtlasTexture = MCLoadBlockAtlas();
 		if (GAtlasTexture)
 		{
-			// WORLD GW1: root the process-lifetime shared atlas (see GetAtlasTexture cache comment).
 			GAtlasTexture->AddToRoot();
 			const bool bDimMatch = (GAtlasTexture->GetSizeX() == GMCBlockRegistry.AtlasW && GAtlasTexture->GetSizeY() == GMCBlockRegistry.AtlasH);
 			UE_LOG(LogMCUnreal, Log, TEXT("ChunkAtlas loaded via MCTextureUtil: %dx%d (registry %dx%d, match=%d)"),
@@ -126,7 +98,7 @@ namespace
 
 	UMaterialInterface* GetBlockMaterial(int32 Kind)
 	{
-		if (!GMCBlockMats[Kind] && GetAtlasTexture()) { static const TCHAR* Names[3] = { TEXT("MC_SolidMat"), TEXT("MC_LiquidMat"), TEXT("MC_SemiMat") }; GMCBlockMats[Kind] = MCMakeWorldMaterial(Names[Kind], GetAtlasTexture(), Kind != BM_Solid, false, false, Kind != BM_Solid); if (auto* D = Cast<UMaterialInstanceDynamic>(GMCBlockMats[Kind])) { D->SetScalarParameterValue(TEXT("Terrain"), 1.0f); D->SetScalarParameterValue(TEXT("TexFilter"), MCTexFilterValue()); } } // Q394: TexFilter from options.textureFiltering, set like Terrain
+		if (!GMCBlockMats[Kind] && GetAtlasTexture()) { static const TCHAR* Names[3] = { TEXT("MC_SolidMat"), TEXT("MC_LiquidMat"), TEXT("MC_SemiMat") }; GMCBlockMats[Kind] = MCMakeWorldMaterial(Names[Kind], GetAtlasTexture(), Kind != BM_Solid, false, false, Kind != BM_Solid); if (auto* D = Cast<UMaterialInstanceDynamic>(GMCBlockMats[Kind])) { D->SetScalarParameterValue(TEXT("Terrain"), 1.0f); D->SetScalarParameterValue(TEXT("TexFilter"), MCTexFilterValue()); } }
 		return GMCBlockMats[Kind];
 	}
 
@@ -150,9 +122,6 @@ namespace
 			Base->Expression = C;
 			Base->OutputIndex = 0;
 		}
-		// Run-40: unlit materials take their final color from EmissiveColor only
-		// (BasePassPixelShader.usf:1342-1356/1662/1723) — wire the constant here too, else the
-		// debug cube renders black-on-black and "proves" nothing.
 		if (FExpressionInput* Em = Mat->GetExpressionInputForProperty(MP_EmissiveColor))
 		{
 			Em->Expression = C;
@@ -161,21 +130,13 @@ namespace
 		Mat->PreEditChange(nullptr);
 		FPropertyChangedEvent Ev(nullptr);
 		Mat->PostEditChangeProperty(Ev);
-		Mat->AddToRoot(); // WORLD GW1: rooted shared debug material.
+		Mat->AddToRoot();
 		GDebugRedMaterial = Mat;
 		UE_LOG(LogMCUnreal, Log, TEXT("P2 diag: runtime red debug material built (unlit opaque)"));
 #endif
 		return GDebugRedMaterial;
 	}
 
-	// ---- MESHPOL Job 2: destroy-stage crack overlay (mcdestroy.png + MC_DestroyMat) ----
-	// Texture: Content/MCUnreal/Textures/mcdestroy.png — 160x16 RGBA strip packing vanilla
-	// destroy_stage_0..9.png (16x16 each; Tools/meshpol_destroy.py extracts them from
-	// client-26.4.jar assets/minecraft/textures/block/destroy_stage_N.png; stage count 10 per
-	// ModelBakery.java:50-66 DESTROY_STAGE_COUNT). Tile n at U in [n/10,(n+1)/10].
-	// Rows flipped like MCLoadBlockAtlas (V=0 = image bottom); SRGB=1 hardware decode
-	// (bEotf=false) — the destroy PNGs are sRGB-encoded grays (stage0 crack pixels
-	// (61,61,61)/(155,155,155) alpha 255, background white alpha 1).
 	UTexture2D* GDestroyTexture = nullptr;
 	UMaterialInterface* GDestroyMaterial = nullptr;
 
@@ -220,27 +181,11 @@ namespace
 		Mat->MaterialDomain = MD_Surface;
 		Mat->SetShadingModel(MSM_Unlit);
 		Mat->TwoSided = true;
-		// Vanilla crumbling blend, cited: RenderPipelines.java:863-889 ColorTargetState
-		// BlendFunction(DST_COLOR, SRC_COLOR, ONE, ZERO) = pure multiplicative Dst*Src; UE
-		// equivalent BLEND_Modulate (EngineTypes.h:252 rename of BLEND_Multiplicative) with
-		// blend state CW_RGB, BO_Add, BF_DestColor, BF_Zero (TranslucentRendering.cpp:2712-2717)
-		// = Result.rgb = Dst.rgb * Src.rgb, alpha untouched. Vanilla's rendertype_crumbling.fsh
-		// (jar assets/minecraft/shaders/core/) does color = texture * vertexColor with
-		// if (color.a < 0.1) discard: the destroy PNG backgrounds are WHITE with alpha=1
-		// (verified Tools/meshpol_destroy.py: stage0 = 252 px white-a1 + crack px a255), so
-		// white*Dst = Dst = identity — the discard has no UE equivalent and needs none.
-		// Vertex colors are white (full bright: SubmitNodeCollection.java:361-374 lightCoords
-		// FULL_BRIGHT), so texture*vertexColor == texture here; Emissive = Tex.rgb directly.
 		Mat->BlendMode = BLEND_Modulate; Mat->TranslucencyPass = MTP_BeforeDOF; /* into the picture itself: after it, with the smoothing of FABULOUS and ULTRA (TSR), the engine leaves this blend out and no cracks were seen */
 		UMaterialExpressionTextureSampleParameter2D* TexS = NewObject<UMaterialExpressionTextureSampleParameter2D>(Mat);
 		TexS->ParameterName = TEXT("DestroyTex");
 		TexS->Texture = Tex;
 		TexS->SamplerType = Tex->SRGB ? SAMPLERTYPE_Color : SAMPLERTYPE_LinearColor;
-		// VIS4 JOB B: Emissive = pow(Tex.rgb, 2.2) — the destroy stage multiplies the scene
-		// (BLEND_Modulate), and the gamma-only tonemap applies pow(1/2.2) at the end, so the
-		// screen shows Dst_screen * Tex_byte/255 exactly (vanilla rendertype_crumbling.fsh
-		// color = texture * vertexColor on raw sRGB bytes; white bg = identity).
-		// DST_COLOR, SRC_COLOR = src * dst + dst * src: the picture counts twice (dark lines 0.48, light ones 1.22); alpha < 0.1 is discarded.
 		UMaterialExpressionCustom* Pw = NewObject<UMaterialExpressionCustom>(Mat); Pw->OutputType = CMOT_Float3; Pw->Inputs[0].InputName = TEXT("T"); Pw->Inputs[0].Input.Expression = TexS; Pw->Inputs[0].Input.OutputIndex = 5;
 		Pw->Code = Tex->SRGB ? TEXT("return T.a < 0.1 ? float3(1, 1, 1) : T.rgb * 4.5948;") : TEXT("return T.a < 0.1 ? float3(1, 1, 1) : pow(T.rgb * 2.0, 2.2);");
 		UMaterialExpressionConstant* Opq = NewObject<UMaterialExpressionConstant>(Mat);
@@ -252,7 +197,7 @@ namespace
 		if (FExpressionInput* Em = Mat->GetExpressionInputForProperty(MP_EmissiveColor))
 		{
 			Em->Expression = static_cast<UMaterialExpression*>(Pw);
-			Em->OutputIndex = 0; // RGB float3 (run-40 lesson: MSM_Unlit final color == Emissive ONLY)
+			Em->OutputIndex = 0;
 		}
 		if (FExpressionInput* Op = Mat->GetExpressionInputForProperty(MP_Opacity))
 		{
@@ -262,7 +207,7 @@ namespace
 		Mat->PreEditChange(nullptr);
 		FPropertyChangedEvent Ev(nullptr);
 		Mat->PostEditChangeProperty(Ev);
-		Mat->AddToRoot(); // WORLD GW1: rooted process-lifetime material.
+		Mat->AddToRoot();
 		MCMat::Keep(Mat, TEXT("MC_DestroyMat")); GDestroyMaterial = Mat;
 		UE_LOG(LogMCUnreal, Log, TEXT("MESHPOL: MC_DestroyMat built (unlit BLEND_Modulate, emissive=pow(Tex.rgb,2.2), IsComplete=%d)"), Mat->IsComplete() ? 1 : 0);
 		return GDestroyMaterial;
@@ -273,8 +218,7 @@ namespace
 	}
 }
 
-
-static UMaterial* MCWorldMaterialBase(UTexture2D* Tex, bool bTranslucent, bool bTwoSided, bool bVertexAlpha, bool bMasked, bool bThrough, bool bGlow) // bMasked: hidden behind RenderTypes.waterMask() ; one compiled shader per blend and side mode
+static UMaterial* MCWorldMaterialBase(UTexture2D* Tex, bool bTranslucent, bool bTwoSided, bool bVertexAlpha, bool bMasked, bool bThrough, bool bGlow)
 {
 	const FString Called = FString::Printf(TEXT("MC_World%s%s%s%s%s%s"), bGlow ? TEXT("Glow") : TEXT(""), bThrough ? TEXT("Through") : TEXT(""), bMasked ? TEXT("Water") : TEXT(""), bVertexAlpha ? TEXT("Fading") : TEXT(""), bTranslucent ? TEXT("Translucent") : TEXT("Cutout"), bTwoSided ? TEXT("TwoSided") : TEXT(""));
 	if (bMasked || (bTranslucent && bVertexAlpha && !bThrough && !bGlow)) if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth"))) V->Set(3, ECVF_SetByCode); // with stencil
@@ -310,11 +254,11 @@ static UMaterial* MCWorldMaterialBase(UTexture2D* Tex, bool bTranslucent, bool b
 			"const float2 Of[4] = { float2(0.125, 0.375), float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125) }; float4 Cl = 0, Ch = 0;\n"
 			"for (int i = 0; i < 4; ++i) { float2 Su = UV + Of[i] / TS; Cl += Atlas.SampleLevel(AtlasSampler, Su, Lo); Ch += Atlas.SampleLevel(AtlasSampler, Su, Lo + 1.0); } C = lerp(C, lerp(Cl, Ch, frac(Me)) * 0.25, Bf); } }\n"
 			"%e } else\n#endif\n"
-			"C = Atlas.Load(int3(min(int2(frac(UV) * TS), int2(TS) - 1), 0)); %s\nfloat3 D = float3(Rel.x, Rel.z, Rel.y) * 0.01;\n")).Replace(TEXT("%e"), bTranslucent ? TEXT("") : TEXT("{ const float Ea = length(du * TS), Eb = length(dv * TS), Em = max(Ea, Eb); if (Em >= 3.0 && Em >= min(Ea, Eb) * 6.0) C.a = min(C.a, Atlas.SampleLevel(AtlasSampler, (floor(UV * TS) + 0.5) / TS, 0).a); }")) /* plants seen from the edge: MCLit.ush MCEdgeOn */ .Replace(TEXT("%s"), bVertexAlpha ? TEXT("C *= float4(VC.rgb * Light, VCA);") : TEXT("C.rgb = (VCA < 0.1 ? lerp(float3(1, 1, 1), C.rgb * VC.rgb, 1.0 - VCA * 12.75) : lerp(float3(1, 0, 0), C.rgb * VC.rgb, VCA)) * Light;")) + FogCode + (bMasked ? TEXT("if (Stencil > 0.5 && PixDepth > MaskDepth) C.a = 0.0;\n") : bVeil ? TEXT("if (Veil > 0.5 && PixDepth > MaskDepth + 20.0) C.a = 0.0;\n") : TEXT("")) + (!bTranslucent && !bVertexAlpha ? TEXT("if (VCA < 0.002 && Cutout > 0.3) C.a = 1.0;\n") : TEXT("")) + (bTranslucent ? TEXT("clip(C.a - 0.1);\nreturn float4(pow(max(C.rgb, 0.0), 2.2), C.a);") : TEXT("return float4(pow(max(C.rgb, 0.0), 2.2), C.a + 0.5 - Cutout);")); // Q261: terrain.fsh mixes ChunkVisibility with the fog colour (F0.rgb, MCEnvTexture.h:18); FadeVis = 1 after the fade = identity. Vertex alpha 0 on terrain (Cutout 0.5; entities use 0.1 and keep 255 as their normal value) = fast leaves skip the mask test (SOLID variant hasAlphaCutout=false, TerrainRenderPipelineVariant.java:17-18); clip 0.1 = TRANSLUCENT alphaCutoutThreshold (TerrainRenderPipelineVariant.java:23-25)
+			"C = Atlas.Load(int3(min(int2(frac(UV) * TS), int2(TS) - 1), 0)); %s\nfloat3 D = float3(Rel.x, Rel.z, Rel.y) * 0.01;\n")).Replace(TEXT("%e"), bTranslucent ? TEXT("") : TEXT("{ const float Ea = length(du * TS), Eb = length(dv * TS), Em = max(Ea, Eb); if (Em >= 3.0 && Em >= min(Ea, Eb) * 6.0) C.a = min(C.a, Atlas.SampleLevel(AtlasSampler, (floor(UV * TS) + 0.5) / TS, 0).a); }")) /* plants seen from the edge: MCLit.ush MCEdgeOn */ .Replace(TEXT("%s"), bVertexAlpha ? TEXT("C *= float4(VC.rgb * Light, VCA);") : TEXT("C.rgb = (VCA < 0.1 ? lerp(float3(1, 1, 1), C.rgb * VC.rgb, 1.0 - VCA * 12.75) : lerp(float3(1, 0, 0), C.rgb * VC.rgb, VCA)) * Light;")) + FogCode + (bMasked ? TEXT("if (Stencil > 0.5 && PixDepth > MaskDepth) C.a = 0.0;\n") : bVeil ? TEXT("if (Veil > 0.5 && PixDepth > MaskDepth + 20.0) C.a = 0.0;\n") : TEXT("")) + (!bTranslucent && !bVertexAlpha ? TEXT("if (VCA < 0.002 && Cutout > 0.3) C.a = 1.0;\n") : TEXT("")) + (bTranslucent ? TEXT("clip(C.a - 0.1);\nreturn float4(pow(max(C.rgb, 0.0), 2.2), C.a);") : TEXT("return float4(pow(max(C.rgb, 0.0), 2.2), C.a + 0.5 - Cutout);"));
 		if (!bTranslucent) { auto* Cut = AddNode<UMaterialExpressionScalarParameter>(M); Cut->ParameterName = TEXT("Cutout"); Cut->DefaultValue = 0.5f; AddInput(C, TEXT("Cutout"), Cut); } // terrain 0.5, entities 0.1 (RenderPipelines.ALPHA_CUTOUT_THRESHOLD_*)
 		auto* TerrP = AddNode<UMaterialExpressionScalarParameter>(M); TerrP->ParameterName = TEXT("Terrain"); TerrP->DefaultValue = 0.0f; AddInput(C, TEXT("Terrain"), TerrP); // 1 = the block atlas with its levels (terrain.fsh)
-		auto* TexFP = AddNode<UMaterialExpressionScalarParameter>(M); TexFP->ParameterName = TEXT("TexFilter"); TexFP->DefaultValue = 0.0f; AddInput(C, TEXT("TexFilter"), TexFP); // Q394: options.textureFiltering 0 none, 1 RGSS, 2 anisotropic (TextureFilteringMethod.java:10-12), set like Terrain by GetBlockMaterial / MCApplyTextureFiltering
-		auto* FadeP = AddNode<UMaterialExpressionScalarParameter>(M); FadeP->ParameterName = TEXT("FadeVis"); FadeP->DefaultValue = 1.0f; AddInput(C, TEXT("FadeVis"), FadeP); // Q261: chunk fade-in visibility, 1 = fully faded in
+		auto* TexFP = AddNode<UMaterialExpressionScalarParameter>(M); TexFP->ParameterName = TEXT("TexFilter"); TexFP->DefaultValue = 0.0f; AddInput(C, TEXT("TexFilter"), TexFP);
+		auto* FadeP = AddNode<UMaterialExpressionScalarParameter>(M); FadeP->ParameterName = TEXT("FadeVis"); FadeP->DefaultValue = 1.0f; AddInput(C, TEXT("FadeVis"), FadeP);
 		auto* WP = AddNode<UMaterialExpressionWorldPosition>(M); WP->WorldPositionShaderOffset = WPT_CameraRelative;
 		AddInput(C, TEXT("UV"), AddNode<UMaterialExpressionTextureCoordinate>(M)); { auto* T2 = AddNode<UMaterialExpressionTextureCoordinate>(M); T2->CoordinateIndex = 2; AddInput(C, TEXT("UV2"), T2); } auto* VCol = AddNode<UMaterialExpressionVertexColor>(M); AddInput(C, TEXT("VC"), VCol); AddInput(C, TEXT("VCA"), VCol, 4); AddInput(C, TEXT("Light"), Interp); AddInput(C, TEXT("Rel"), WP);
 		if (bVeil) { auto* Vp = AddNode<UMaterialExpressionScalarParameter>(M); Vp->ParameterName = TEXT("Veil"); Vp->DefaultValue = 0.0f; AddInput(C, TEXT("Veil"), Vp); }
@@ -352,8 +296,6 @@ UMaterialInterface* MCMakeWorldMaterial(const TCHAR* Name, UTexture2D* Tex, bool
 UMaterialInterface* MCTerrainMaterial(int32 Kind) { return GetBlockMaterial(Kind); }
 UTexture2D* MCPlain_Atlas() { return GetAtlasTexture(); }
 
-// options.textureFiltering (TextureFilteringMethod.java:10-12) as the TexFilter scalar of the block materials: 0 none, 1 RGSS,
-// 2 and up = anisotropic with that many probes (Options.maxAnisotropyValue: 1 << bit; one probe is the plain picture).
 float MCTexFilterValue()
 {
 	const int32 M = (int32)GMCOptions.Get(TEXT("textureFiltering"));
@@ -375,8 +317,6 @@ UMaterialInterface* GetDebugRedMaterialForP2()
 	return GetDebugRedMaterial();
 }
 
-// Run-39 bisection: expose the real chunk material (atlas * vertex color, masked) for the
-// engine-cube reference actor in MCWorldManager.
 UMaterialInterface* GetSolidBlockMaterialForP2()
 {
 	return GetBlockMaterial(BM_Solid);
@@ -391,12 +331,11 @@ AMCChunkActor::AMCChunkActor()
 	RootComponent = SceneRoot;
 }
 
-UProceduralMeshComponent* AMCChunkActor::Need(TObjectPtr<UProceduralMeshComponent>& M, bool bColumn, int32 Priority) // Priority -3: before water and glass, as in Java (FeatureRenderDispatcher.executeTranslucent)
+UProceduralMeshComponent* AMCChunkActor::Need(TObjectPtr<UProceduralMeshComponent>& M, bool bColumn, int32 Priority)
 {
 	if (M) return M; M = bColumn ? (UProceduralMeshComponent*)NewObject<UMCColumnMeshComponent>(this) : NewObject<UProceduralMeshComponent>(this); M->SetupAttachment(SceneRoot); M->SetCollisionEnabled(ECollisionEnabled::NoCollision); M->TranslucencySortPriority = Priority; M->RegisterComponent(); return M;
 }
 
-// Q261: per-chunk material instance of the shared kind material; FadeVis animates per chunk only.
 UMaterialInterface* AMCChunkActor::GetFadeMaterial(int32 SectionKind)
 {
 	if (UMaterialInterface* L = SectionKind ? MCLook_Terrain(3) : nullptr) return L; // the realistic look: glass, ice, slime
@@ -411,8 +350,6 @@ UMaterialInterface* AMCChunkActor::GetFadeMaterial(int32 SectionKind)
 	return FadeMats[SectionKind];
 }
 
-// Q261: visibility = elapsed >= fadeDuration ? 1.0 : elapsed/fadeDuration (SectionRenderDispatcher.java:224-227);
-// fadeDuration = options chunkSectionFadeInTime in seconds (LevelRenderer.java:814-815 Util.toMillis).
 void AMCChunkActor::TickChunkFade()
 {
 	if (bFadeDone || FadeStartSec < 0.0) return; // stopped once faded: no per-frame cost after the fade
@@ -431,9 +368,6 @@ void AMCChunkActor::TickChunkFade()
 	}
 }
 
-// Q275: visibility = elapsed >= fadeDuration ? 1.0 : elapsed/fadeDuration (SectionRenderDispatcher.java:224-227);
-// fadeDuration = options chunkSectionFadeInTime in seconds (LevelExtractor.java:263 Util.toMillis). Never-faded
-// chunk (FadeStartSec < 0) counts as 1: Java uploadedTime 0 makes elapsed huge -> 1.0 (:225-226).
 float AMCChunkActor::GetChunkVisibility() const
 {
 	if (FadeStartSec < 0.0 || bFadeDone) return 1.0f; // never faded, or fade finished: no option lookup, no per-frame cost
@@ -442,11 +376,6 @@ float AMCChunkActor::GetChunkVisibility() const
 	return Elapsed >= Dur ? 1.0f : (float)(Elapsed / (Dur > 0.0 ? Dur : 1.0)); // Dur == 0 -> first branch, no divide
 }
 
-// Q347: translucent quad sort. Kick off from the per-frame AnimateTiles hook (header :90-92);
-// gate = camera entered another block (LevelRenderer.java:1313-1317 blockPosChanged), at most 8
-// chunks per frame. Worker sorts the quad centres by DESCENDING squared distance from
-// the camera (VertexSorting.java:17 distanceSquared, :30 mergeSort comparator keys[o2] vs keys[o1]
-// = descending; farthest drawn first so near faces blend over far ones).
 void AMCChunkActor::RequestTranslucentSort(const FVector& CamWorld)
 {
 	const int32 NumQuads = SemiTris.Num() / 6; // a water quad with a back face counts twice, as in Java
@@ -463,7 +392,7 @@ void AMCChunkActor::RequestTranslucentSort(const FVector& CamWorld)
 	LastSortCamBlock = CamBlock;
 	bSortScheduled = true;
 	const uint32 Build = SemiMeshBuild;
-	const FVector CamLocal = CamWorld - GetActorLocation(); // actor sits at the chunk origin (header :25-26)
+	const FVector CamLocal = CamWorld - GetActorLocation();
 	if (!SortQuads) { bSortScheduled = false; return; } // made by SetChunkMesh
 	const FVector3f CamQ((float)(CamLocal.X / 6.25), (float)(CamLocal.Z / 6.25), (float)(CamLocal.Y / 6.25)); // the mapping of SetSectionMesh, back to 16 units per block
 	TWeakObjectPtr<AMCChunkActor> Weak(this);
@@ -476,9 +405,8 @@ void AMCChunkActor::RequestTranslucentSort(const FVector& CamWorld)
 		TArray<float> Keys;
 		Keys.SetNumUninitialized(NumQuads);
 		for (int32 i = 0; i < NumQuads; ++i) Keys[i] = FVector3f::DistSquared(Quads->Centres[i], CamQ);
-		// Stable descending sort (Java IntArrays.mergeSort, VertexSorting.java:30).
 		Algo::StableSort(Order, [&Keys](int32 A, int32 B) { return Keys[A] > Keys[B]; });
-		TArray<int32> NewTris; // MeshData.java:139-147 writeIndices
+		TArray<int32> NewTris;
 		NewTris.SetNumUninitialized(NumQuads * 6);
 		for (int32 q = 0; q < NumQuads; ++q) FMemory::Memcpy(&NewTris[q * 6], &Quads->Tris[Order[q] * 6], 6 * sizeof(int32));
 		AsyncTask(ENamedThreads::GameThread, [Weak, Build, NewTris]() mutable
@@ -504,12 +432,6 @@ void AMCChunkActor::ApplyTranslucentSort(uint32 Build, TArray<int32> NewTris)
 void AMCChunkActor::SetSectionMesh(UProceduralMeshComponent* Mesh, const TArray<FMCVertex>& Verts,
 	const TArray<int32>& Tris, int32 SectionKind, const TArray<FVector2D>* UVOverride)
 {
-	// WORLD GW1: defensive guards — a destroyed/pending-kill actor can hand us a null component,
-	// and a stale material cache used to AV here (SetSectionMesh:399, 2026-12-20). Skip + log.
-	// 04:31Z recurrence: TickWorld's cull loop Actor->Destroy()es far chunk actors while the
-	// remesh queue still holds their keys; a pending-kill actor's TObjectPtr components stay
-	// non-null until GC, so the !Mesh guard below misses them and CreateMeshSection AVs inside
-	// the engine frame (0x22260). IsValid(this) catches the pending-kill window.
 	if (!IsValid(this)) return;
 	// VIS2 JOB D: section label for logs (0 solid, 1 liquid, 2 semi/TRANSLUCENT).
 	const TCHAR* SecName = SectionKind == 2 ? TEXT("semi") : SectionKind == 1 ? TEXT("liquid") : TEXT("solid");
@@ -545,11 +467,6 @@ void AMCChunkActor::SetSectionMesh(UProceduralMeshComponent* Mesh, const TArray<
 		// (Was *100 on model units: every block became a 16 m cube.)
 		Positions[i] = FVector(V.Pos.X * 6.25f, V.Pos.Z * 6.25f, V.Pos.Y * 6.25f);
 		Normals[i] = FVector::UpVector; // unlit material: normals unused
-		// Run-27: GMCAtlasUVs bakes V top-down (V = atlasY / H), but the runtime-imported atlas
-		// (FImageUtils::ImportBufferAsTexture2D) samples V=0 at the BOTTOM row: the run-26/27 RT
-		// showed every face discarded by the masked clip because v=0.725 (stone, PNG row 1485
-		// top-down) landed on the empty cell at PNG row 563. Flip V at upload so top-down rect
-		// rows map to the bottom-origin V axis (stone v -> 0.275 -> PNG row 1485).
 		UV0[i] = UVOverride ? FVector2D((*UVOverride)[i].X, 1.0f - (*UVOverride)[i].Y)
 			: FVector2D(V.UV.X, 1.0f - V.UV.Y);
 		Colors[i] = V.Color; if (Colors[i].A > 0 && Colors[i].A < 128) Colors[i].A = 255; // marks for the card (MCChunkMesher.cpp MCHang_At)
@@ -575,10 +492,8 @@ void AMCChunkActor::SetSectionMesh(UProceduralMeshComponent* Mesh, const TArray<
 	TArray<FVector2D> UV1, None; UV1.SetNumUninitialized(Verts.Num());
 	for (int32 i = 0; i < Verts.Num(); ++i) UV1[i] = FVector2D(Verts[i].BlockLight, Verts[i].SkyLight);
 	Mesh->CreateMeshSection(0, Positions, Tris, Normals, UV0, UV1, UV2, None, Colors, Tangents, false);
-	if (UMaterialInterface* Mat = GetFadeMaterial(SectionKind)) // Q261: per-chunk instance carrying FadeVis
+	if (UMaterialInterface* Mat = GetFadeMaterial(SectionKind))
 	{
-		// WORLD GW1: IsValid gate — with the rooted cache this should never fire, but a dangling
-		// Mat here was the exact AV address 0x22260 crash.
 		if (!IsValid(Mat))
 		{
 			UE_LOG(LogMCUnreal, Warning, TEXT("MESH skip: chunk not ready (invalid block material, %s section)"),
@@ -596,11 +511,10 @@ void AMCChunkActor::SetChunkMesh(const FMCChunkMeshData& MeshData)
 	SolidTris = MeshData.SolidTris;
 	SemiVerts = MeshData.SemiVerts;   // VIS2 JOB D: TRANSLUCENT pass
 	SemiTris = MeshData.SemiTris;
-	// Water is in the same layer as glass (FluidModel.java:29) and is sorted together with it (SectionCompiler.java:126-127).
 	const int32 WaterBase = SemiVerts.Num(); SemiVerts.Append(MeshData.LiquidVerts); SemiTris.Reserve(SemiTris.Num() + MeshData.LiquidTris.Num());
 	for (const int32 Ix : MeshData.LiquidTris) SemiTris.Add(Ix + WaterBase);
 	SortQuads.Reset();
-	++SemiMeshBuild; // Q347: in-flight worker sorts with the old Build get dropped in ApplyTranslucentSort
+	++SemiMeshBuild;
 	LastSortCamBlock = FIntVector(INDEX_NONE, INDEX_NONE, INDEX_NONE); // fresh mesh sorts against the current camera on the next tick
 
 	bHasAnimatedTiles = false;
@@ -616,9 +530,6 @@ void AMCChunkActor::SetChunkMesh(const FMCChunkMeshData& MeshData)
 	};
 	bHasAnimatedTiles = ScanAnimated(SolidVerts) || ScanAnimated(SemiVerts);
 
-	// PERF JOB 1: chunk-close summary — one line per SetChunkMesh (remesh apply), replacing the
-	// per-section MCSetSectionMesh flood (now every-64th in SetSectionMesh). Chunk key derived
-	// from the actor location: actors sit at (ChunkX*1600, -ChunkZ*1600, 0).
 	{
 		const FVector Loc = GetActorLocation();
 		const int32 CX = FMath::RoundToInt(Loc.X / 1600.0f);
@@ -629,8 +540,6 @@ void AMCChunkActor::SetChunkMesh(const FMCChunkMeshData& MeshData)
 			bHasAnimatedTiles ? 1 : 0, MCLogThrottle::GetCount(TEXT("MCSetSectionMesh")));
 	}
 
-	// Q261: fade starts with the FIRST uploaded mesh; a rebuilt section keeps its upload time and
-	// does not fade again (SectionRenderDispatcher.java:325-336 updateUploadTime stamps only when 0).
 	if (FadeStartSec < 0.0) FadeStartSec = FPlatformTime::Seconds();
 	if (SolidVerts.Num()) Need(SolidMesh, false, 0); if (SemiVerts.Num()) Need(SemiMesh, true, 0);
 	if (SolidMesh) SetSectionMesh(SolidMesh, SolidVerts, SolidTris, 0, nullptr);
@@ -641,29 +550,20 @@ void AMCChunkActor::SetChunkMesh(const FMCChunkMeshData& MeshData)
 	if (const int32 NumQuads = SemiTris.Num() / 6; NumQuads > 0 && SemiTris.Num() == NumQuads * 6)
 	{
 		TSharedRef<FSortQuads> Q = MakeShared<FSortQuads>(); Q->Tris = SemiTris; Q->Centres.SetNumUninitialized(NumQuads);
-		for (int32 q = 0; q < NumQuads; ++q) { const int32 B = SemiTris[q * 6] / 4 * 4; Q->Centres[q] = (SemiVerts[B].Pos + SemiVerts[B + 2].Pos) * 0.5f; } // MeshData.java:106 decodeQuadCentroids: the middle of corners 0 and 2
+		for (int32 q = 0; q < NumQuads; ++q) { const int32 B = SemiTris[q * 6] / 4 * 4; Q->Centres[q] = (SemiVerts[B].Pos + SemiVerts[B + 2].Pos) * 0.5f; }
 		SortQuads = Q;
 	}
 	SemiVerts.Empty();
-	TickChunkFade(); // Q261: sync FadeVis on the fresh per-chunk materials before the next frame draws
+	TickChunkFade();
 	if (MeshData.Specials.Num() || Specials.Num()) WithSpecials.Add(this); Specials = MeshData.Specials; bSpecialDirty = true;
 	MCBlockFx::ChunkMeshed(FMath::RoundToInt32(GetActorLocation().X / 1600.0), FMath::RoundToInt32(GetActorLocation().Y / 1600.0), Specials);
 }
 
-// P6M build unbreak: the header declares the member GetDestroyMaterial() (:94) but the
-// builder lives as a TU-local free function in the anon namespace above (:360), so the
-// member was never defined (LNK2019 from SetDestroyOverlay). Thin member wrapper; the
-// ::-qualified call picks the anon-namespace builder (class-scope member would recurse).
 UMaterialInterface* AMCChunkActor::GetDestroyMaterial()
 {
 	return ::GetDestroyMaterial();
 }
 
-// LevelRenderer.submitBlockDestroyAnimation (:1105-1128): the model parts of the state at the block position, drawn once more with
-// the crack picture of the stage projected on their faces. random.setSeed(state.getSeed(pos)) (:1121-1122) is the position seed the
-// mesher passes too (MCChunkMesher.cpp:292), so plants and weighted variants pick the same parts as the terrain here. The state
-// offset is Java :1119 poseStack.translate(state.getOffset(pos)). Quad emission mirrors MCBlockEmit.cpp:50-67; every quad is drawn
-// (BlockModelFeatureRenderer.java:43-51). Blocks drawn by a block entity renderer have no model quads here; MCSpecialBlocks cracks those.
 static void MCAppendCrackModel(uint32 State, int32 BX, int32 BY, int32 BZ, int32 Stage, FMCModelMesh& O)
 {
 	const FMCModelStore& Store = FMCModelStore::Get();
@@ -683,17 +583,15 @@ static void MCAppendCrackModel(uint32 State, int32 BX, int32 BY, int32 BZ, int32
 		{
 			const FVector W = Ps.Point(Q.Pos[k * 3] + Off.X, Q.Pos[k * 3 + 1] + Off.Y, Q.Pos[k * 3 + 2] + Off.Z);
 			O.P.Add(FVector(W.X, W.Z, W.Y) * 100.0 + Nm * 0.5); // pushed out a little instead of Java's depth bias; along Nm: with Y and Z mixed up only the sides to the east and west got a distance, the others flickered (until 1.0.1)
-			O.N.Add(Nm); O.C.Add(FColor::White); // SheetedDecalTextureGenerator.java:38-41 forces white vertex colour
+			O.N.Add(Nm); O.C.Add(FColor::White);
 		}
 		O.UV.AddZeroed(4); O.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
 	}
-	MCModel_CrackUV(O, V, Stage); // SheetedDecalTextureGenerator.setNormal (:73-83): crack UV by the dominant axis of the normal, U = stage/10
+	MCModel_CrackUV(O, V, Stage);
 }
 
 void AMCChunkActor::SetRemoteCracks(const TArray<FMCRemoteCrack>& Cracks)
 {
-	// Q430: rebuild only when a crack was added, removed or changed stage (TickRemoteCracks pushes the
-	// whole per-chunk list every tick, MCWorldManager.cpp:458-481).
 	if (Cracks.Num() == RemoteCracks.Num())
 	{
 		bool bSame = true;
@@ -704,9 +602,6 @@ void AMCChunkActor::SetRemoteCracks(const TArray<FMCRemoteCrack>& Cracks)
 	RebuildOverlayMesh();
 }
 
-// Q240: re-upload overlay section 0 with the local mining block (if any) plus every remote
-// crack in this chunk — several blocks crack at the same time (LevelExtractor.java:356-365
-// iterates ALL destructionProgress entries per frame).
 void AMCChunkActor::RebuildOverlayMesh()
 {
 	if (OverlayStage == -1 && RemoteCracks.Num() == 0 && !OverlayMesh) return; Need(OverlayMesh, false, -3);
@@ -744,9 +639,6 @@ void AMCChunkActor::SetDestroyOverlay(bool bShow, int32 BX, int32 BY, int32 BZ, 
 		return;
 	}
 	Stage = FMath::Clamp(Stage, 0, 9);
-	// Q430: rebuild only when the block, its state or the stage changes; the interactor drives this
-	// every tick while mining. The state id matters because the block under the pick can be replaced
-	// (e.g. placed/broken) while the position and stage stay the same.
 	const UMCWorldManager* WM = GetWorld() ? GetWorld()->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM) return;
 	const int32 State = (int32)WM->GetStateId(BX, BY, BZ);
 	if (BX == OverlayBX && BY == OverlayBY && BZ == OverlayBZ && Stage == OverlayStage && State == OverlayState) return;
@@ -780,8 +672,7 @@ void AMCChunkActor::DrawSpecials(float Partial, const FVector& Cam, const FVecto
 {
 	if (!Specials.Num() && !SpecialSections) return;
 	const UMCWorldManager* WM = GetWorld() ? GetWorld()->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM || (!SpecialMesh && !Specials.Num())) return; Need(SpecialMesh, false, -3);
-	const FVector C = GetActorLocation() + FVector(800, 800, Cam.Z), To = C - Cam; const double Dist = To.Size2D(); // BlockEntityRenderer.getViewDistance = 64 blocks; a chunk that fades in shows them from 0.3 on (LevelExtractor.java:312)
-	// Structure and test instance blocks draw without a look at the view (shouldRenderOffScreen, LevelExtractor.java:334-346), up to 96 blocks and, with the beam of a test, at any distance.
+	const FVector C = GetActorLocation() + FVector(800, 800, Cam.Z), To = C - Cam; const double Dist = To.Size2D();
 	bool bGlobal = false, bTest = false; for (const FMCSpecialBlock& S : Specials) { bTest |= S.Kind == EMCSpecial::TestInstance; bGlobal |= bTest || S.Kind == EMCSpecial::Structure; }
 	bool bShow = bTest || (Dist < (bGlobal ? 10800.0 : 7600.0) && (bGlobal || GetChunkVisibility() >= 0.3f)); if (bShow && !bGlobal && !((To | Fwd) < 0.0 && Dist > 2400.0) && SpecialsHidden()) bShow = false; if (SpecialMesh->GetVisibleFlag() != bShow) SpecialMesh->SetVisibility(bShow); if (SpecialMoving && SpecialMoving->GetVisibleFlag() != bShow) SpecialMoving->SetVisibility(bShow);
 	if (!bShow || (!bGlobal && Dist > 2400.0 && (To | Fwd) < 0.0 && !bSpecialDirty)) return;
@@ -797,9 +688,6 @@ void AMCChunkActor::DrawAllSpecials(UWorld* W, float Partial)
 
 void AMCChunkActor::AnimateTiles(float)
 {
-	// frames are written into the atlas itself, see MCAtlas_TickAnimations.
-	// Q347: TickWorld calls this every frame for chunks in view (header :90-92), so it is our
-	// per-frame hook; the camera-block gate lives inside RequestTranslucentSort.
 	UWorld* ChunkWorld = GetWorld();
 	if (!ChunkWorld || SemiTris.Num() == 0) return;
 	if (const APlayerController* PC = ChunkWorld->GetFirstPlayerController())
@@ -825,7 +713,7 @@ void MCAtlas_TickAnimations(int64 Tick)
 		int32 At = (int32)(Tick % Total), f = 0; while (At >= Time(f)) At -= Time(f++);
 		const int32 Stamp = 1 + f * 1024 + (An.bInterpolate ? At : 0); if (Last[i] == Stamp) continue; Last[i] = Stamp;
 		const GMCAtlas::FCAtlasRect& R = MCAtlas().Rects[i];
-		if (!Chains.Contains(i)) { const TSharedRef<FChain, ESPMode::ThreadSafe> New = MakeShared<FChain, ESPMode::ThreadSafe>(); MCMipSpriteFromTopDown(Src, R.X, R.Y, R.W, R.H, GMCAtlasTileIsCutout((uint16)i), Levels - 1, W, *New); Chains.Add(i, New); }
+		if (!Chains.Contains(i)) { const TSharedRef<FChain, ESPMode::ThreadSafe> New = MakeShared<FChain, ESPMode::ThreadSafe>(); MCMips_Make(Src, W, FIntRect(R.X, R.Y, R.X + R.W, R.Y + R.H), GMCAtlasTileIsCutout((uint16)i), MCAtlas_LookAt(R.X, R.Y), Levels - 1, *New); Chains.Add(i, New); }
 		const int32 S0 = MCAtlas().Frames[An.FramesStart + f].StripIndex, S1 = MCAtlas().Frames[An.FramesStart + (f + 1) % An.FrameCount].StripIndex, Cols = FMath::Max(1, (int32)R.W / An.FrameW);
 		Jobs.Add({ Chains[i], R, (int32)An.FrameW, (int32)An.FrameH, S0 % Cols * An.FrameW, S0 / Cols * An.FrameH, S1 % Cols * An.FrameW, S1 / Cols * An.FrameH, An.bInterpolate ? (float)At / Time(f) : 0.0f });
 	}

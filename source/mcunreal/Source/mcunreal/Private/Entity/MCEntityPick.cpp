@@ -8,14 +8,14 @@ namespace
 {
 	struct FDragonBody { FVector2D History[64]; int32 Head = -1; FVector Part[MCEntityPick::DragonParts]; bool bReady = false; FVector2D Get(int32 Delay) const { return History[(Head - Delay) & 63]; } }; // DragonFlightHistory: X = y, Y = yRot
 	TMap<int32, FDragonBody> GDragonBodies;
-	const FVector2f GDragonPartSize[MCEntityPick::DragonParts] = { { 1, 1 }, { 3, 3 }, { 5, 3 }, { 2, 2 }, { 2, 2 }, { 2, 2 }, { 4, 2 }, { 4, 2 } }; // EnderDragon.java:93-100
+	const FVector2f GDragonPartSize[MCEntityPick::DragonParts] = { { 1, 1 }, { 3, 3 }, { 5, 3 }, { 2, 2 }, { 2, 2 }, { 2, 2 }, { 4, 2 }, { 4, 2 } };
 
 	bool PickClip(const FVector& Lo, const FVector& Hi, const FVector& From, const FVector& To, FVector& Out) // AABB.clip: the first face the segment enters; nothing when it starts inside
 	{
 		const FVector D = To - From; double Best = 1.0; bool bHit = false;
 		for (int32 A = 0; A < 3; ++A)
 		{
-			if (FMath::Abs(D[A]) <= 1.0e-7) continue; const double T = ((D[A] > 0.0 ? Lo[A] : Hi[A]) - From[A]) / D[A]; if (T <= 0.0 || T >= Best) continue; // AABB.clipPoint (:417-436)
+			if (FMath::Abs(D[A]) <= 1.0e-7) continue; const double T = ((D[A] > 0.0 ? Lo[A] : Hi[A]) - From[A]) / D[A]; if (T <= 0.0 || T >= Best) continue;
 			const int32 B = (A + 1) % 3, C = (A + 2) % 3; const double PB = From[B] + T * D[B], PC = From[C] + T * D[C];
 			if (Lo[B] - 1.0e-7 < PB && PB < Hi[B] + 1.0e-7 && Lo[C] - 1.0e-7 < PC && PC < Hi[C] + 1.0e-7) { Best = T; bHit = true; }
 		}
@@ -27,7 +27,6 @@ namespace
 	{
 		if (MCEntity_WorldBox(E, Lo, Hi)) return; const FVector P = E.GetRenderPos(); const FVector2f S = MCEntity_Box(E, T); Lo = FVector(P.X - S.X * 0.5, P.Y, P.Z - S.X * 0.5); Hi = FVector(P.X + S.X * 0.5, P.Y + S.Y, P.Z + S.X * 0.5);
 	}
-	// Level.getEntities: every entity the test may meet, dragon parts included. Fn(record, short type, id, position, box)
 	template<typename F> void PickEach(const FMCEntityStore& Store, const FVector& SearchLo, const FVector& SearchHi, F&& Fn)
 	{
 		const auto Near = [&](const FVector& Lo, const FVector& Hi) { return Lo.X < SearchHi.X && Hi.X > SearchLo.X && Lo.Y < SearchHi.Y && Hi.Y > SearchLo.Y && Lo.Z < SearchHi.Z && Hi.Z > SearchLo.Z; };
@@ -38,7 +37,7 @@ namespace
 			if (T == TEXT("ender_dragon"))
 			{
 				if (const FVector* Part = MCEntityPick::DragonAt(E.Eid)) for (int32 i = 0; i < MCEntityPick::DragonParts; ++i) { MCEntityPick::PartBox(Part[i], GDragonPartSize[i], Lo, Hi); if (Near(Lo, Hi)) Fn(E, T, E.Eid + i + 1, Part[i], Lo, Hi); }
-				continue; // EnderDragon.isPickable is false
+				continue;
 			}
 			if (!MCEntity_IsPickable(E, T)) continue; PickBox(E, T, Lo, Hi); if (Near(Lo, Hi)) Fn(E, T, E.Eid, P, Lo, Hi);
 		}
@@ -56,7 +55,7 @@ bool MCEntityPick::Look(const FMCEntityStore& Store, const FVector& From, const 
 		const auto Take = [&](const FVector& L) { Out.Eid = Id; Out.Owner = E.Eid; Out.Loc = L; Out.Pos = P; bHit = true; };
 		if (PickInside(Lo, Hi, From))
 		{
-			if (T == TEXT("sulfur_cube") && !E.Equip[6].IsEmpty()) return; // SulfurCube.canBePickedFromInside (:1001-1003): not with a body item
+			if (T == TEXT("sulfur_cube") && !E.Equip[6].IsEmpty()) return;
 			Take(bClip ? At : From); Nearest = 0.0;
 		}
 		else if (bClip)
@@ -71,12 +70,12 @@ bool MCEntityPick::Look(const FMCEntityStore& Store, const FVector& From, const 
 
 bool MCEntityPick::Projectile(const FMCEntityStore& Store, const FMCEntityRecord& Source, int32 TickCount, const FVector& From, const FVector& To, bool& bLeftOwner, FHit& Out)
 {
-	const FString Src = Source.TypeName.StartsWith(TEXT("minecraft:")) ? Source.TypeName.RightChop(10) : Source.TypeName; FVector SLo, SHi; PickBox(Source, Src, SLo, SHi); const FVector D = To - From; // ADD_ENTITY data: the owner's id (Projectile.getAddEntityPacket)
+	const FString Src = Source.TypeName.StartsWith(TEXT("minecraft:")) ? Source.TypeName.RightChop(10) : Source.TypeName; FVector SLo, SHi; PickBox(Source, Src, SLo, SHi); const FVector D = To - From;
 	const FMCEntityRecord* Owner = Source.ObjectData > 0 ? Store.Find(Source.ObjectData) : nullptr; const bool bOwn = Source.ObjectData > 0 && Source.ObjectData == Store.PlayerEid; const int32 OwnerRoot = Owner ? PickRoot(Store, *Owner) : -1;
 	const FVector Lo1 = SLo.ComponentMin(SLo + D) - FVector(1.0), Hi1 = SHi.ComponentMax(SHi + D) + FVector(1.0);
 	const auto Touches = [&](const FVector& Lo, const FVector& Hi) { return Lo.X < Hi1.X && Hi.X > Lo1.X && Lo.Y < Hi1.Y && Hi.Y > Lo1.Y && Lo.Z < Hi1.Z && Hi.Z > Lo1.Z; };
 	const FBox3d Me = GMCPlayer.Bounds();
-	if (!bLeftOwner) // checkLeftOwner (:148-163): nobody on the owner's vehicle is near any more
+	if (!bLeftOwner)
 	{
 		bLeftOwner = true; if (bOwn && Touches(Me.Min, Me.Max)) bLeftOwner = false;
 		if (Owner || bOwn) for (const TPair<int32, FMCEntityRecord>& KV : Store.Entities)
@@ -92,8 +91,8 @@ bool MCEntityPick::Projectile(const FMCEntityStore& Store, const FMCEntityRecord
 	};
 	PickEach(Store, Lo1, Hi1, [&](const FMCEntityRecord& E, const FString& T, int32 Id, const FVector& P, const FVector& Lo, const FVector& Hi)
 	{
-		if (E.Eid == Source.Eid || T == TEXT("interaction") || (E.IsLiving() && E.Health() <= 0.0f)) return; // canBeHitByProjectile (Entity.java:2063-2065, Interaction.java:83-85)
-		if (bWind && (T == TEXT("end_crystal") || T.EndsWith(TEXT("wind_charge")))) return; // AbstractWindCharge.canHitEntity (:69-75)
+		if (E.Eid == Source.Eid || T == TEXT("interaction") || (E.IsLiving() && E.Health() <= 0.0f)) return;
+		if (bWind && (T == TEXT("end_crystal") || T.EndsWith(TEXT("wind_charge")))) return;
 		if (!bLeftOwner && (Owner ? PickRoot(Store, E) == OwnerRoot : bOwn && Store.PlayerRideChain.Num() && Store.PlayerRideChain.Contains(PickRoot(Store, E)))) return;
 		Try(Id, E.Eid, P, Lo, Hi);
 	});
@@ -104,12 +103,12 @@ bool MCEntityPick::Projectile(const FMCEntityStore& Store, const FMCEntityRecord
 void MCEntityPick::DragonTick(const FMCEntityRecord& E, bool bSitting)
 {
 	FDragonBody& B = GDragonBodies.FindOrAdd(E.Eid); const FVector P = E.GetRenderPos(); const float Yaw = FRotator3f::NormalizeAxis(E.GetRenderYaw());
-	if (E.IsLiving() && E.Health() <= 0.0f) return; // :168-172
-	const FMCMetaValue* F = E.Metadata.Find(MCKey::Mob::DATA_MOB_FLAGS_ID); if (F && (F->IntVal & 1)) { if (!B.bReady) for (FVector& Q : B.Part) Q = P; return; } // isNoAi :187-188
-	if (B.Head < 0) for (FVector2D& H : B.History) H = FVector2D(P.Y, Yaw); // DragonFlightHistory.record (:22-31)
+	if (E.IsLiving() && E.Health() <= 0.0f) return;
+	const FMCMetaValue* F = E.Metadata.Find(MCKey::Mob::DATA_MOB_FLAGS_ID); if (F && (F->IntVal & 1)) { if (!B.bReady) for (FVector& Q : B.Part) Q = P; return; }
+	if (B.Head < 0) for (FVector2D& H : B.History) H = FVector2D(P.Y, Yaw);
 	B.Head = (B.Head + 1) & 63; B.History[B.Head] = FVector2D(P.Y, Yaw);
 	const float Rad = (float)UE_PI / 180.0f, Tilt = (float)(B.Get(5).X - B.Get(10).X) * 10.0f * Rad, CT = FMath::Cos(Tilt), ST = FMath::Sin(Tilt), R1 = Yaw * Rad, S1 = FMath::Sin(R1), C1 = FMath::Cos(R1);
-	const float Off = bSitting ? -1.0f : (float)(B.Get(5).X - B.Get(0).X); // getHeadYOffset (:329-337); yRotA turns only on the server, so ss2 = ss1
+	const float Off = bSitting ? -1.0f : (float)(B.Get(5).X - B.Get(0).X);
 	B.Part[0] = P + FVector(S1 * 6.5f * CT, Off + ST * 6.5f, -C1 * 6.5f * CT); B.Part[1] = P + FVector(S1 * 5.5f * CT, Off + ST * 5.5f, -C1 * 5.5f * CT); B.Part[2] = P + FVector(S1 * 0.5f, 0.0, -C1 * 0.5f);
 	B.Part[6] = P + FVector(C1 * 4.5f, 2.0, S1 * 4.5f); B.Part[7] = P + FVector(C1 * -4.5f, 2.0, S1 * -4.5f);
 	for (int32 i = 0; i < 3; ++i)

@@ -1,6 +1,3 @@
-// MCRealmsMain.cpp: RealmsMainScreen.java (RMS), RealmsHeader.java, RealmsConfigureWorldScreen.java (RCW), RealmsNotificationsScreen.java (RNS) and the
-// functions of MCRealms.h, through which the menu draws and drives the Realms screens. 26.4 is a release, so RMS.isSnapshot is always false: the rows for
-// snapshot realms and the compatibility questions of RMS.play cannot come up and are left out.
 #include "Gui/MCRealms.h"
 #include "Gui/MCRealmsScreens.h"
 #include "Entity/MCSkins.h"
@@ -28,8 +25,7 @@ struct FRlmM_Tip // WidgetTooltipHolder of a row
 	}
 };
 
-// ================================ RealmsHeader.java ================================
-struct FRlmM_NoteButton : FRlmIconButton // NotificationButton :92-139
+struct FRlmM_NoteButton : FRlmIconButton
 {
 	int32 Count = 0; FRlmM_NoteButton(const FMCRichText& T, const FString& InSprite, TFunction<void()> P, const FMCRichText& Tip) : FRlmIconButton(T, MoveTemp(P), EShow::Icon, InSprite, 14, 14, 20, 20) { Tooltip = Tip; }
 	virtual void Contents(FRlmG& G) override
@@ -43,7 +39,7 @@ struct FRlmM_Header : FRlmHeader
 	FRlmM_Header(TWeakPtr<FRlmNode> S, TFunction<void()> OpenJoin) : Screen(S),
 		Invites(MakeShared<FRlmM_NoteButton>(Rlm_T(TEXT("mco.invites.title")), TEXT("icon/invite"), [S] { Rlm_SetScreen(RlmScr_PendingInvites(RlmM_Of(S), Rlm_T(TEXT("mco.invites.title")))); }, FMCRichText())),
 		News(MakeShared<FRlmM_NoteButton>(Rlm_T(TEXT("mco.news")), TEXT("icon/news"), [this] { OpenNews(); }, Rlm_T(TEXT("mco.news")))), Join(Rlm_Button(Rlm_T(TEXT("mco.selectServer.joinRealm")), MoveTemp(OpenJoin))) {}
-	virtual TSharedRef<FRlmNode> CreateLayout(TSharedRef<FRlmImage> Logo, int32 HeaderHeight, int32 Gap) override // :50-63
+	virtual TSharedRef<FRlmNode> CreateLayout(TSharedRef<FRlmImage> Logo, int32 HeaderHeight, int32 Gap) override
 	{
 		const int32 Side = (308 - Logo->GetW()) / 2; Join->SetW(FMath::Min(MCGui_Width(Join->Msg) + 16, Side)); const TSharedRef<FRlmLinear> Icons = Rlm_Row(Gap); Icons->Default.Middle(); Icons->Add(Invites); Icons->Add(News);
 		const TSharedRef<FRlmLinear> All = Rlm_Row(); All->Default.Middle(); const TSharedRef<FRlmFrame> L = All->Add(MakeShared<FRlmFrame>(Side, HeaderHeight)); L->Add(Join, L->Cell().AlignX(0)); All->Add(Logo, All->Cell().AlignX(0.5f)); const TSharedRef<FRlmFrame> R = All->Add(MakeShared<FRlmFrame>(Side, HeaderHeight)); R->Add(Icons, R->Cell().AlignX(1)); return All;
@@ -51,14 +47,13 @@ struct FRlmM_Header : FRlmHeader
 	virtual void SetPendingInvites(int32 N) override { Invites->Count = N; Invites->Tooltip = Rlm_T(N == 0 ? TEXT("mco.invites.nopending") : TEXT("mco.invites.pending")); }
 	virtual void SetNews(const FString& InLink, bool bUnread) override { Link = InLink; News->Count = bUnread ? MAX_int32 : 0; }
 	virtual void SetJoinActive(bool b) override { Join->bActive = b; }
-	void OpenNews() { if (Link.IsEmpty()) return; const FString At = Link; if (News->Count != 0) { FMCRealmsStored D = MCRealmsStored_Read(); D.bUnreadNews = false; MCRealmsStored_Write(D); News->Count = 0; } FRlmConfirmLink::Now(RlmM_Of(Screen), At); } // :79-90
+	void OpenNews() { if (Link.IsEmpty()) return; const FString At = Link; if (News->Count != 0) { FMCRealmsStored D = MCRealmsStored_Read(); D.bUnreadNews = false; MCRealmsStored_Write(D); News->Count = 0; } FRlmConfirmLink::Now(RlmM_Of(Screen), At); }
 };
 TSharedRef<FRlmHeader> Rlm_MakeHeader(TWeakPtr<FRlmNode> Screen, TFunction<void()> OpenJoinRealm) { return MakeShared<FRlmM_Header>(Screen, MoveTemp(OpenJoinRealm)); }
 
-// ================================ RealmsMainScreen.java ================================
 struct FRlmM_Main; static TArray<TWeakPtr<FRlmNode>> GRlmMMains; static bool GRlmMPinged = false;
 struct FRlmM_Entry : FRlmEntry { FRlmM_Main* M; bool bServer = false; FString Message; explicit FRlmM_Entry(FRlmM_Main* InM) : M(InM) {} };
-struct FRlmM_List : FRlmList // RealmSelectionList :1100-1165
+struct FRlmM_List : FRlmList
 {
 	FRlmM_Main* M; explicit FRlmM_List(FRlmM_Main* InM, int32 InW, int32 InH) : FRlmList(true, InW, InH, 0, 36), M(InM) {} virtual int32 RowW() const override { return 300; } virtual void SetSelected(FRlmEntryPtr E) override; void Refresh();
 };
@@ -70,7 +65,7 @@ struct FRlmM_Main : FRlmScreen
 	TArray<TPair<FString, FGuid>> TipPlayers; // the players whose heads the mouse is on, this frame
 	FRlmM_Main(bool bFromTitle) : FRlmScreen(Rlm_T(TEXT("menu.online"))), bToPdp(bFromTitle) { Availability = MCRealmsAvailability_Get(); }
 
-	virtual void Init() override // :162-181
+	virtual void Init() override
 	{
 		if (!Header) Header = Rlm_MakeHeader(AsShared(), [this] { OpenJoin(); }); Servers.Reset(); List = MakeShared<FRlmM_List>(this, W, H); Play = MakePlay(); Configure = Rlm_Button(Rlm_T(TEXT("mco.selectServer.configure")), [this] { ConfigureClicked(Selected()); }, 100); Renew = Rlm_Button(Rlm_T(TEXT("mco.selectServer.expiredRenew")), [this] { OnRenew(Selected()); }, 100);
 		Leave = Rlm_Button(Rlm_T(TEXT("mco.selectServer.leave")), [this] { LeaveClicked(Selected()); }, 100); AddRealm = MakeAdd(); Back = Rlm_Button(Rlm_T(TEXT("gui.back")), [this] { OnClose(); }, 100); UpdateLayout(EState::Loading); UpdateButtons(); CheckAvailability();
@@ -78,7 +73,7 @@ struct FRlmM_Main : FRlmScreen
 	virtual void Reposition() override { if (Layout) { List->UpdateSize(W, *Layout); Layout->Arrange(); } }
 	virtual void OnClose() override { Rlm_SetScreen(Last); }
 	virtual void Tick() override { CheckAvailability(); const TSharedPtr<FMCRealmsSubscriptionSet> D = Data; if (D) D->Tick(); }
-	void CheckAvailability() // availability.thenAcceptAsync(.., screenExecutor) and Result.createErrorScreen (RealmsAvailability.java:73-83)
+	void CheckAvailability()
 	{
 		if (bAsked || !Availability->bDone || Rlm_Screen().Get() != this) return; bAsked = true; using ET = FMCRealmsAvailability::EType; switch (Availability->Type)
 		{
@@ -91,16 +86,16 @@ struct FRlmM_Main : FRlmScreen
 	}
 
 	void UpdateLayout() { UpdateLayout(!Servers.Num() && !Notes.Num() ? EState::NoRealms : EState::List); }
-	void UpdateLayout(EState S, bool bForce = false) // :212-223
+	void UpdateLayout(EState S, bool bForce = false)
 	{
 		if (!bForce && State == S) return; if (Layout) Layout->VisitWidgets([this](const TSharedRef<FRlmWidget>& N) { Remove(N); }); Layout = MakeLayout(S); State = S; AddAll(*Layout); Reposition();
 	}
-	TSharedRef<FRlmFrameLayout> MakeLayout(EState S) // createLayout :225-245, createFooter :262-288
+	TSharedRef<FRlmFrameLayout> MakeLayout(EState S)
 	{
 		const TSharedRef<FRlmFrameLayout> R = MakeShared<FRlmFrameLayout>(this); R->HeaderH = 44; R->Header->Add(Header->CreateLayout(Rlm_Logo(), 44, 4)); const TSharedRef<FRlmGrid> Foot = MakeShared<FRlmGrid>(); Foot->RowGap = Foot->ColGap = 4; FRlmRows Rows(Foot, 3);
 		if (S == EState::List) for (const TSharedPtr<FRlmButton>& B : { Play, Configure, Renew, Leave }) Rows.Add(B.ToSharedRef()); Rows.Add(AddRealm.ToSharedRef()); Rows.Add(Back.ToSharedRef()); Foot->Arrange(); R->FooterH = Foot->GetH() + 22; R->Footer->Add(Foot);
 		if (S == EState::Loading) R->Contents->Add(MakeShared<FRlmDots>(Rlm_T(TEXT("mco.selectServer.loading")))); else if (S == EState::List) R->Contents->Add(List.ToSharedRef());
-		else // createNoRealmsContent :290-302
+		else
 		{
 			const TSharedRef<FRlmLinear> C = Rlm_Column(8); C->Default.Center(); C->Add(MakeShared<FRlmImage>(130, 64, TEXT("textures/gui/realms/no_realms.png"), false, 130, 64)); const TSharedRef<FRlmFocusText> T = C->Add(MakeShared<FRlmFocusText>(Rlm_T(TEXT("mco.selectServer.noRealms")), 4, 308)); T->bAlwaysBorder = false; T->Fill = FRlmFocusText::EFill::OnFocus; R->Contents->Add(C);
 		}
@@ -108,43 +103,43 @@ struct FRlmM_Main : FRlmScreen
 	}
 	TSharedRef<FRlmButton> MakeAdd() { const TFunction<void()> P = [this] { Rlm_SetScreen(RlmScr_Pdp(Self(), bTrial, [Me = Self(), this] { OpenJoin(); })); }; if (bTrial) return MakeShared<FRlmRealmsButton>(Rlm_T(TEXT("mco.selectServer.freeTrial")), P, 100, 20); return Rlm_Button(Rlm_T(TEXT("mco.selectServer.purchase")), P, 100); }
 	TSharedRef<FRlmButton> MakePlay() { const FMCRichText T = Rlm_T(TEXT("mco.selectServer.play")); const TFunction<void()> P = [this] { RlmMain_Play(Selected(), Self()); }; if (bTrial) return Rlm_Button(T, P, 100); return MakeShared<FRlmRealmsButton>(T, P, 100, 20); }
-	void UpdateButtons() // updateButtonStates :304-329
+	void UpdateButtons()
 	{
 		if (!Back) return; const FMCRealmsServerRef S = Selected(); const bool bLoading = State == EState::Loading; AddRealm->bActive = !bLoading; Header->SetJoinActive(!bLoading); Play->bActive = S && S->PlayActive(); if (!Play->bActive && S && S->State == EMCRealmsState::Closed) Play->Tooltip = Rlm_T(TEXT("mco.play.button.realm.closed"));
 		Renew->bActive = S && S->bExpired && S->IsOwn(); Leave->bActive = S && !S->IsOwn(); Configure->bActive = S && S->IsOwn() && S->State != EMCRealmsState::Uninitialized;
 	}
 	FMCRealmsServerRef Selected() const;
 
-	void InitData() // initDataFetcher :353-405
+	void InitData()
 	{
 		FMCRealmsData& D = FMCRealmsData::Get(); const TSharedRef<FMCRealmsSubscriptionSet> R = MakeShared<FMCRealmsSubscriptionSet>(); Data = R;
 		R->Subscribe<TArray<FMCRealmsServerRef>>(D.ServerList, [this](const TArray<FMCRealmsServerRef>& New)
 		{
 			const FRlmPtr Me = AsShared(); Servers = New; MCRealms_SortServers(Servers); RefreshAll(); OpenPdp(); TArray<int64> Own; for (const FMCRealmsServerRef& S : Servers) if (S->IsOwn() && !S->bExpired) Own.Add(S->Id); if (GRlmMPinged || !Own.Num()) return;
-			GRlmMPinged = true; MCRealms_CallVoid([Own](FMCRealmsClient& C, FMCRealmsFail& F) { C.SendPingResults(MCRealms_PingAllRegions(C.IsLocal()), Own, F); }, [](FMCRealmsFail& F) { if (F) UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: Could not send ping result to Realms: %s"), *F.Error.LogMessage()); }); // pingRegions :465
+			GRlmMPinged = true; MCRealms_CallVoid([Own](FMCRealmsClient& C, FMCRealmsFail& F) { C.SendPingResults(MCRealms_PingAllRegions(C.IsLocal()), Own, F); }, [](FMCRealmsFail& F) { if (F) UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: Could not send ping result to Realms: %s"), *F.Error.LogMessage()); });
 		});
 		Call<TArray<FMCRealmsNotification>>([](FMCRealmsClient& C, FMCRealmsFail& F) { return C.GetNotifications(F); }, [Me = Self(), this](TArray<FMCRealmsNotification>& New)
 		{
 			Notes = New; for (const FMCRealmsNotification& N : New) if (N.Kind == FMCRealmsNotification::EKind::InfoPopup) if (const FRlmScreenPtr P = InfoPopup(N)) { if (RlmM_InMenu()) Rlm_SetScreen(P); MarkSeen(N); break; } if (Notes.Num() && State != EState::Loading) RefreshAll();
 		});
 		R->Subscribe<int32>(D.PendingInvites, [this](const int32& N) { Header->SetPendingInvites(N); const double Ms = MCRealms_NowMs(); if (N > 0 && Ms >= NextInviteMs) { NextInviteMs = Ms + 60000; GMCNarrator.SaySystemNow(MCRealms_Text(TEXT("mco.configure.world.invite.narration"), { FString::FromInt(N) })); } });
-		R->Subscribe<bool>(D.Trial, [this](const bool& b) { if (bTrial == b) return; bTrial = b; AddRealm = MakeAdd(); Play = MakePlay(); UpdateLayout(State, true); UpdateButtons(); }); // setTrialAvailable :455
+		R->Subscribe<bool>(D.Trial, [this](const bool& b) { if (bTrial == b) return; bTrial = b; AddRealm = MakeAdd(); Play = MakePlay(); UpdateLayout(State, true); UpdateButtons(); });
 		R->Subscribe<FMCRealmsOnline>(D.OnlinePlayers, [this](const FMCRealmsOnline& O) { Online = O; });
 		R->Subscribe<FString>(D.News, [this, &D](const FString& Link) { D.UpdateUnreadNews(Link); Header->SetNews(D.NewsLink, D.bUnreadNews); });
 	}
-	template <class T> static void Call(TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Work, TFunction<void(T&)> Done) // callRealmsClient :424-436: not only for the open screen
+	template <class T> static void Call(TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Work, TFunction<void(T&)> Done)
 	{
 		MCRealms_Call<T>(MoveTemp(Work), [Done = MoveTemp(Done)](T& V, FMCRealmsFail& F) { if (!F) Done(V); else { UE_LOG(LogMCUnreal, Error, TEXT("REALMS: Failed to execute call to Realms Service: %s"), *F.Error.LogMessage()); } });
 	}
-	void MarkSeen(const FMCRealmsNotification& N) // :407-422
+	void MarkSeen(const FMCRealmsNotification& N)
 	{
 		if (N.bSeen || HandledSeen.Contains(N.Id)) return; Call<bool>([Id = N.Id](FMCRealmsClient& C, FMCRealmsFail& F) { C.NotificationsSeen({ Id }, F); return true; }, [Me = Self(), this, Id = N.Id](bool&) { HandledSeen.Add(Id); });
 	}
-	void Dismiss(const FGuid& Id) // :539-547
+	void Dismiss(const FGuid& Id)
 	{
 		Call<bool>([Id](FMCRealmsClient& C, FMCRealmsFail& F) { C.NotificationsDismiss({ Id }, F); return true; }, [Me = Self(), this, Id](bool&) { Notes.RemoveAll([&Id](const FMCRealmsNotification& N) { return N.bDismissable && N.Id == Id; }); RefreshAll(); });
 	}
-	FRlmScreenPtr InfoPopup(const FMCRealmsNotification& N) // RealmsNotification.InfoPopup.buildScreen
+	FRlmScreenPtr InfoPopup(const FMCRealmsNotification& N)
 	{
 		if (!N.Title.Has()) { UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: Realms info popup had title with no available translation: %s"), *N.Title.Key); return nullptr; } const FRlmScreenPtr Me = Self(); const TFunction<void()> Drop = [Me, this, Id = N.Id] { Dismiss(Id); };
 		const TSharedRef<FRlmPopup> P = MakeShared<FRlmPopup>(Me, Rlm_Lit(N.Title.Text(FString()))); P->Image = N.Image; P->Image.RemoveFromStart(TEXT("minecraft:")); P->Message(Rlm_Lit(N.Message.Text(FString())));
@@ -152,62 +147,62 @@ struct FRlmM_Main : FRlmScreen
 		P->Button(Rlm_T(TEXT("gui.ok")), [Drop](FRlmPopup& B) { B.OnClose(); Drop(); }); P->Closed = Drop; return P;
 	}
 	void RefreshAll() { List->Refresh(); UpdateLayout(); UpdateButtons(); } // refreshListAndLayout
-	void OpenPdp() // openPdpIfNoRealms :444-453
+	void OpenPdp()
 	{
 		if (!bToPdp) return; bToPdp = false; if (!Servers.Num() && Rlm_Screen().Get() == this) Rlm_SetScreen(RlmScr_Pdp(Last, bTrial, [Me = Self(), this] { OpenJoin(); }, [Me = Self()] { Rlm_SetScreen(Me); }));
 	}
-	void OnRenew(const FMCRealmsServerRef& S) // :491-503
+	void OnRenew(const FMCRealmsServerRef& S)
 	{
 		if (!S) return; const FString Url = Rlm_ExtendUrl(S->SubscriptionId, MCAccount().Id, S->bExpiredTrial) + (S->SubscriptionId.IsEmpty() || S->bExpiredTrial ? TEXT("") : TEXT("&ref=expiredRealm")); Rlm_SetScreen(MakeShared<FRlmConfirmLink>([Me = Self(), Url](bool b) { if (b) Rlm_OpenUri(Url); else Rlm_SetScreen(Me); }, Url, true));
 	}
 	void ConfigureClicked(const FMCRealmsServerRef& S) { if (S && S->IsOwn()) Rlm_SetScreen(RlmScr_Configure(Self(), S->Id)); }
 	void LeaveClicked(const FMCRealmsServerRef& S) { if (S && !S->IsOwn()) Rlm_SetScreen(RlmPopup_Info(Self(), Rlm_T(TEXT("mco.configure.world.leave.question.line1")), [Me = Self(), this, S](FRlmPopup&) { LeaveServer(S); })); }
-	void LeaveServer(const FMCRealmsServerRef& S) // :522-537
+	void LeaveServer(const FMCRealmsServerRef& S)
 	{
 		const FRlmScreenPtr Me = Self(); MCRealms_CallVoid([Id = S->Id](FMCRealmsClient& C, FMCRealmsFail& F) { C.UninviteMyself(Id, F); }, [Me](FMCRealmsFail& F) { if (!F) { RlmMain_RefreshServerList(); return; } UE_LOG(LogMCUnreal, Error, TEXT("REALMS: Couldn't configure world: %s"), *F.Error.LogMessage()); if (RlmM_InMenu()) Rlm_SetScreen(RlmScr_Error(F, Me)); }); Rlm_SetScreen(Me);
 	}
-	void OpenJoin() { const FRlmScreenPtr Now = Rlm_Screen(); if (Now) Rlm_SetScreen(RlmScr_JoinWithCode(Now, [Me = Self(), this] { Rlm_SetScreen(Me); Reset(); })); } // openJoinRealmScreen :583
-	void Reset() { if (List) List->SetSelected(nullptr); RlmMain_RefreshServerList(); } // resetScreen :549
+	void OpenJoin() { const FRlmScreenPtr Now = Rlm_Screen(); if (Now) Rlm_SetScreen(RlmScr_JoinWithCode(Now, [Me = Self(), this] { Rlm_SetScreen(Me); Reset(); })); }
+	void Reset() { if (List) List->SetSelected(nullptr); RlmMain_RefreshServerList(); }
 	virtual FString Narration() override { const FString T = MCTextString(Title); return State == EState::Loading ? T + TEXT(". ") + MCLang(TEXT("mco.selectServer.loading")) : State == EState::NoRealms ? T + TEXT(". ") + MCLang(TEXT("mco.selectServer.noRealms")) : T; }
 	virtual void Render(FRlmG& G) override
 	{
-		TipPlayers.Reset(); FRlmScreen::Render(G); if (FMCRealmsClient::Get()->IsLocal()) { const FMCRichText T = Rlm_Lit(TEXT("LOCAL!")); MCGui_Splash(G.L, T, W / 2 - 25, 20, -UE_DOUBLE_PI / 9, 1.5, -8388737, false); } // extractEnvironment :700
-		if (!TipPlayers.Num() || G.bTip) return; int32 TW = 0; for (const TPair<FString, FGuid>& P : TipPlayers) TW = FMath::Max(TW, MCGui_Width(Rlm_Lit(P.Key))); const FMCRichText Head = Rlm_T(TEXT("mco.onlinePlayers")); TW = FMath::Max(TW + 16, MCGui_Width(Head)); const int32 TH = 10 + TipPlayers.Num() * 12 + 2; int32 X0 = 0, Y0 = 0; // ClientActivePlayersTooltip.java
+		TipPlayers.Reset(); FRlmScreen::Render(G); if (FMCRealmsClient::Get()->IsLocal()) { const FMCRichText T = Rlm_Lit(TEXT("LOCAL!")); MCGui_Splash(G.L, T, W / 2 - 25, 20, -UE_DOUBLE_PI / 9, 1.5, -8388737, false); }
+		if (!TipPlayers.Num() || G.bTip) return; int32 TW = 0; for (const TPair<FString, FGuid>& P : TipPlayers) TW = FMath::Max(TW, MCGui_Width(Rlm_Lit(P.Key))); const FMCRichText Head = Rlm_T(TEXT("mco.onlinePlayers")); TW = FMath::Max(TW + 16, MCGui_Width(Head)); const int32 TH = 10 + TipPlayers.Num() * 12 + 2; int32 X0 = 0, Y0 = 0;
 		MCTooltip_PositionDefault(G.GuiW, G.GuiH, G.Mx, G.My, TW, TH, X0, Y0); G.L.Sprite(TEXT("tooltip/background"), X0 - 12, Y0 - 12, TW + 24, TH + 24); G.L.Sprite(TEXT("tooltip/frame"), X0 - 12, Y0 - 12, TW + 24, TH + 24); G.L.String(Head, X0, Y0, -1); Y0 += 12;
 		for (int32 i = 0; i < TipPlayers.Num(); ++i) { const int32 At = Y0 + 2 + i * 12; Rlm_PlayerFace(G, X0 + 2, At, 10, TipPlayers[i].Value); G.L.String(Rlm_Lit(TipPlayers[i].Key), X0 + 14, At + 2, -1); }
 	}
 };
 
-struct FRlmM_Server : FRlmM_Entry // ServerEntry :1171-1314, Entry :805-955
+struct FRlmM_Server : FRlmM_Entry
 {
 	FMCRealmsServerRef S; FRlmM_Tip Tip;
 	FRlmM_Server(FRlmM_Main* InM, FMCRealmsServerRef InS) : FRlmM_Entry(InM), S(InS) { bServer = true; if (!S->IsOwn() && S->NeedsDowngrade()) Tip.Text = Rlm_T(TEXT("mco.snapshot.friendsRealm.downgrade"), { S->ActiveVersion }); }
 	bool New() const { return S->State == EMCRealmsState::Uninitialized; }
-	void Status(FRlmG& G, const TCHAR* Sprite, const FMCRichText& Text) const { const int32 X0 = CRight() - 17, Y0 = CY() + 2; G.L.Sprite(Sprite, X0, Y0, 10, 28); if (List->MouseOver(G.MouseX(), G.MouseY()) && G.MouseX() >= X0 && G.MouseX() <= X0 + 10 && G.MouseY() >= Y0 && G.MouseY() <= Y0 + 28) G.Tip({ Text }); } // :839
-	void StatusLights(FRlmG& G) const // :811
+	void Status(FRlmG& G, const TCHAR* Sprite, const FMCRichText& Text) const { const int32 X0 = CRight() - 17, Y0 = CY() + 2; G.L.Sprite(Sprite, X0, Y0, 10, 28); if (List->MouseOver(G.MouseX(), G.MouseY()) && G.MouseX() >= X0 && G.MouseX() <= X0 + 10 && G.MouseY() >= Y0 && G.MouseY() <= Y0 + 28) G.Tip({ Text }); }
+	void StatusLights(FRlmG& G) const
 	{
 		if (S->bExpired) Status(G, TEXT("realm_status/expired"), Rlm_T(TEXT("mco.selectServer.expired"))); else if (S->State == EMCRealmsState::Closed) Status(G, TEXT("realm_status/closed"), Rlm_T(TEXT("mco.selectServer.closed")));
 		else if (S->IsOwn() && S->DaysLeft < 7) Status(G, TEXT("realm_status/expires_soon"), S->DaysLeft <= 0 ? Rlm_T(TEXT("mco.selectServer.expires.soon")) : S->DaysLeft == 1 ? Rlm_T(TEXT("mco.selectServer.expires.day")) : Rlm_T(TEXT("mco.selectServer.expires.days"), { FString::FromInt(S->DaysLeft) }));
 		else if (S->State == EMCRealmsState::Open) Status(G, TEXT("realm_status/open"), Rlm_T(TEXT("mco.selectServer.open")));
 	}
-	static void Clamped(FRlmG& G, const FString& T, int32 X0, int32 Y0, int32 MaxX, int32 Color) // :896
+	static void Clamped(FRlmG& G, const FString& T, int32 X0, int32 Y0, int32 MaxX, int32 Color)
 	{
 		const int32 Room = MaxX - X0; const FMCRichText R = Rlm_Lit(T); if (MCGui_Width(R) > Room) G.L.String(Rlm_Lit(MCTextString(MCGui_Head(R, Room - MCGui_Width(Rlm_Lit(TEXT("... "))))) + TEXT("...")), X0, Y0, Color); else G.L.String(R, X0, Y0, Color);
 	}
-	bool Players(FRlmG& G) const // extractOnlinePlayers :1216
+	bool Players(FRlmG& G) const
 	{
 		const TArray<FGuid>* P = M->Online.Find(S->Id); const int32 N = P ? P->Num() : 0; if (N <= 0) return false; const int32 End = CRight() - 21, Y0 = CBottom() - 11, From = End - (9 * N + 3 * (N - 1)); for (int32 i = 0; i < N; ++i) Rlm_PlayerFace(G, From + 12 * i, Y0, 9, (*P)[i]);
 		if (G.MouseX() < From || G.MouseX() > End || G.MouseY() < Y0 || G.MouseY() > Y0 + 9) return false; for (const FGuid& Id : *P) { const FMCRealmsPlayer* K = S->Players.FindByPredicate([&Id](const FMCRealmsPlayer& Q) { return Q.Id == Id; }); FMCProfile Pr; Pr.Id = Id; Pr.bId = true; const FString Looked = MCSkin_ProfileName(Pr); M->TipPlayers.Emplace(!Looked.IsEmpty() ? Looked : K ? K->Name : FString(), Id); } return true;
 	}
-	virtual void Draw(FRlmG& G, bool bHovered) override // extractContent :1190
+	virtual void Draw(FRlmG& G, bool bHovered) override
 	{
 		if (New()) { G.L.Sprite(TEXT("icon/new_realm"), CX() - 5, CYMid() - 10, 40, 20); G.L.String(Rlm_T(TEXT("mco.selectServer.uninitialized")), CX() + 38, CYMid() - 4, -8388737); return; }
 		Rlm_PlayerFace(G, CX(), CY(), 32, S->OwnerId); const int32 TX = CX() + 38, Y1 = CY() + 1, Y2 = Y1 + 11, Y3 = Y1 + 22; const FMCRichText V = Rlm_VersionText(S->ActiveVersion, S->IsCompatible()); const int32 VX = CRight() - MCGui_Width(V) - 20;
 		if (S->bName) Clamped(G, S->Name, TX, Y1, VX, -1); if (V.Num() && !S->IsMinigame()) G.L.String(V, VX, Y1, -8355712);
-		if (S->IsMinigame() && !S->MinigameName.IsEmpty()) G.L.String(Rlm_Color(MCNarrate_Rich(TEXT("mco.selectServer.minigameName"), { Rlm_Color(Rlm_Lit(S->MinigameName), 0xAAAAAA) }), -171), TX, Y2, -1); // extractSecondLine :863
+		if (S->IsMinigame() && !S->MinigameName.IsEmpty()) G.L.String(Rlm_Color(MCNarrate_Rich(TEXT("mco.selectServer.minigameName"), { Rlm_Color(Rlm_Lit(S->MinigameName), 0xAAAAAA) }), -171), TX, Y2, -1);
 		else
 		{
-			int32 GX = CX(); if (S->GameMode >= 0 && S->GameMode < 4) { const FMCRichText T = Rlm_GameModeText(S->GameMode, S->bHardcore); GX = CRight() - MCGui_Width(T) - 20; G.L.String(T, GX, Y2, -8355712); } if (S->bHardcore) { GX -= 10; G.L.Sprite(TEXT("hud/heart/hardcore_full"), GX, Y2, 8, 8); } Clamped(G, S->Motd, TX, Y2, GX, -8355712); // extractGameMode :918
+			int32 GX = CX(); if (S->GameMode >= 0 && S->GameMode < 4) { const FMCRichText T = Rlm_GameModeText(S->GameMode, S->bHardcore); GX = CRight() - MCGui_Width(T) - 20; G.L.String(T, GX, Y2, -8355712); } if (S->bHardcore) { GX -= 10; G.L.Sprite(TEXT("hud/heart/hardcore_full"), GX, Y2, 8, 8); } Clamped(G, S->Motd, TX, Y2, GX, -8355712);
 		}
 		if (!S->IsOwn()) G.L.String(Rlm_Lit(S->Owner), TX, Y3, -8355712); else if (S->bExpired) G.L.String(Rlm_T(S->bExpiredTrial ? TEXT("mco.selectServer.expiredTrial") : TEXT("mco.selectServer.expiredList")), TX, Y3, -2142128);
 		StatusLights(G); if (!Players(G)) Tip.Refresh(G, bHovered, IsFocused(), { CX(), CY(), CW(), CH() });
@@ -219,7 +214,7 @@ struct FRlmM_Server : FRlmM_Entry // ServerEntry :1171-1314, Entry :805-955
 };
 
 struct FRlmM_LinkButton : FRlmButton { TFunction<bool()> Lit; using FRlmButton::FRlmButton; virtual void Contents(FRlmG& G) override { G.L.Sprite(MCButtonSprite(bActive, Highlighted() || (Lit && Lit())), GetX(), GetY(), GetW(), GetH()); MCScrollingLabelOverContents(G.L, Label(), GetX(), GetY(), GetW(), GetH(), 2, G.Now); } }; // setOverrideRenderHighlightedSprite
-struct FRlmM_Note : FRlmM_Entry // NotificationMessageEntry :963-1063
+struct FRlmM_Note : FRlmM_Entry
 {
 	TSharedRef<FRlmGrid> Grid = MakeShared<FRlmGrid>(); TSharedPtr<FRlmFrame> Frame; TSharedPtr<FRlmText> Text; TSharedPtr<FRlmButton> Cross; TSharedPtr<FRlmM_LinkButton> Open; TArray<TSharedRef<FRlmWidget>> All; int32 LastW = -1;
 	FRlmM_Note(FRlmM_Main* InM, int32 TextH, const FString& T, const FMCRealmsNotification& N) : FRlmM_Entry(InM)
@@ -235,7 +230,7 @@ struct FRlmM_Note : FRlmM_Entry // NotificationMessageEntry :963-1063
 };
 
 void FRlmM_List::SetSelected(FRlmEntryPtr E) { FRlmList::SetSelected(E); M->UpdateButtons(); }
-void FRlmM_List::Refresh() // refreshEntries :1115
+void FRlmM_List::Refresh()
 {
 	const TSharedPtr<FRlmM_Entry> Was = StaticCastSharedPtr<FRlmM_Entry>(Selected); ClearEntries();
 	for (const FMCRealmsNotification& N : M->Notes) if (N.Kind == FMCRealmsNotification::EKind::VisitUrl) { const FString T = N.Message.Text(MCLang(TEXT("mco.notification.visitUrl.message.default"))); const int32 TH = FRlmLines::Make(Rlm_Lit(T), RowW() - 80).Lines.Num() * 9; const TSharedRef<FRlmM_Note> E = MakeShared<FRlmM_Note>(M, TH, T, N); AddEntry(E, 38 + TH); if (Was && !Was->bServer && Was->Message == T) SetSelected(E); M->MarkSeen(N); break; }
@@ -248,9 +243,8 @@ FRlmScreenPtr RlmScr_Main() { return RlmM_NewMain(false); }
 void RlmMain_ResetScreen(const FRlmScreenPtr& Main) { if (Main && GRlmMMains.ContainsByPredicate([&Main](const TWeakPtr<FRlmNode>& K) { return K.Pin() == Main; })) static_cast<FRlmM_Main*>(Main.Get())->Reset(); }
 void RlmMain_RefreshPendingInvites() { FMCRealmsData::Get().PendingInvites.Reset(); }
 void RlmMain_RefreshServerList() { FMCRealmsData::Get().ServerList.Reset(); }
-void RlmMain_Play(FMCRealmsServerRef Server, FRlmScreenPtr Cancel, bool) { if (Server) Rlm_SetScreen(RlmScr_LongTask(Cancel, { RlmTask_ServerDetails(Cancel, Server) })); } // play :597
+void RlmMain_Play(FMCRealmsServerRef Server, FRlmScreenPtr Cancel, bool) { if (Server) Rlm_SetScreen(RlmScr_LongTask(Cancel, { RlmTask_ServerDetails(Cancel, Server) })); }
 
-// ================================ RealmsConfigureWorldScreen.java ================================
 struct FRlmM_Configure; static TArray<TWeakPtr<FRlmNode>> GRlmMConfigures;
 struct FRlmM_Configure : FRlmConfigure
 {
@@ -259,7 +253,7 @@ struct FRlmM_Configure : FRlmConfigure
 	static TSharedRef<FRlmM_Configure> Make(FRlmScreenPtr Main, int64 Id) { const TSharedRef<FRlmM_Configure> S = MakeShared<FRlmM_Configure>(); S->LastScreen = Main; S->ServerId = Id; S->Layout = MakeShared<FRlmFrameLayout>(&S.Get()); GRlmMConfigures.RemoveAll([](const TWeakPtr<FRlmNode>& K) { return !K.IsValid(); }); GRlmMConfigures.Add(S); return S; }
 
 	FRlmConfigTab* RealTab(const FRlmTabPtr& T) const { for (const TSharedPtr<FRlmConfigTab>& R : Real) if (T && R == T) return R.Get(); return nullptr; }
-	virtual void Init() override // :85-127
+	virtual void Init() override
 	{
 		if (!Server) FetchServerData(ServerId); if (!bRegions) FetchRegions(); if (!bSub) FetchSubscription(); if (!bTier) FetchTier(); Layout->Clear(); Real.Reset(); Tabs.Current = nullptr;
 		Tabs.AddWidget = [this](const TSharedRef<FRlmWidget>& N) { Add(N); }; Tabs.RemoveWidget = [this](const TSharedRef<FRlmWidget>& N) { Remove(N); }; Tabs.OnSelected = [this](FRlmTabPtr T) { if (FRlmConfigTab* R = RealTab(T)) if (Server) R->OnSelected(Server); }; Tabs.OnDeselected = [this](FRlmTabPtr T) { if (FRlmConfigTab* R = RealTab(T)) if (Server) R->OnDeselected(Server); };
@@ -269,15 +263,15 @@ struct FRlmM_Configure : FRlmConfigure
 	}
 	static FMCRichText TabTitle(int32 i) { static const TCHAR* const K[] = { TEXT("mco.configure.worlds.title"), TEXT("mco.configure.world.players.title"), TEXT("mco.configure.world.subscription.tab"), TEXT("mco.configure.world.settings.title") }; return Rlm_T(K[i]); }
 	virtual int32 ContentHeight() const override { return Layout->ContentH(); } virtual int32 HeaderHeight() const override { return Layout->HeaderH; }
-	virtual void Reposition() override { if (!Bar) return; Bar->ArrangeBar(W); const FRlmRect B = Bar->Rect(); const int32 Top = B.Y + B.H; Tabs.SetArea({ 0, Top, W, H - Layout->FooterH - Top }); Layout->HeaderH = Top; Layout->Arrange(); } // :158
+	virtual void Reposition() override { if (!Bar) return; Bar->ArrangeBar(W); const FRlmRect B = Bar->Rect(); const int32 Top = B.Y + B.H; Tabs.SetArea({ 0, Top, W, H - Layout->FooterH - Top }); Layout->HeaderH = Top; Layout->Arrange(); }
 	void UpdateButtons() { if (!Server || !Play) return; Play->bActive = Server->PlayActive(); if (!Play->bActive && Server->State == EMCRealmsState::Closed) Play->Tooltip = Rlm_T(TEXT("mco.play.button.realm.closed")); }
 	virtual void Render(FRlmG& G) override { FRlmScreen::Render(G); G.L.Texture(TEXT("textures/gui/footer_separator.png"), 0, H - Layout->FooterH - 2, 0, 0, W, 2, 32, 2); }
 	virtual bool KeyPressed(const FRlmKey& K) override { const FRlmPtr Me = AsShared(); const TSharedPtr<FRlmTabBar> B = Bar; return (B && B->KeyPressed(K)) || FRlmScreen::KeyPressed(K); }
-	virtual void Background(FRlmG& G) override { MCPanorama_Draw(G.L, W, H); G.L.Blur(W, H); const int32 T = Layout->HeaderH; G.L.Texture(TEXT("textures/gui/tab_header_background.png"), 0, 0, 0, 0, W, T, 16, 16); G.L.Texture(TEXT("textures/gui/menu_background.png"), 0, T, 0, 0, W, H, 32, 32); } // extractMenuBackground :190
-	virtual void OnClose() override { const FRlmPtr Me = AsShared(); if (FRlmConfigTab* T = RealTab(Tabs.Current)) if (Server) T->OnDeselected(Server); Rlm_SetScreen(LastScreen); if (bChanged) RlmMain_ResetScreen(LastScreen); } // :196
+	virtual void Background(FRlmG& G) override { MCPanorama_Draw(G.L, W, H); G.L.Blur(W, H); const int32 T = Layout->HeaderH; G.L.Texture(TEXT("textures/gui/tab_header_background.png"), 0, 0, 0, 0, W, T, 16, 16); G.L.Texture(TEXT("textures/gui/menu_background.png"), 0, T, 0, 0, W, H, 32, 32); }
+	virtual void OnClose() override { const FRlmPtr Me = AsShared(); if (FRlmConfigTab* T = RealTab(Tabs.Current)) if (Server) T->OnDeselected(Server); Rlm_SetScreen(LastScreen); if (bChanged) RlmMain_ResetScreen(LastScreen); }
 	void DropTabs() { Real.Reset(); Tabs.Current = nullptr; Bar = nullptr; ClearFocus(); ClearWidgets(); bInit = false; } // nobody can come back to this screen: its tabs hold it and it holds them
 
-	template <class T> void Fetch(const TCHAR* What, TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Work, TFunction<void(T&)> Done, bool bOnlyHere = false) // RealmsUtil.supplyAsync + openScreenAndLogOnFailure
+	template <class T> void Fetch(const TCHAR* What, TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Work, TFunction<void(T&)> Done, bool bOnlyHere = false)
 	{
 		MCRealms_Call<T>(MoveTemp(Work), [Me = Self(), this, What, bOnlyHere, Done = MoveTemp(Done)](T& V, FMCRealmsFail& F) { if (!F) { Done(V); return; } UE_LOG(LogMCUnreal, Error, TEXT("REALMS: %s: %s"), What, *F.Error.LogMessage()); if (RlmM_InMenu() && (!bOnlyHere || RlmMain_AsConfigure(Rlm_Screen()))) Rlm_SetScreen(RlmScr_Error(F, LastScreen)); });
 	}
@@ -285,7 +279,7 @@ struct FRlmM_Configure : FRlmConfigure
 	virtual void FetchServerData(int64 Realm) override { Fetch<FMCRealmsServerRef>(TEXT("Couldn't get own world"), [Realm](FMCRealmsClient& C, FMCRealmsFail& F) { return C.GetOwnRealm(Realm, F); }, [this](FMCRealmsServerRef& S) { Server = S; Fetched(); }); }
 	void FetchSubscription() { Fetch<FMCRealmsSubscription>(TEXT("Couldn't get subscription"), [Id = ServerId](FMCRealmsClient& C, FMCRealmsFail& F) { return C.SubscriptionFor(Id, F); }, [this](FMCRealmsSubscription& S) { Sub = S; bSub = true; Fetched(); }, true); }
 	void FetchTier() { Fetch<FMCRealmsTier>(TEXT("Couldn't get Realm tier configuration"), [Id = ServerId](FMCRealmsClient& C, FMCRealmsFail& F) { return C.GetTier(Id, F); }, [this](FMCRealmsTier& T) { Tier = T; bTier = true; Fetched(); }); }
-	void Fetched() // onRealmsDataFetched :252-294
+	void Fetched()
 	{
 		if (!Server || !bRegions || !bSub || !bTier) return; const FRlmConfigureRef Me = StaticCastSharedRef<FRlmConfigure>(AsShared()); TArray<FMCRealmsRegionData> Quality; for (const FMCRealmsRegionData& R : Regions) if (R.Region && FCString::Strcmp(R.Region->Name, TEXT("INVALID_REGION")) != 0) { FMCRealmsRegionData* Had = Quality.FindByPredicate([&R](const FMCRealmsRegionData& Q) { return Q.Region == R.Region; }); if (Had) Had->Quality = R.Quality; else Quality.Add(R); }
 		const int32 At = Bar ? Bar->CurrentIndex() : -1; if (Bar) Remove(Bar); TArray<TSharedPtr<FRlmConfigTab>> New; New.Add(RlmTab_Worlds(Me, Server)); New.Add(RlmTab_Players(Me, Server)); New.Add(RlmTab_Subscription(Me, Server, Sub)); New.Add(RlmTab_Settings(Me, Server, &Tier, Quality));
@@ -293,14 +287,14 @@ struct FRlmM_Configure : FRlmConfigure
 		Bar->Buttons[3]->bActive = !Server->bExpired; Bar->Buttons[3]->Tooltip = Server->bExpired ? Rlm_T(TEXT("mco.configure.world.settings.expired")) : FMCRichText(); UpdateButtons(); Reposition();
 	}
 
-	virtual void SaveSlotSettings(const FMCRealmsSlot& In) override // :296-321; the request is made while the game waits, as in Java
+	virtual void SaveSlotSettings(const FMCRealmsSlot& In) override
 	{
 		const FRlmScreenPtr Me = Self(); FMCRealmsSlot New = In; const FMCRealmsSlot Old = Server->Slot(Server->ActiveSlot); New.Options.TemplateId = Old.Options.TemplateId; New.Options.TemplateImage = Old.Options.TemplateImage; New.Options.bTemplateImage = Old.Options.bTemplateImage; FMCRealmsFail F;
 		if (Server->ActiveSlot != New.SlotId) F.Set(FMCRealmsError::Custom(500, TEXT("mco.errorMessage.realmsService.configurationError"))); else FMCRealmsClient::Get()->UpdateSlot(Server->Id, New.SlotId, New.Options, New.Settings, F);
 		if (F) { UE_LOG(LogMCUnreal, Error, TEXT("REALMS: Couldn't save slot settings: %s"), *F.Error.LogMessage()); Rlm_SetScreen(RlmScr_Error(F, Me)); return; }
 		Server->Slots.Add(Server->ActiveSlot, New); if (New.Options.GameMode != Old.Options.GameMode || New.IsHardcore() != Old.IsHardcore()) RlmMain_RefreshServerList(); StateChanged(); Rlm_SetScreen(Me);
 	}
-	virtual bool SaveSettings(const FString& Name, const FString& Desc, const FMCRealmsRegionPref& Pref, const int32* RenderDistance, const int32* SimulationDistance) override // :323-378
+	virtual bool SaveSettings(const FString& Name, const FString& Desc, const FMCRealmsRegionPref& Pref, const int32* RenderDistance, const int32* SimulationDistance) override
 	{
 		const FRlmScreenPtr Me = Self(); const FString D = Desc.TrimStartAndEnd().IsEmpty() ? FString() : Desc, N = Name.TrimStartAndEnd().IsEmpty() ? FString() : Name; FMCRealmsRegionPref P = Pref; if (P.Preference != 2) P.Region = nullptr;
 		const bool bConfig = !Server->bName || !N.Equals(Server->Name, ESearchCase::CaseSensitive) || !D.Equals(Server->Motd, ESearchCase::CaseSensitive) || !(P == Server->RegionPref); if (!bConfig && !RenderDistance && !SimulationDistance) return true;
@@ -311,8 +305,8 @@ struct FRlmM_Configure : FRlmConfigure
 	}
 	virtual void OpenTheWorld(bool bJoin) override { const FRlmScreenPtr Known = NewScreenWithKnownData(Server); Rlm_SetScreen(RlmScr_LongTask(NewScreen(), { RlmTask_Open(Server, Known, bJoin) })); }
 	virtual void CloseTheWorld() override { const FRlmScreenPtr Known = NewScreenWithKnownData(Server); Rlm_SetScreen(RlmScr_LongTask(NewScreen(), { RlmTask_Close(Server, Known) })); }
-	virtual void StateChanged() override { bChanged = true; const TArray<TSharedPtr<FRlmConfigTab>> A = Real; for (const TSharedPtr<FRlmConfigTab>& T : A) T->UpdateData(Server); } // :392
-	virtual bool InvitePlayer(int64 Realm, const FString& Name) override // :403; RealmsInviteScreen calls it on a worker thread, so what it changes is posted and is done before the caller's own answer
+	virtual void StateChanged() override { bChanged = true; const TArray<TSharedPtr<FRlmConfigTab>> A = Real; for (const TSharedPtr<FRlmConfigTab>& T : A) T->UpdateData(Server); }
+	virtual bool InvitePlayer(int64 Realm, const FString& Name) override
 	{
 		FMCRealmsFail F; const TArray<FMCRealmsPlayer> Players = Client->Invite(Realm, Name, F); FMCRealmsServerRef Fresh; if (!F && !Server) Fresh = Client->GetOwnRealm(Realm, F); if (F) { UE_LOG(LogMCUnreal, Error, TEXT("REALMS: Couldn't invite user: %s"), *F.Error.LogMessage()); return false; }
 		const TFunction<void()> Set = [Me = Self(), this, Players, Fresh] { if (Server) Server->Players = Players; else Server = Fresh; StateChanged(); }; if (IsInGameThread()) Set(); else MCRealms_Post([Set] { Set(); }); return true;
@@ -323,9 +317,8 @@ struct FRlmM_Configure : FRlmConfigure
 FRlmConfigureRef RlmScr_Configure(FRlmScreenPtr Main, int64 ServerId) { return FRlmM_Configure::Make(Main, ServerId); }
 FRlmConfigure* RlmMain_AsConfigure(const FRlmScreenPtr& S) { return S && GRlmMConfigures.ContainsByPredicate([&S](const TWeakPtr<FRlmNode>& K) { return K.Pin() == S; }) ? static_cast<FRlmConfigure*>(S.Get()) : nullptr; }
 
-// ================================ RealmsNotificationsScreen.java ================================
 static struct FRlmM_Icons { TSharedPtr<FMCRealmsAvailability> Valid; TSharedPtr<FMCRealmsSubscriptionSet> Data; int32 Config = 0, Invites = 0; bool bNew = true, bTrial = false, bNews = false, bUnseen = false; int64 DrawnAt = -10, TickedAt = -1; } GRlmMIcons; static int64 GRlmMTick = 0; // Config: 0 none, 1 onlyNotifications, 2 showAll
-static void RlmM_IconsTick(bool bAppeared) // added, init, tick :62-98
+static void RlmM_IconsTick(bool bAppeared)
 {
 	FRlmM_Icons& I = GRlmMIcons; FMCRealmsData& D = FMCRealmsData::Get(); if (I.bNew) { I.bNew = false; I.Valid = MCRealmsAvailability_Get(); I.Data = nullptr; I.Config = 0; I.Invites = 0; } if (bAppeared) { D.Notifications.Reset(); if (I.Data) I.Data->ForceUpdate(); }
 	const int32 Want = !I.Valid->bDone || I.Valid->Type != FMCRealmsAvailability::EType::Success ? 0 : GMCOptions.Get(TEXT("realmsNotifications")) != 0 ? 2 : 1;
@@ -336,7 +329,7 @@ static void RlmM_IconsTick(bool bAppeared) // added, init, tick :62-98
 	}
 	if (const TSharedPtr<FMCRealmsSubscriptionSet> S = I.Data) S->Tick();
 }
-void MCRealms_DrawTitleIcons(FMCGuiList& L, int32 GuiW, int32 GuiH, double) // extractIcons :120-147
+void MCRealms_DrawTitleIcons(FMCGuiList& L, int32 GuiW, int32 GuiH, double)
 {
 	FRlmM_Icons& I = GRlmMIcons; const bool bAppeared = GRlmMTick - I.DrawnAt > 4; I.DrawnAt = GRlmMTick; if (I.TickedAt != GRlmMTick || bAppeared) { I.TickedAt = GRlmMTick; RlmM_IconsTick(bAppeared); } if (!I.Valid || !I.Valid->bDone || I.Valid->Type != FMCRealmsAvailability::EType::Success) return;
 	const int32 Y = GuiH / 4 + 98; int32 R = GuiW / 2 + 97; if (I.bUnseen) { L.Sprite(TEXT("icon/unseen_notification"), R - 12, Y + 3, 10, 10); R -= 16; } if (I.Config != 2) return;
@@ -344,7 +337,7 @@ void MCRealms_DrawTitleIcons(FMCGuiList& L, int32 GuiW, int32 GuiH, double) // e
 }
 
 // ================================ MCRealms.h ================================
-static FRlmMouse GRlmMDown; static bool GRlmMHeld = false; static double GRlmMAnchorX = 0, GRlmMAnchorY = 0, GRlmMX = 0, GRlmMY = 0; // Minecraft.setLastInputType, MouseHandler.hasMovedAwayFromInputTypeAnchor
+static FRlmMouse GRlmMDown; static bool GRlmMHeld = false; static double GRlmMAnchorX = 0, GRlmMAnchorY = 0, GRlmMX = 0, GRlmMY = 0;
 static void RlmM_Input(bool bKeys) { Rlm_SetKeyboard(bKeys); GRlmMAnchorX = GRlmMX; GRlmMAnchorY = GRlmMY; }
 void MCRealms_Open() { Rlm_SetScreen(RlmM_NewMain(true)); }
 bool MCRealms_IsOpen()
@@ -358,7 +351,7 @@ void MCRealms_Draw(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, int32 My, do
 }
 bool MCRealms_Click(int32 Mx, int32 My, int32 Button)
 {
-	const FRlmScreenPtr S = Rlm_Screen(); if (!S) return false; GRlmMX = Mx; GRlmMY = My; RlmM_Input(false); static double LastMs = 0; static int32 LastButton = -1; static TWeakPtr<FRlmNode> LastOn; const double Ms = MCRealms_NowMs(); const bool bDouble = LastButton == Button && LastOn.Pin() == S && Ms - LastMs < 250; LastMs = Ms; LastButton = Button; LastOn = S; // MouseHandler.java:98-105
+	const FRlmScreenPtr S = Rlm_Screen(); if (!S) return false; GRlmMX = Mx; GRlmMY = My; RlmM_Input(false); static double LastMs = 0; static int32 LastButton = -1; static TWeakPtr<FRlmNode> LastOn; const double Ms = MCRealms_NowMs(); const bool bDouble = LastButton == Button && LastOn.Pin() == S && Ms - LastMs < 250; LastMs = Ms; LastButton = Button; LastOn = S;
 	GRlmMDown = { (double)Mx, (double)My, Button, FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsShiftDown() }; GRlmMHeld = true; S->MouseClicked(GRlmMDown, bDouble); MCNarrate_Input(EMCNarrationTrigger::Mouse); return true;
 }
 void MCRealms_Release(int32 Mx, int32 My) { if (!GRlmMHeld) return; GRlmMHeld = false; GRlmMDown.X = Mx; GRlmMDown.Y = My; if (const FRlmScreenPtr S = Rlm_Screen()) S->MouseReleased(GRlmMDown); }
@@ -369,7 +362,7 @@ void MCRealms_Drag(double Mx, double My, double DX, double DY)
 }
 void MCRealms_Key(int32 Vk, bool bShift, bool bCtrl)
 {
-	const FRlmScreenPtr S = Rlm_Screen(); if (!S) return; const FRlmKey K{ Vk, bShift, bCtrl }; if (Vk == 9 || (!S->CapturesInput() && (K.Selection() || (Vk >= 1073741903 && Vk <= 1073741906)))) RlmM_Input(true); S->KeyPressed(K); MCNarrate_Input(EMCNarrationTrigger::Keyboard); // KeyboardHandler.java:478-490
+	const FRlmScreenPtr S = Rlm_Screen(); if (!S) return; const FRlmKey K{ Vk, bShift, bCtrl }; if (Vk == 9 || (!S->CapturesInput() && (K.Selection() || (Vk >= 1073741903 && Vk <= 1073741906)))) RlmM_Input(true); S->KeyPressed(K); MCNarrate_Input(EMCNarrationTrigger::Keyboard);
 }
 void MCRealms_Char(TCHAR C) { if (const FRlmScreenPtr S = Rlm_Screen()) S->CharTyped(C); }
 void MCRealms_Tick()
@@ -380,9 +373,9 @@ void MCRealms_Tick()
 }
 void MCRealms_Close() { Rlm_SetScreen(nullptr); }
 
-void MCRealms_QuickPlay(const FString& RealmId) // QuickPlay.joinRealmsWorld :110-134
+void MCRealms_QuickPlay(const FString& RealmId)
 {
-	GMCMenuScreen = EMCMenuScreen::Title; static const TCHAR* const Title = TEXT("quickplay.error.title"); FString Digits = RealmId; if (Digits.StartsWith(TEXT("-")) || Digits.StartsWith(TEXT("+"))) Digits.RightChopInline(1); bool bGood = Digits.Len() > 0 && Digits.Len() <= 19; for (const TCHAR C : Digits) bGood &= C >= '0' && C <= '9'; if (bGood && Digits.Len() == 19) bGood = Digits <= TEXT("9223372036854775807"); // Long.parseLong
+	GMCMenuScreen = EMCMenuScreen::Title; static const TCHAR* const Title = TEXT("quickplay.error.title"); FString Digits = RealmId; if (Digits.StartsWith(TEXT("-")) || Digits.StartsWith(TEXT("+"))) Digits.RightChopInline(1); bool bGood = Digits.Len() > 0 && Digits.Len() <= 19; for (const TCHAR C : Digits) bGood &= C >= '0' && C <= '9'; if (bGood && Digits.Len() == 19) bGood = Digits <= TEXT("9223372036854775807");
 	if (!bGood) { RlmJoin_Failed(Title, TEXT("quickplay.error.invalid_identifier"), TEXT("gui.toRealms"), RlmScr_Main()); return; } const int64 Id = FCString::Atoi64(*RealmId);
 	MCRealms_Call<TArray<FMCRealmsServerRef>>([](FMCRealmsClient& C, FMCRealmsFail& F) { return C.ListRealms(F); }, [Id](TArray<FMCRealmsServerRef>& All, FMCRealmsFail& F)
 	{

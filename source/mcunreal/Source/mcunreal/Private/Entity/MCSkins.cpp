@@ -58,7 +58,7 @@ namespace
 		if (!b) { UE_LOG(LogMCUnreal, Warning, TEXT("SKIN: unusable picture %s (%dx%d)"), *Name, I.W, I.H); return; } SetPicture(Name, I); UE_LOG(LogMCUnreal, Log, TEXT("SKIN: %s ready, %dx%d"), *Name, I.W, I.H); MCSkin_GuiChanged();
 	}
 
-	EState Texture(const FString& Url, const TCHAR* Kind, FString& OutName) // SkinManager.TextureCache.getOrLoad
+	EState Texture(const FString& Url, const TCHAR* Kind, FString& OutName)
 	{
 		FString Id; if (!Url.Split(TEXT("textures.minecraft.net/texture/"), &OutName, &Id) || (OutName != TEXT("https://") && OutName != TEXT("http://")) || Id.IsEmpty() || Id.Len() > 128) { OutName.Reset(); return Failed; } for (const TCHAR C : Id) if (!FChar::IsAlnum(C) && C != TEXT('_') && C != TEXT('-')) { OutName.Reset(); return Failed; } // the only allowed address (discovery: getTexture.validUris)
 		const FString Hash = FSHA1::HashBuffer(TCHAR_TO_ANSI(*Id), Id.Len()).ToString().ToLower(); OutName = FString::Printf(TEXT("mob/skins/%s/%s"), Kind, *Hash); if (const FTex* T = GTex.Find(OutName)) return T->State;
@@ -82,7 +82,7 @@ namespace
 		return P;
 	}
 
-	bool Real(const FGuid& Id, const FString& Value, const FString& Signature, bool bRequireSecure, FMCSkin& Out) // SkinManager.registerTextures: false while anything is missing
+	bool Real(const FGuid& Id, const FString& Value, const FString& Signature, bool bRequireSecure, FMCSkin& Out)
 	{
 		if (Value.IsEmpty()) return false; const TSharedPtr<FPacked> P = Unpack(Value, Signature); if (!P->bChecked || (bRequireSecure && !P->bSecure)) return false;
 		FMCSkin S; bool bReady = true; const auto Need = [&bReady](const FString& Url, const TCHAR* Kind, FString& Name) { if (!Url.IsEmpty()) bReady &= Texture(Url, Kind, Name) == Ready; };
@@ -96,7 +96,7 @@ namespace
 		FMD5 M; const FTCHARToUTF8 U(*(TEXT("OfflinePlayer:") + Name)); M.Update((const uint8*)U.Get(), U.Length()); uint8 D[16]; M.Final(D); D[6] = (D[6] & 0x0F) | 0x30; D[8] = (D[8] & 0x3F) | 0x80; const auto W = [&D](int32 i) { return (uint32)D[i] << 24 | (uint32)D[i + 1] << 16 | (uint32)D[i + 2] << 8 | D[i + 3]; }; return FGuid(W(0), W(4), W(8), W(12));
 	}
 
-	TSharedPtr<FLookup> Resolve(const FMCProfile& P) // ProfileResolver.fetchByNameOrId
+	TSharedPtr<FLookup> Resolve(const FMCProfile& P)
 	{
 		const FString Key = P.bName ? P.Name.ToLower() : P.Id.ToString(EGuidFormats::Digits).ToLower(); if (const TSharedPtr<FLookup>* L = GLookups.Find(Key)) return *L; const TSharedPtr<FLookup> L = MakeShared<FLookup>(); GLookups.Add(Key, L);
 		bool bGood = !P.bName || (P.Name.Len() > 0 && P.Name.Len() <= 16); if (P.bName) for (const TCHAR C : P.Name) bGood &= FChar::IsAlnum(C) || C == TEXT('_'); if (!bGood || GLookups.Num() > 500) { L->State = Failed; return L; }
@@ -135,14 +135,14 @@ bool FMCProfile::Read(const FNbtTag& T)
 
 FMCSkin MCSkin_OfPlayer(const FGuid& Id)
 {
-	FMCSkin S; const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id); if (!E) E = GMCHud.Tab.Seen.Find(Id); /* AbstractClientPlayer.getPlayerInfo keeps the info it once had: plugins take their figures out of the list right after they appear */ if (E && !E->SkinTexture.IsEmpty() && Real(Id, E->SkinTexture, E->SkinSignature, !(GMCGameScreens.Conn && GMCGameScreens.Conn->GetProfileId() == Id), S)) return S; return Default(Id); // requireSecure = !isLocalPlayer (PlayerInfo.java:31-35)
+	FMCSkin S; const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id); if (!E) E = GMCHud.Tab.Seen.Find(Id); if (E && !E->SkinTexture.IsEmpty() && Real(Id, E->SkinTexture, E->SkinSignature, !(GMCGameScreens.Conn && GMCGameScreens.Conn->GetProfileId() == Id), S)) return S; return Default(Id);
 }
 
 FMCSkin MCSkin_OfProfile(const FMCProfile& P)
 {
 	const FMCProfile* U = &P; TSharedPtr<FLookup> L; if (P.Dynamic()) { L = Resolve(P); if (L->State == Ready) U = &L->Found; }
 	FMCSkin S; if (!Real(U->ProfileId(), U->Textures, U->Signature, false, S)) S = Default(P.ProfileId());
-	if (!P.Body.IsEmpty()) S.Body = PatchName(P.Body); if (!P.Cape.IsEmpty()) S.Cape = PatchName(P.Cape); if (!P.Elytra.IsEmpty()) S.Elytra = PatchName(P.Elytra); if (P.Model >= 0) S.bSlim = P.Model == 1; return S; // PlayerSkin.with(patch)
+	if (!P.Body.IsEmpty()) S.Body = PatchName(P.Body); if (!P.Cape.IsEmpty()) S.Cape = PatchName(P.Cape); if (!P.Elytra.IsEmpty()) S.Elytra = PatchName(P.Elytra); if (P.Model >= 0) S.bSlim = P.Model == 1; return S;
 }
 
 FString MCSkin_ProfileName(const FMCProfile& P) { if (P.Dynamic()) { const TSharedPtr<FLookup> L = Resolve(P); if (L->State == Ready) return L->Found.Name; } return P.Name; }

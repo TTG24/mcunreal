@@ -15,14 +15,14 @@ struct FRlmNode; struct FRlmWidget; struct FRlmScreen; struct FRlmList;
 using FRlmPtr = TSharedPtr<FRlmNode>; using FRlmScreenPtr = TSharedPtr<FRlmScreen>;
 
 // ---- texts ----
-inline FMCRichText Rlm_Lit(const FString& S) { return MCPlainText(S); }                                                    // Component.literal
-inline FMCRichText Rlm_T(const TCHAR* Key, const TArray<FString>& Args = {}) { return MCPlainText(MCRealms_Text(Key, Args)); } // Component.translatable
+inline FMCRichText Rlm_Lit(const FString& S) { return MCPlainText(S); }
+inline FMCRichText Rlm_T(const TCHAR* Key, const TArray<FString>& Args = {}) { return MCPlainText(MCRealms_Text(Key, Args)); }
 inline FMCRichText Rlm_Color(FMCRichText T, int32 Rgb) { for (FMCTextRun& R : T) if (!R.bHasColor) { R.bHasColor = true; R.Color = Rgb & 0xFFFFFF; } return T; }
 inline FMCRichText Rlm_Bold(FMCRichText T) { for (FMCTextRun& R : T) R.bBold = true; return T; }
 inline FMCRichText Rlm_Underline(FMCRichText T) { for (FMCTextRun& R : T) R.bUnderlined = true; return T; }
 inline FMCRichText Rlm_Add(FMCRichText A, const FMCRichText& B) { A.Append(B); return A; }
-FMCRichText Rlm_Clip(const FMCRichText& T, int32 MaxWidth);   // ComponentRenderUtils.clipText
-FString Rlm_Dots(double NowMs);                               // LoadingDotsText.get
+FMCRichText Rlm_Clip(const FMCRichText& T, int32 MaxWidth);
+FString Rlm_Dots(double NowMs);
 void Rlm_Click();                                             // the button sound
 struct FRlmLines // MultiLineLabel
 {
@@ -38,7 +38,7 @@ struct FRlmNav { enum class EKind : uint8 { Tab, Arrow, Initial }; EKind Kind = 
 using FRlmPath = TArray<FRlmPtr>; // ComponentPath: from the container to the leaf, empty = null
 struct FRlmMouse { double X = 0, Y = 0; int32 Button = 0; bool bShift = false; };
 struct FRlmKey { int32 Vk = 0; bool bShift = false, bCtrl = false; bool Escape() const { return Vk == 41; } bool Selection() const { return Vk == 40 || Vk == 44 || Vk == 88; } };
-bool Rlm_Keyboard(); void Rlm_SetKeyboard(bool b); // Minecraft.getLastInputType().isKeyboard()
+bool Rlm_Keyboard(); void Rlm_SetKeyboard(bool b);
 
 struct FRlmG // GuiGraphicsExtractor
 {
@@ -59,7 +59,7 @@ struct FRlmNode : TSharedFromThis<FRlmNode>
 	virtual int32 GetX() const { return X; } virtual int32 GetY() const { return Y; } virtual int32 GetW() const { return W; } virtual int32 GetH() const { return H; }
 	virtual void SetX(int32 V) { X = V; } virtual void SetY(int32 V) { Y = V; } virtual void SetW(int32 V) { W = V; } virtual void SetH(int32 V) { H = V; } void SetPos(int32 NX, int32 NY) { SetX(NX); SetY(NY); } void SetSize(int32 NW, int32 NH) { SetW(NW); SetH(NH); }
 	int32 Right() const { return GetX() + GetW(); } int32 Bottom() const { return GetY() + GetH(); } virtual FRlmRect Rect() const { return { GetX(), GetY(), GetW(), GetH() }; }
-	virtual void Arrange() {} // Layout.arrangeElements
+	virtual void Arrange() {}
 	virtual void VisitWidgets(TFunctionRef<void(const TSharedRef<FRlmWidget>&)> F) {}
 
 	virtual bool MouseOver(double Px, double Py) { return false; }
@@ -71,7 +71,7 @@ struct FRlmNode : TSharedFromThis<FRlmNode>
 	virtual FRlmRect Border(ERlmDir D) { return Rect().Border(D); } virtual FRlmPath NextFocus(const FRlmNav& N) { return {}; }
 	virtual void Update(int32 Mx, int32 My) {} // Updatable
 	virtual FString Describe() { return FString(); } virtual TArray<FRlmPtr> Parts() { return Kids(); } virtual bool Clips() const { return false; } // tests (mc.test.realms): what is on the screen and where
-	virtual bool CapturesInput() { const FRlmPtr F = Focused; return F && F->CapturesInput(); } // Screen.isInputCaptured: an edit box that takes text has the focus
+	virtual bool CapturesInput() { const FRlmPtr F = Focused; return F && F->CapturesInput(); }
 
 	// ContainerEventHandler
 	FRlmPtr Focused; bool bDragging = false;
@@ -79,7 +79,7 @@ struct FRlmNode : TSharedFromThis<FRlmNode>
 	bool C_Clicked(const FRlmMouse& M, bool bDouble); bool C_Released(const FRlmMouse& M); bool C_Dragged(const FRlmMouse& M, double DX, double DY); bool C_Scrolled(double Px, double Py, double Amount);
 	bool C_Key(const FRlmKey& K) { const FRlmPtr F = Focused; return F && F->KeyPressed(K); } bool C_Char(TCHAR C) { const FRlmPtr F = Focused; return F && F->CharTyped(C); }
 	FRlmRect C_Border(ERlmDir D) { return Focused ? Focused->Border(D) : Rect().Border(D); } FRlmPath C_Next(const FRlmNav& N);
-	FRlmPath With(FRlmPath Child) { if (Child.Num()) Child.Insert(AsShared(), 0); return Child; } FRlmPath Leaf() { return { AsShared() }; } // ComponentPath.path, leaf
+	FRlmPath With(FRlmPath Child) { if (Child.Num()) Child.Insert(AsShared(), 0); return Child; } FRlmPath Leaf() { return { AsShared() }; }
 private:
 	FRlmPath C_Arrow(const FRlmNav& N); FRlmPath C_InDirection(const FRlmRect& From, const FRlmPtr& Excluded, const FRlmNav& N);
 };
@@ -166,7 +166,7 @@ struct FRlmButton : FRlmWidget // Button.Plain
 	virtual void OnClick(const FRlmMouse& M, bool bDouble) override { OnPress(M.bShift); } virtual bool KeyPressed(const FRlmKey& K) override; virtual void Narrate(const FMCNarrationOutput& O) override;
 };
 inline TSharedRef<FRlmButton> Rlm_Button(const FMCRichText& T, TFunction<void()> Press, int32 W = 150) { return MakeShared<FRlmButton>(T, MoveTemp(Press), W); }
-struct FRlmRealmsButton : FRlmButton { using FRlmButton::FRlmButton; virtual void Contents(FRlmG& G) override; }; // components/RealmsButton.java
+struct FRlmRealmsButton : FRlmButton { using FRlmButton::FRlmButton; virtual void Contents(FRlmG& G) override; };
 struct FRlmIconButton : FRlmButton // SpriteIconButton
 {
 	enum class EShow : uint8 { Icon, Text, TextAndOffsetIcon, TextAndIcon }; EShow Show; FString Sprite; int32 IconW, IconH;
@@ -185,7 +185,7 @@ struct FRlmCycle : FRlmButton // CycleButton; the values are the numbers 0 .. Co
 	void Cycle(int32 D) { SetValue((Value + D + Count) % Count); if (Changed) Changed(Value); } virtual void OnPress(bool bShift) override { Cycle(bShift ? -1 : 1); } virtual bool MouseScrolled(double, double, double A) override { if (!MCOptions_WheelCycles()) return false; if (A > 0) Cycle(-1); else if (A < 0) Cycle(1); return true; }
 	virtual void Contents(FRlmG& G) override; virtual void Narrate(const FMCNarrationOutput& O) override;
 };
-TSharedRef<FRlmCycle> Rlm_OnOff(const FMCRichText& Name, bool bValue, TFunction<void(bool)> Changed, int32 W = 150); // CycleButton.onOffBuilder: value 0 = on, 1 = off
+TSharedRef<FRlmCycle> Rlm_OnOff(const FMCRichText& Name, bool bValue, TFunction<void(bool)> Changed, int32 W = 150);
 struct FRlmImage : FRlmWidget // ImageWidget
 {
 	bool bSprite; FString Id; int32 TexW, TexH; FRlmImage(int32 InW, int32 InH, const FString& InId, bool bInSprite, int32 TW = 0, int32 TH = 0) : bSprite(bInSprite), Id(InId), TexW(TW ? TW : InW), TexH(TH ? TH : InH) { W = InW; H = InH; } virtual bool IsActive() const override { return false; } virtual void DrawWidget(FRlmG& G) override { if (bSprite) G.L.Sprite(Id, X, Y, W, H); else G.L.Texture(Id, X, Y, 0, 0, W, H, TexW, TexH); }
@@ -213,7 +213,7 @@ struct FRlmBox : FRlmWidget // EditBox
 	FMCEditBox B; TFunction<void(const FString&)> Responder; TFunction<FString(const FString&)> Filter; FRlmBox(int32 InW, int32 InH, const FMCRichText& Name); void SetValue(const FString& V); const FString& Value() const { return B.Value; } void SetHint(const FString& S) { B.Hint = S; } void SetMaxLength(int32 V);
 	virtual void DownSound() override {} virtual void SetFocused(bool b) override; virtual FRlmPath NextFocus(const FRlmNav& N) override; virtual void OnClick(const FRlmMouse& M, bool bDouble) override; virtual void OnDrag(const FRlmMouse& M, double, double) override; virtual bool KeyPressed(const FRlmKey& K) override; virtual bool CharTyped(TCHAR C) override; virtual void DrawWidget(FRlmG& G) override; virtual void Narrate(const FMCNarrationOutput& O) override;
 	virtual FString Describe() override { return (IsActive() && bEditable ? TEXT("on ") : TEXT("off ")) + MCTextString(Msg) + TEXT(" = ") + B.Value; }
-	virtual bool CapturesInput() override { return IsActive() && bFocus && bEditable; } // EditBox.canConsumeInput
+	virtual bool CapturesInput() override { return IsActive() && bFocus && bEditable; }
 	void Place() { B.X = GetX(); B.Y = GetY(); B.W = GetW(); B.H = GetH(); B.bEditable = bEditable && bActive; } bool bEditable = true;
 private:
 	void Changed(const FString& Old) { if (Old != B.Value && Responder) Responder(B.Value); }
@@ -302,7 +302,7 @@ struct FRlmScreen : FRlmNode
 	void AskVoid(TFunction<void(FMCRealmsClient&, FMCRealmsFail&)> Work, TFunction<void(FMCRealmsFail&)> Done) { MCRealms_CallVoid(MoveTemp(Work), [S = TWeakPtr<FRlmNode>(AsShared()), Done = MoveTemp(Done)](FMCRealmsFail& F) { const TSharedPtr<FRlmNode> Keep = S.Pin(); if (Rlm_IsCurrent(S)) Done(F); }); } // Keep: Done may open another screen and still use this one
 	static bool Rlm_IsCurrent(const TWeakPtr<FRlmNode>& S);
 };
-FRlmScreenPtr Rlm_Screen(); void Rlm_SetScreen(FRlmScreenPtr S); // Gui.screen, Gui.setScreen; null = the title page
+FRlmScreenPtr Rlm_Screen(); void Rlm_SetScreen(FRlmScreenPtr S);
 void Rlm_Size(int32& W, int32& H);
 
 struct FRlmPopup : FRlmScreen // PopupScreen

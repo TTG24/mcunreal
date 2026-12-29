@@ -1,13 +1,13 @@
-// Painting and item frame entity visuals (card Q65): port of c264 client/renderer/entity/PaintingRenderer.java and
-// ItemFrameRenderer.java, with m264 world/entity/decoration/{HangingEntity,ItemFrame}.java and the painting folder.
+// Paintings and item frames on walls, floors and ceilings.
 #pragma once
-
 #include "CoreMinimal.h"
 #include "Entity/MCVisualCtx.h"
 
+FIntPoint MCPainting_Size(const FString& Name); // in blocks; 0, 0: no such painting
+
 struct FMCHangingVisual
 {
-	static bool Handles(const FString& Type); // "painting", "item_frame", "glow_item_frame"
-	void Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out); // extractRenderState + submit of the two renderers
-	FVector Position(const FMCEntityRecord& R) const; // the synced AABB centre (HangingEntity.java:74-81), interpolated when moving
+	static bool Handles(const FString& Type);
+	void Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out);
+	FVector Position(const FMCEntityRecord& R) const; // its middle, close to the wall
 };

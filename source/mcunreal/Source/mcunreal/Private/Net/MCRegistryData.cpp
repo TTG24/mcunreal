@@ -37,19 +37,19 @@ int32 MCReg_Direct(const TCHAR* Registry, FNbtTag&& Data)
 	if (GMCRegDirect.Num() >= 16384) return -1; GMCRegDirectOf.Add(MoveTemp(Key), GMCRegDirect.Num()); return -2 - GMCRegDirect.Add(MakeShared<FNbtTag>(MoveTemp(Data)));
 }
 FString MCReg_DirectName(const TCHAR* Registry, int32 Id) { return Id <= -2 && GMCRegDirect.IsValidIndex(-2 - Id) ? FString::Printf(TEXT("~%d"), -2 - Id) : FString(); }
-int32 MCReg_ReadHolder(const TCHAR* Registry, FMCReader& R)
+int32 MCReg_ReadHolder(const TCHAR* Registry, FMCReader& R) // the number of an entry, or 0 and all that it says: then it is kept as if it stood in the registry
 {
-	const int32 Id = R.ReadVarInt(); if (Id != 0) return Id - 1; FNbtTag T; T.Type = ENbtType::Compound; const auto Put = [&T](const TCHAR* K, ENbtType Type) -> FNbtTag& { TUniquePtr<FNbtTag> N = MakeUnique<FNbtTag>(); N->Type = Type; FNbtTag* P = N.Get(); T.Compound.Add(K, MoveTemp(N)); return *P; };
-	const auto Str = [&](const TCHAR* K) { Put(K, ENbtType::String).Str = R.ReadUtf(); }; const auto Num = [&](const TCHAR* K) { Put(K, ENbtType::Float).F = R.ReadFloat(); }; const auto Int = [&](const TCHAR* K) { Put(K, ENbtType::Int).I = R.ReadVarInt(); };
-	const auto Text = [&](const TCHAR* K) { FNbtTag C; if (FMCNbt_ReadTag(R, C, true)) T.Compound.Add(K, MakeUnique<FNbtTag>(MoveTemp(C))); }; const auto Is = [Registry](const TCHAR* N) { return FCString::Strcmp(Registry, N) == 0; };
-	const auto Sound = [&](const TCHAR* K) { const int32 S = R.ReadVarInt(); if (S > 0) { Put(K, ENbtType::String).Str = MCBlockFx::SoundName(S - 1); return; } Str(K); if (R.ReadBool()) R.ReadFloat(); }; // SoundEvent.STREAM_CODEC; its fixed range is the server's
-	if (Is(TEXT("trim_material"))) { Str(TEXT("palette_id")); Text(TEXT("description")); }                                                                                          // TrimMaterial.java:23-25
-	else if (Is(TEXT("trim_pattern"))) { Str(TEXT("asset_id")); Text(TEXT("description")); Put(TEXT("decal"), ENbtType::Byte).B = R.ReadBool() ? 1 : 0; }                            // TrimPattern.java:25-33
-	else if (Is(TEXT("instrument"))) { Sound(TEXT("sound_event")); Num(TEXT("use_duration")); Num(TEXT("range")); Int(TEXT("durability_damage")); Text(TEXT("description")); }       // Instrument.java:27-39
-	else if (Is(TEXT("jukebox_song"))) { Sound(TEXT("sound_event")); Text(TEXT("description")); Num(TEXT("length_in_seconds")); Int(TEXT("comparator_output")); }                    // JukeboxSong.java:29-39
-	else if (Is(TEXT("painting_variant"))) { Int(TEXT("width")); Int(TEXT("height")); Str(TEXT("asset_id")); if (R.ReadBool()) Text(TEXT("title")); if (R.ReadBool()) Text(TEXT("author")); } // PaintingVariant.java:28-40
-	else if (Is(TEXT("banner_pattern"))) { Str(TEXT("asset_id")); Str(TEXT("translation_key")); }                                                                                    // BannerPattern.java:20-22
-	return MCReg_Direct(Registry, MoveTemp(T));
+	struct FShape { const TCHAR* Registry; const TCHAR* Says; }; static const FShape Shapes[] = { { TEXT("trim_material"), TEXT("s palette_id,t description") }, { TEXT("trim_pattern"), TEXT("s asset_id,t description,b decal") }, { TEXT("instrument"), TEXT("n sound_event,f use_duration,f range,i durability_damage,t description") }, { TEXT("jukebox_song"), TEXT("n sound_event,t description,f length_in_seconds,i comparator_output") }, { TEXT("painting_variant"), TEXT("i width,i height,s asset_id,T title,T author") }, { TEXT("banner_pattern"), TEXT("s asset_id,s translation_key") } }; // s a word, i a whole number, f a number, b yes or no, t a text, T perhaps a text, n a sound
+	if (const int32 Known = R.ReadVarInt()) return Known - 1; FNbtTag Entry; Entry.Type = ENbtType::Compound; TArray<FString> All; for (const FShape& S : Shapes) if (!FCString::Strcmp(S.Registry, Registry)) FString(S.Says).ParseIntoArray(All, TEXT(",")); for (const FString& One : All)
+	{
+		FNbtTag V; auto Is = [&V](ENbtType T) { V.Type = T; }; switch (One[0])
+		{
+		case 's': Is(ENbtType::String); V.Str = R.ReadUtf(); break; case 'i': Is(ENbtType::Int); V.I = R.ReadVarInt(); break; case 'f': Is(ENbtType::Float); V.F = R.ReadFloat(); break; case 'b': Is(ENbtType::Byte); V.B = R.ReadBool(); break; case 'T': if (!R.ReadBool()) continue; [[fallthrough]]; case 't': if (!FMCNbt_ReadTag(R, V, true)) continue; break;
+		case 'n': Is(ENbtType::String); if (const int32 Id = R.ReadVarInt()) V.Str = MCBlockFx::SoundName(Id - 1); else { V.Str = R.ReadUtf(); if (R.ReadBool()) R.ReadFloat(); } break; default: break;
+		}
+		Entry.Compound.Add(One.Mid(2), MakeUnique<FNbtTag>(MoveTemp(V)));
+	}
+	return MCReg_Direct(Registry, MoveTemp(Entry));
 }
 FString MCReg_HolderName(const TCHAR* Registry, FMCReader& R) { const int32 Id = MCReg_ReadHolder(Registry, R); FString N = MCEntity_RegistryName(*(FString(TEXT("minecraft:")) + Registry), Id); N.RemoveFromStart(TEXT("minecraft:")); return N; }
 const FNbtTag* MCReg_Find(const TCHAR* Registry, const FString& Id) { if (const TSharedPtr<FNbtTag>* D = MCRegD_Direct(Id)) return D->Get(); const TSharedPtr<FNbtTag>* T = GMCRegData.Num() && !Id.IsEmpty() ? GMCRegData.Find(MCRegD_Key(Registry, Id)) : nullptr; return T ? T->Get() : nullptr; }
@@ -70,7 +70,7 @@ FMCRichText MCReg_Text(const FNbtTag* T, const TCHAR* Path) { T = MCReg_Get(T, P
 FString MCReg_Sound(const FNbtTag* T, const TCHAR* Path) { T = MCReg_Get(T, Path); return !T ? FString() : T->Type == ENbtType::String ? T->Str : MCReg_Str(T, TEXT("sound_id")); }
 
 static FString MCRegD_Type(const FNbtTag* T) { FString S = MCReg_Str(T, TEXT("type")); S.RemoveFromStart(TEXT("minecraft:")); return S; }
-float MCReg_Level(const FNbtTag* V, int32 Level) // LevelBasedValue.java:51-185
+float MCReg_Level(const FNbtTag* V, int32 Level)
 {
 	if (!V) return 0.0f; if (V->Type != ENbtType::Compound) return (float)MCRegD_Number(V, 0.0); const FString T = MCRegD_Type(V); const auto Sub = [&](const TCHAR* K) { return MCReg_Level(V->Find(K), Level); };
 	if (T == TEXT("linear")) return (float)MCReg_Num(V, TEXT("base"), 0.0) + (float)MCReg_Num(V, TEXT("per_level_above_first"), 0.0) * (Level - 1);
@@ -105,7 +105,7 @@ int32 MCReg_EnchantMax(const FString& Name)
 	if (const FNbtTag* D = MCReg_Find(TEXT("enchantment"), Name)) return (int32)MCReg_Num(D, TEXT("max_level"), 1); FString N = Name; N.RemoveFromStart(TEXT("minecraft:"));
 	for (const MCMenuRulesGen::FEnchant& G : MCMenuRulesGen::GEnchants) if (N == UTF8_TO_TCHAR(G.Name)) return G.MaxLevel; return 0;
 }
-FMCRichText MCReg_EnchantName(int32 NetId, int32 Level) // Enchantment.java:173-186
+FMCRichText MCReg_EnchantName(int32 NetId, int32 Level)
 {
 	const FString Full = MCEntity_RegistryName(TEXT("minecraft:enchantment"), NetId); if (Full.IsEmpty()) return FMCRichText(); const FNbtTag* D = MCReg_Find(TEXT("enchantment"), Full);
 	FMCRichText T = D ? MCReg_Text(D, TEXT("description")) : MCPlainText(MCLang(*(TEXT("enchantment.") + (Full.Contains(TEXT(":")) ? Full : TEXT("minecraft:") + Full).Replace(TEXT(":"), TEXT(".")).Replace(TEXT("/"), TEXT(".")))));

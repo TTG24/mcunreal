@@ -13,7 +13,7 @@
 #include "Player/MCPhysics.h"
 #include "Sound/MCSoundLoops.h"
 #include "Render/MCBiomeFx.h"
-#include "Render/MCWeather.h"
+#include "World/MCClimate.h"
 #include "Render/MCLookLamps.h"
 #include "Gui/MCHud.h"
 #include "MCTerrainGpu.h"
@@ -167,7 +167,7 @@ void MCUltraFx_Tick(UWorld* World, const FVector& Eye, const FMCLitState& S, boo
 			if (St.Fluid == 1)
 			{
 				if (Falling(*W, X, Y, Z)) { if (!Falling(*W, X, Y - 1, Z) && !Falling(*W, X, Y - 2, Z) && Bits.Num() < Most - 110) for (int32 i = 0; i < 2; ++i) { const float G = 0.80f + 0.1f * R01(); FBit B; B.At = FVector(X + R01(), Z + R01(), Y + 0.1 + 0.4 * R01()); B.Vel = FVector((R01() - 0.5) * 1.5, (R01() - 0.5) * 1.5, 0.35 + 0.5 * R01()); B.Size0 = 0.18f; B.Size1 = 0.75f + 0.5f * R01(); B.Life = 1.8f + 1.4f * R01(); B.Drag = 1.3f; B.Pull = 0.12f; B.Turn = 0.5f; B.Color = FLinearColor(G, G * 1.03f, G * 1.06f, 0.17f); B.Kind = 2; Add(MoveTemp(B)); } }
-				else if (bSea && Y == 62 && FMCModelStore::Get().State(W->GetStateId(X, 63, Z)).Fluid != 1 && AMCWeatherActor::Land(X, Z).B > 120 && Bits.Num() < Most - 130 && R01() < 0.35f + S.Rain) // the sea against rock and sand
+				else if (bSea && Y == 62 && FMCModelStore::Get().State(W->GetStateId(X, 63, Z)).Fluid != 1 && MCClimate::Land(X, Z).B > 120 && Bits.Num() < Most - 130 && R01() < 0.35f + S.Rain) // the sea against rock and sand
 				{
 					for (const FIntPoint D : { FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1) }) if ((FMCModelStore::Get().State(W->GetStateId(X + D.X, 62, Z + D.Y)).Flags & FMCRenderState::SolidRender) != 0) { const FVector At(X + 0.5 + D.X * 0.45, Z + 0.5 + D.Y * 0.45, 62.95); for (int32 i = 0; i < 3; ++i) { FBit B; B.At = At + FVector((R01() - 0.5) * 0.8 * FMath::Abs(D.Y), (R01() - 0.5) * 0.8 * FMath::Abs(D.X), 0); B.Vel = FVector(-D.X * R01() * 0.7, -D.Y * R01() * 0.7, 1.3 + 1.6 * R01() * (1.0 + S.Rain)); B.Size0 = 0.08f; B.Size1 = 0.34f; B.Life = 0.6f + 0.4f * R01(); B.Drag = 0.6f; B.Pull = 5.0f; B.Color = FLinearColor(0.9f, 0.95f, 1.0f, 0.24f); B.Kind = 2; Add(MoveTemp(B)); } break; }
 				}

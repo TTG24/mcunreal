@@ -2,12 +2,6 @@
 #include "Net/MCGameRulePackets.h"
 #include "MCUnreal.h" // LogMCUnreal
 
-// ClientboundGameRuleValuesPacket STREAM_CODEC (ClientboundGameRuleValuesPacket.java:15-18):
-// ByteBufCodecs.map
-// Map decode (ByteBufCodecs.java:565-576): count = readCount (VarInt), then per entry key codec + value codec.
-// ResourceKey.streamCodec (ResourceKey.java:25-27) = Identifier.STREAM_CODEC (Identifier.java:20) = STRING_UTF8
-// of Identifier.toString "namespace:path"; the server sends BuiltInRegistries.GAME_RULE keys = "minecraft:<rule>"
-// (ServerGamePacketListenerImpl.java:1960-1973). Key stored as the path, matching the static table ids.
 bool MCGameRules_Read(FMCReader& R, TMap<FString,FString>& Out)
 {
 	const int32 Count = R.ReadVarInt();
@@ -19,7 +13,7 @@ bool MCGameRules_Read(FMCReader& R, TMap<FString,FString>& Out)
 		if (R.Eof()) return false;
 		const FString Value = R.ReadUtf();
 		const int32 Colon = Key.Find(TEXT(":"));
-		Out.Add(Colon != INDEX_NONE ? Key.RightChop(Colon + 1) : Key, Value); // Identifier.toString "namespace:path" -> path only
+		Out.Add(Colon != INDEX_NONE ? Key.RightChop(Colon + 1) : Key, Value);
 	}
 	return true;
 }
@@ -38,8 +32,6 @@ static const TCHAR* const GMCGameRuleIds[] = {
 	TEXT("tnt_explosion_drop_decay"), TEXT("universal_anger"), TEXT("water_source_conversion")
 };
 
-// ServerboundSetGameRulePacket since 26.4.1: a list of at most 256 entries, each the rule as its registry id (ByteBufCodecs.holderRegistry: a VarInt) and its value as a string of at most 64
-// characters. In 26.4 the rule was its key as a string and nothing was limited.
 void MCGameRules_Write(FMCWriter& W, const TMap<FString,FString>& Changed)
 {
 	TArray<TPair<int32, FString>> Send;
@@ -51,11 +43,7 @@ void MCGameRules_Write(FMCWriter& W, const TMap<FString,FString>& Changed)
 	W.WriteVarInt(Send.Num()); for (const TPair<int32, FString>& E : Send) { W.WriteVarInt(E.Key); W.WriteUtf(E.Value, 64); }
 }
 
-// ServerboundClientCommandPacket.write (ServerboundClientCommandPacket.java:22-24)
-// writeEnum = writeVarInt(value.ordinal()) (FriendlyByteBuf.java:380-382). Action enum (:39-43):
-// PERFORM_RESPAWN=0, REQUEST_STATS=1, REQUEST_GAMERULE_VALUES=2 — the server replies with the full
-// value map via sendGameRuleValues (ServerGamePacketListenerImpl.java:1955-1968).
 void MCGameRules_Request(FMCWriter& W)
 {
-	W.WriteVarInt(2); // REQUEST_GAMERULE_VALUES ordinal (ServerboundClientCommandPacket.java:42)
+	W.WriteVarInt(2);
 }

@@ -32,7 +32,7 @@ SOCKET FMCTransport::Open(const FString& Host, uint16 Port, FString* Why)
 		UE_LOG(LogMCUnreal, Error, TEXT("WSASocket failed: %d"), WSAGetLastError());
 		return INVALID_SOCKET;
 	}
-	const int NoDelay = 1; setsockopt(S, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&NoDelay), sizeof(NoDelay)); // Connection.java: ChannelOption.TCP_NODELAY. Without it Windows keeps a small packet back until the server has confirmed the one before: one more way there and back, in every answer to a keep alive (the ping) and every step
+	const int NoDelay = 1; setsockopt(S, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&NoDelay), sizeof(NoDelay));
 
 	sockaddr_in Addr{};
 	Addr.sin_family = AF_INET;

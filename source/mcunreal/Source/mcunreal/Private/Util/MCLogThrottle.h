@@ -1,9 +1,4 @@
-// PERF JOB 1 (TASK-PERF) — rate-limit log util. Header-only, game-thread only:
-// every throttled UE_LOG call-site in mcunreal runs on the game thread (chunk mesh
-// apply, world tick, connection dispatch). Worker-thread call-sites (MeshJobPool
-// builds) use their own one-shot/thread_local probes, not this map.
-//
-// Semantics (task card): log the 1st occurrence of each key, then every Nth.
+// Writes the same line into the log only now and then.
 #pragma once
 
 #include "CoreMinimal.h"

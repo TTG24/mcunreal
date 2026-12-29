@@ -1,3 +1,4 @@
+// MCChunkActor.h: a column of the world as it is drawn: its meshes, cracks and special blocks.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -13,8 +14,6 @@ class UMaterialInstanceDynamic;
 // P2 render-black bisection: shared runtime unlit red material (built once).
 UMaterialInterface* GetDebugRedMaterialForP2();
 
-// Run-39 bisection: the actual chunk block material (MC_SolidMat: unlit masked, atlas*VC),
-// exposed so MCWorldManager can put it on an engine-cube reference actor.
 UMaterialInterface* GetSolidBlockMaterialForP2();
 
 // The water and glass of one chunk. Unreal draws translucent components from far to near by the middle of their bounds: with the real bounds a chunk with water deep below had its middle far down and was drawn too early or
@@ -48,13 +47,9 @@ public:
 	// The four meshes are made when a chunk first has something for them. The card draws the terrain itself (MCTerrainGpu), so nearly all chunks have none: 11,300 empty components and 15,000 collision bodies at 32 chunks until 2026-12-28
 	UProceduralMeshComponent* Need(TObjectPtr<UProceduralMeshComponent>& M, bool bColumn, int32 Priority);
 
-	// Q261: chunk-section fade-in. Visibility drives the FadeVis material parameter (mix with fog
-	// colour); updates stop once faded. Call every frame from UMCWorldManager::TickWorld.
 	void TickChunkFade();
 	bool FadeDone() const { return bFadeDone || FadeStartSec < 0.0; }
 
-	// Q275: visibility of this chunk (SectionRenderDispatcher.java:224-227 getVisibility): elapsed >= fadeDuration
-	// ? 1 : elapsed/fadeDuration. Never-faded (FadeStartSec < 0 == Java uploadedTime 0) counts as 1. On demand only.
 	float GetChunkVisibility() const;
 	void SetFadeStart(double When) { if (FadeStartSec < 0.0) FadeStartSec = When; } // the chunk may have been there for a while before it needed an object
 
@@ -88,31 +83,15 @@ public:
 	// self-throttled to 20 fps (vanilla animation clock). Gated by mc.render.animtex (Job 3).
 	void AnimateTiles(float WorldTimeSeconds);
 
-	// MESHPOL Job 2 — destroy-stage crack overlay for the block being mined.
-	// Stage 0..9 = vanilla destroy_stage_N (ModelBakery.java:50-66 DESTROY_STAGE_COUNT=10;
-	// MultiPlayerGameMode.java:560-562 getDestroyStage = progress>0 ? (int)(progress*10) : -1).
-	// Q430: built from the baked quads of the block state at that place (LevelRenderer.java:1114-1127
-	// submitBlockDestroyAnimation: state model parts, position-seeded like the mesher, plus the state
-	// offset :1119), pushed out 0.5 UE units along the face normal instead of Java's depth bias so
-	// nothing flickers. Every vertex gets its crack UV from the dominant axis of its normal
-	// (SheetedDecalTextureGenerator.setNormal :73-83), U = stage/10 of the mcdestroy.png strip.
-	// Multiplicative blend (BLEND_Modulate = vanilla crumbling pipeline RenderPipelines.java:863-889
-	// BlendFunction(DST_COLOR, SRC_COLOR, ONE, ZERO); rendertype_crumbling.fsh color = texture *
-	// vertexColor, a<0.1 discard — white bg pixels are alpha-1 white so UE multiply-by-white =
-	// identity needs no discard). Vertex colors white (full bright, LightCoordsUtil FULL_BRIGHT via
-	// SubmitNodeCollection.java:361-374; SheetedDecalTextureGenerator.java:38-41 forces white).
-	// Rebuilds only when the block, its state or the stage changes. bShow=false clears the section.
-	// BX/BY/BZ are WORLD MC block coords.
 	void SetDestroyOverlay(bool bShow, int32 BX, int32 BY, int32 BZ, int32 Stage);
 
-	// Q240: one crack cube per other-player destruction stage; the full per-chunk list is
-	// replaced by UMCWorldManager::TickRemoteCracks (ClientLevel.destroyBlockProgress c264 :847-868).
 	struct FMCRemoteCrack
 	{
 		int32 X = INDEX_NONE, Y = 0, Z = 0, Stage = -1;
 		bool operator==(const FMCRemoteCrack& O) const { return X == O.X && Y == O.Y && Z == O.Z && Stage == O.Stage; }
 	};
 	void SetRemoteCracks(const TArray<FMCRemoteCrack>& Cracks);
+	int32 CrackAt(int32 X, int32 Y, int32 Z) const { if (X == OverlayBX && Y == OverlayBY && Z == OverlayBZ && OverlayStage >= 0) return FMath::Min(OverlayStage, 9); int32 Most = -1; for (const FMCRemoteCrack& C : RemoteCracks) if (C.X == X && C.Y == Y && C.Z == Z) Most = FMath::Max(Most, C.Stage); return FMath::Min(Most, 9); } // how far a block is mined, 0 to 9; -1: not at all
 	void RebuildOverlayMesh(); // re-upload section 0 from the local entry + RemoteCracks
 
 private:
@@ -120,13 +99,8 @@ private:
 	void SetSectionMesh(UProceduralMeshComponent* Mesh, const TArray<FMCVertex>& Verts,
 		const TArray<int32>& Tris, int32 SectionKind, const TArray<FVector2D>* UVOverride);
 
-	// Q261: per-chunk material instance (derived from the shared kind material) so FadeVis animates
-	// per chunk; lazily created on first SetSectionMesh.
 	UMaterialInterface* GetFadeMaterial(int32 SectionKind);
 
-	// Q261 fade state: fade starts with the FIRST uploaded mesh (SectionRenderDispatcher.java:325-336
-	// setSectionMesh -> updateUploadTime stamps only when uploadedTime == 0), so a rebuilt section of
-	// the same chunk does not fade again; bFadeDone stops all updates once visibility reaches 1.
 	double FadeStartSec = -1.0;
 	bool bFadeDone = false;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> FadeMats[3];
@@ -151,24 +125,12 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "MCUnreal")
 	TObjectPtr<UProceduralMeshComponent> OverlayMesh;
 
-public: // Q323: MCSpecialBlocks.cpp reads these by offsetof, so they must be accessible there.
-	// Last overlay block (world MC coords) + stage + block state id, for skip-if-unchanged (Q430:
-	// rebuild only when the block, its state or the stage changes).
 	int32 OverlayBX = INDEX_NONE, OverlayBY = INDEX_NONE, OverlayBZ = INDEX_NONE, OverlayStage = -1;
 	int32 OverlayState = -1;
 
-	// Q240: other players' crack stages drawn in this chunk alongside the local overlay.
 	TArray<FMCRemoteCrack> RemoteCracks;
 
 private:
-	// Q347: translucent quad sort by camera distance. Vanilla sorts every TRANSLUCENT section's
-	// quads by distance from the camera (SectionCompiler.java:126-127 mesh.sortQuads; centroids +
-	// descending distance order VertexSorting.java:20-33; index rewrite MeshData.java:139-147),
-	// re-sorted when the camera enters another block (LevelRenderer.java:1308-1324 scheduleResort)
-	// and done async (SectionRenderDispatcher.java:275-281 resortTransparency). We reorder only the
-	// Semi index list: a worker sorts by the quad centres kept since the mesh was built, the game thread
-	// applies the new index buffer via AsyncTask, at most 8 sections per frame, stale results dropped when
-	// the mesh was rebuilt meanwhile.
 	void RequestTranslucentSort(const FVector& CamWorld);
 	void ApplyTranslucentSort(uint32 Build, TArray<int32> NewTris);
 	struct FSortQuads { TArray<int32> Tris; TArray<FVector3f> Centres; }; // six indices per quad in mesher order; quad centres in block units x 16

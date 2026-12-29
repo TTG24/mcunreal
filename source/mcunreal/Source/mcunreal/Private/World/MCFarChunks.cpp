@@ -1,5 +1,3 @@
-// Chunks beyond Java's 32, in own worlds only (asked for by the user on 2026-12-26). The own server sends each of them once as an ordinary chunk packet (tools/ownserver FarChunks.java). A worker makes their mesh
-// without the caves, the mesh goes to the graphics card (module MCTerrainGpu, water and glass in a second component), and the blocks are forgotten as soon as no neighbour needs them any more.
 #include "World/MCWorldManager.h"
 #include "Misc/Compression.h"
 #include "MCUnreal.h"
@@ -142,4 +140,4 @@ void UMCWorldManager::TickGhosts()
 	for (const int64 K : Out) { if (Shown.Contains(K) || FarDone.Contains(K)) Ghosts.Remove(K); else SetColumns(K, nullptr, nullptr); }
 }
 
-bool MCTrackedChunk(int32 DX, int32 DZ, int32 Radius) { const int64 X = FMath::Max(0, FMath::Abs(DX) - 2), Z = FMath::Max(0, FMath::Abs(DZ) - 2); return X * X + Z * Z < (int64)Radius * Radius; } // ChunkTrackingView.isWithinDistance with includeNeighbors
+bool MCTrackedChunk(int32 DX, int32 DZ, int32 Radius) { const int64 X = FMath::Max(0, FMath::Abs(DX) - 2), Z = FMath::Max(0, FMath::Abs(DZ) - 2); return X * X + Z * Z < (int64)Radius * Radius; }

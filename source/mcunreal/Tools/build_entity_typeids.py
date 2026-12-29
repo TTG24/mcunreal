@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""build_entity_typeids.py — generate Source/mcunreal/Private/Entity/MCEntityTypeIds.generated.h
-
-Why this exists (MC 26.4):
-  The server never sends the entity_type registry. SYNCHRONIZED_REGISTRIES
-  (m264/net/minecraft/resources/RegistryDataLoader.java:171-206) lists only the dynamic
-  registries (biome, variants, damage_type, ...). Fixed registries (block/item/entity_type)
-  are carried by the client's bundled minecraft:core data pack: SynchronizeRegistriesTask.java
-  (:36-43) + RegistrySynchronization.packRegistries (:38-68) skip element contents for entries
-  whose knownPackInfo is in the negotiated packs, and entity_type isn't even in the list.
-  So ADD_ENTITY's typeNetId (ClientboundAddEntityPacket) must be resolved client-side from
-  the known registration order.
-
-Order source (26.4 source tree G:/minecraftunreal/java-src/m264):
-  - BuiltInRegistries.java:195-197:
-        ENTITY_TYPE = BUILDER.registerDefaultedWithIntrusiveHolders(
-            Registries.ENTITY_TYPE, "pig",
-            BuiltinRegistryBuilder.staticFieldBootstrap(() -> EntityTypes.PIG));
-    Touching EntityTypes.PIG runs the whole EntityTypes class static initializer.
-  - EntityTypes.java:152+ : fields declared
-        public static final EntityType<X> NAME = register(EntityTypeIds.KEY, builder...)
-    in declaration order; JLS static-init order == declaration order == registration order.
-  - EntityTypes.java:1171-1173:
-        register(id, builder) = Registry.register(BuiltInRegistries.ENTITY_TYPE, id, builder.build(id))
-    Built-in registries assign network ids sequentially from 0 in registration order.
-  - EntityTypeIds.java: maps each CONSTANT to its "name" string via create("name").
-
-Output: constexpr array indexed by network id -> entity type name ("pig", "minecraft:player"
-is NOT in entity_type; the player is the client's own entity, excluded by self-hygiene).
-"""
+"""build_entity_typeids.py — generate Source/mcunreal/Private/Entity/MCEntityTypeIds.generated.h"""
 import re
 import sys
 from pathlib import Path

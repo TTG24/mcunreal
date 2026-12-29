@@ -31,7 +31,7 @@ public:
 	bool bLooping = false, bRelative = false, bLinear = true;
 	int32 Delay = 0;                    // ticks between loops
 	bool bTicking = false;              // TickableSoundInstance
-	bool bStopped = false;              // AbstractTickableSoundInstance.stopped
+	bool bStopped = false;
 	bool bCanStartSilent = false;
 
 	virtual bool CanPlay() const { return true; }
@@ -63,7 +63,7 @@ public:
 	void StopBy(const FString& Event, int32 Source);           // ClientboundStopSoundPacket; empty name / -1 = any
 	void StopAll();
 	TArray<FString> Devices() const;                           // the output devices there are now, by their OpenAL names
-	void Reload();                                             // SoundManager.reload: device and directional audio of the options, then a click
+	void Reload();
 	bool IsActive(const FMCSoundPtr& S) const;
 	void Tick();                                               // 20 Hz
 	void TickPaused();                                         // 20 Hz while the game is paused
@@ -86,7 +86,7 @@ private:
 
 	void LoadEvents();
 	int32 WeightOf(const FEvent& E, int32 Depth = 0) const;
-	bool Resolve(const FEvent& E, struct FMCWeaRandom& R, FMCSoundFile& Out, int32 Depth = 0) const;
+	bool Resolve(const FEvent& E, struct FMCDice& R, FMCSoundFile& Out, int32 Depth = 0) const;
 	float CategoryVolume(EMCSoundSource S) const;
 	float FinalVolume(float V, EMCSoundSource S) const;
 	void ApplyVolumes(EMCSoundSource S);

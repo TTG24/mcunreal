@@ -1,4 +1,3 @@
-// MCReportScreens.cpp, see MCReportScreens.h. Java files cited by name are in c264/net/minecraft/client/gui/screens/reporting unless a path is given.
 #include "Gui/MCReportScreens.h"
 #include "Entity/MCEntityKeys.generated.h"
 #include "Entity/MCEntityRender.h"
@@ -7,7 +6,7 @@
 #include "Gui/MCGameScreens.h"   // GMCGameScreens.Close
 #include "Gui/MCGuiDraw.h"
 #include "Gui/MCGuiEntity.h"
-#include "Gui/MCHudChat.h"       // MCMC_CanReceivePlayerChat
+#include "Gui/MCHud.h"
 #include "Gui/MCMainMenu.h"      // GMCMenuFriends
 #include "Gui/MCNarrator.h"
 #include "Gui/MCPanorama.h"
@@ -32,9 +31,9 @@ namespace
 
 	FMCRichText MCRepText(const TCHAR* Key) { return MCPlainText(MCLang(Key)); }
 	FMCRichText MCRepStyled(const FString& S, bool bBold, int32 Color = -1) { FMCRichText R = MCPlainText(S); for (FMCTextRun& N : R) { N.bBold = bBold; if (Color != -1) { N.bHasColor = true; N.Color = Color; } } return R; }
-	int32 MCRepMid(int32 Outer, int32 Inner) { return (int32)(0.5F * (Outer - Inner)); } // FrameLayout.alignInDimension
+	int32 MCRepMid(int32 Outer, int32 Inner) { return (int32)(0.5F * (Outer - Inner)); }
 	bool MCRepIn(double Mx, double My, int32 X, int32 Y, int32 W, int32 H) { return Mx >= X && My >= Y && Mx < X + W && My < Y + H; }
-	FString MCRepJoin(const FString& A, const FString& B) { return A + TEXT(". ") + B; } // CommonComponents.joinForNarration
+	FString MCRepJoin(const FString& A, const FString& B) { return A + TEXT(". ") + B; }
 	TArray<int32> MCRepReasons(EMCReportType T) { TArray<int32> A; for (int32 i = 0; i < MCReport_ReasonCount(); ++i) if (MCReport_ReasonFits(i, T)) A.Add(i); return A; }
 	TArray<FMCRichText> MCRepSplit(const FMCRichText& T, int32 W) { TArray<FMCRichText> L; MCGui_Split(T, W, L); return L; }
 	void MCRepOutline(FMCGuiList& L, int32 X, int32 Y, int32 W, int32 H, int32 C) { L.Fill(X, Y, X + W, Y + 1, C); L.Fill(X, Y + H - 1, X + W, Y + H, C); L.Fill(X, Y + 1, X + 1, Y + H - 1, C); L.Fill(X + W - 1, Y + 1, X + W, Y + H - 1, C); }
@@ -51,7 +50,6 @@ namespace
 	}
 }
 
-// ---- gui/components/AbstractSelectionList.java, AbstractScrollArea.java ----
 int32 FMCReportList::At(double Mx, double My) const
 {
 	if (My < Y || My >= Y + H || Mx < Left() || Mx >= Left() + RowW) return -1; const int32 D = (int32)My - Top(0); const int32 Row = D < 0 ? -1 : D / ItemH; return Row < Num ? Row : -1;
@@ -74,7 +72,7 @@ double FMCReportList::DragTo(double My, double DY) const
 // ---- setScreen ----
 void FMCReportUi::Go(EScreen To, bool bSame)
 {
-	if (Screen == EScreen::Edit) { EditFocus = Focus; if (!bClosedIntentionally) { bClosedIntentionally = true; SaveDraft(); } } // AbstractReportScreen.removed: also when a sub-screen opens
+	if (Screen == EScreen::Edit) { EditFocus = Focus; if (!bClosedIntentionally) { bClosedIntentionally = true; SaveDraft(); } }
 	Screen = To; ++Serial; Widgets.Reset(); Labels.Reset(); Focus = 0; bFirstFocus = !bSame && bKeyboard; BoxDown = 0; bBoxBar = bSkinDrag = List.bScrolling = false; LastFrame = GFrameCounter;
 	if (To == EScreen::Edit) { bClosedIntentionally = false; if (bSame) Focus = EditFocus; } // added
 }
@@ -86,10 +84,10 @@ void MCReportUi_Removed() { GMCReportUi.Removed(); }
 void FMCReportUi::OpenPlayer(const FAsk& InAsk, TFunction<void()> InBack)
 {
 	Watch(); Ask = InAsk; const FGuid Id = InAsk.Id; OnBack = InBack;
-	if (MCReport_Context().HasDraftFor(Id)) AskDraft(false, false, [this, InBack] { OnBack = InBack; Go(EScreen::Player); }, InBack); else Go(EScreen::Player); // PlayerOptionsScreen.report (:326-338)
+	if (MCReport_Context().HasDraftFor(Id)) AskDraft(false, false, [this, InBack] { OnBack = InBack; Go(EScreen::Player); }, InBack); else Go(EScreen::Player);
 }
 
-bool FMCReportUi::AskDraft(bool bQuit, bool bOnlyUnreportableLater, TFunction<void()> OnGoOn, TFunction<void()> InBack) // ReportingContext.draftReportHandled
+bool FMCReportUi::AskDraft(bool bQuit, bool bOnlyUnreportableLater, TFunction<void()> OnGoOn, TFunction<void()> InBack)
 {
 	Watch(); const TOptional<FMCReport>& D = MCReport_Context().Draft; if (!D.IsSet() || (bOnlyUnreportableLater && !D->UnreportableLater())) return false;
 	OnBack = InBack; const FMCReport Copy = *D;
@@ -109,7 +107,7 @@ void FMCReportUi::Edit(const FMCReport& R)
 
 void FMCReportUi::SaveDraft() { if (Report.HasContent()) MCReport_Context().Draft = Report; }
 
-void FMCReportUi::CloseEdit() // AbstractReportScreen.onClose
+void FMCReportUi::CloseEdit()
 {
 	bClosedIntentionally = true; if (!Report.HasContent()) { Leave(OnBack); return; }
 	const bool bOther = MCReport_Context().Draft.IsSet() && !MCReport_Context().HasDraftFor(Report.Player);
@@ -182,7 +180,7 @@ void FMCReportUi::SelectRow(int32 Row, bool bReason) // setSelected
 	if (bReason) { const TArray<int32> A = MCRepReasons(Report.Type); PickedReason = A.IsValidIndex(Row) ? A[Row] : -1; } else if (NextRow(List.Selected, -1) < 0) Extend();
 }
 bool FMCReportUi::ToggleRow(int32 Row) { if (!Rows.IsValidIndex(Row) || Rows[Row].Kind || !Rows[Row].bCanReport) return false; Picked.Toggle(Rows[Row].Chat); return true; }
-void FMCReportUi::ListScroll(double V) // ChatSelectionList.setScrollAmount: the top asks for older messages
+void FMCReportUi::ListScroll(double V)
 {
 	const double Before = List.Scroll; List.SetScroll(V); if (Screen == EScreen::Select && List.Max() > 1.0E-5 && V <= 1.0E-5 && !FMath::IsNearlyEqual(V, Before, 1.0E-5)) Extend();
 }
@@ -260,14 +258,14 @@ void FMCReportUi::Build(FMCGuiList& L)
 	{
 		TArray<FMCRichText> Lines; TArray<int32> Gap; const auto Text = [&](const FMCRichText& T, int32 MaxRows) { TArray<FMCRichText> A = MCRepSplit(T, W - 50); if (A.Num() > MaxRows) A.SetNum(MaxRows); for (int32 i = 0; i < A.Num(); ++i) { Gap.Add(i ? 0 : 8); Lines.Add(A[i]); } };
 		if (bPrivacyLink) { FMCRichText T = MCRepStyled(MCLang(TEXT("gui.privacy_link.title")), false, 0xFFFF00); for (FMCTextRun& R : T) R.bUnderlined = true; Text(T, 4); Text(MCRepText(TEXT("gui.privacy_link.message")), 15); Text(MCRepStyled(LinkUrl, false, 0xFFFFFF), 1); }
-		else { Lines.Add(FMCRichText()); Gap.Add(8); Text(MCPlainText(MCLang(TEXT("chat.link.confirmTrusted")) + TEXT(" ") + LinkUrl), 15); } // the title is empty (ConfirmLinkScreen.java:29-31)
+		else { Lines.Add(FMCRichText()); Gap.Add(8); Text(MCPlainText(MCLang(TEXT("chat.link.confirmTrusted")) + TEXT(" ") + LinkUrl), 15); }
 		int32 Total = -8; for (const int32 G : Gap) Total += G + 9; Total += 8 + 36; int32 Y = MCRepMid(H, Total); for (int32 i = 0; i < Lines.Num(); ++i) { if (i) Y += Gap[i]; if (Lines[i].Num()) Middle(Lines[i], Y); Y += 9; } Y += 8 + 16;
 		const int32 X = MCRepMid(W, 308); Put(WButton, IdLinkOpen, X, Y, 100, 20, MCRepText(TEXT("chat.link.open"))); Put(WButton, IdLinkCopy, X + 104, Y, 100, 20, MCRepText(TEXT("chat.copy"))); Put(WButton, IdLinkNo, X + 208, Y, 100, 20, MCRepText(TEXT("gui.cancel"))); break;
 	}
 	default: break;
 	}
 	if (Focus && !Focused()) Focus = 0;
-	if (bFirstFocus) { bFirstFocus = false; FMCFocusNav N = Nav(); N.Tab(true); if (N.Focused >= 0) { const FW& F = Widgets[N.Focused]; SetFocus(F.Id); if (F.Kind == WList) SelectRow(List.Selected >= 0 ? List.Selected : NextRow(-1, 1), Screen == EScreen::Reason); } } // Screen.setInitialFocus
+	if (bFirstFocus) { bFirstFocus = false; FMCFocusNav N = Nav(); N.Tab(true); if (N.Focused >= 0) { const FW& F = Widgets[N.Focused]; SetFocus(F.Id); if (F.Kind == WList) SelectRow(List.Selected >= 0 ? List.Selected : NextRow(-1, 1), Screen == EScreen::Reason); } }
 }
 
 const FMCReportUi::FW* FMCReportUi::At(double Mx, double My) const { for (const FW& N : Widgets) if (MCRepIn(Mx, My, N.X, N.Y, N.W + (N.Kind == WBox ? 6 : 0), N.H)) return &N; return nullptr; }
@@ -279,7 +277,7 @@ FMCFocusNav FMCReportUi::Nav() const // nextFocusPath: an empty list and the ski
 }
 
 // ---- drawing ----
-static void MCRepSpriteButton(FMCGuiList& L, const FMCButton& B, int32 Mx, int32 My, double NowMs) // gui/components/SpriteIconButton.java TEXT_AND_ICON: the text beside an icon of 15 x 15
+static void MCRepSpriteButton(FMCGuiList& L, const FMCButton& B, int32 Mx, int32 My, double NowMs)
 {
 	FMCButton Body = B; Body.Text.Reset(); Body.Draw(L, Mx, My, NowMs); const FMCRichText T = MCWidgetLabel(B.Text, B.bActive); const int32 Left = B.X + 2, Right = B.X + B.W - 15 - 4, Wide = L.WidthOf(T);
 	MCScrollingLabel(L, T, B.X + B.W / 2, Left, Right, B.Y, B.Y + B.H, NowMs); const int32 IconX = Wide < Right - Left + 2 ? B.X + B.W / 2 + Wide / 2 + 4 : B.X + B.W - 15 - 2;
@@ -295,17 +293,17 @@ void FMCReportUi::DrawWidgets(FMCGuiList& L, int32 Mx, int32 My)
 		switch (N.Kind)
 		{
 		case WButton: { FMCButton B; B.X = N.X; B.Y = N.Y; B.W = N.W; B.H = N.H; B.Text = N.Text; B.bActive = N.bActive; B.bFocused = bFocus; B.bKeyboard = bKeyboard; if (N.bIcon) MCRepSpriteButton(L, B, Mx, My, Now); else B.Draw(L, Mx, My, Now); break; }
-		case WCheck: // gui/components/Checkbox.java
+		case WCheck:
 		{
 			L.Sprite(FString(Report.bAttested ? TEXT("widget/checkbox_selected") : TEXT("widget/checkbox")) + (bLit ? TEXT("_highlighted") : TEXT("")), N.X, N.Y, 17, 17);
 			TArray<FMCRichText> A = MCRepSplit(N.Text, N.W); if (A.Num() > 2) { A.SetNum(2); const FMCRichText Dots = MCRepText(TEXT("...")); A[1] = MCGui_Head(A[1], L.WidthOf(A[1]) - L.WidthOf(Dots)); FMCRichText D = Dots; for (FMCTextRun& R : D) { R.bHasColor = true; R.Color = -2039584 & 0xFFFFFF; } A[1].Append(D); }
 			int32 Y = N.Y + 8 - A.Num() * 9 / 2; for (const FMCRichText& T : A) { L.String(T, N.X + 21, Y, -1); Y += 9; } break;
 		}
 		case WBox:
-			Box.bFocused = bFocus; Box.Draw(L, Now); // gui/components/MultiLineEditBox.java; the placeholder of an empty box that is not focused (:131-135)
+			Box.bFocused = bFocus; Box.Draw(L, Now);
 			if (Box.Value.IsEmpty() && !bFocus) { L.Clip(N.X + 1, N.Y + 1, N.X + N.W - 1, N.Y + N.H - 1); int32 Y = N.Y + 4; for (const FMCRichText& T : MCRepSplit(MCRepText(TEXT("gui.abuseReport.describe")), N.W - 8)) { L.String(T, N.X + 4, Y, (int32)0xCCE0E0E0); Y += 9; } L.Unclip(); }
 			break;
-		case WText: // gui/components/FocusableTextWidget.java: a border only with the focus, no fill
+		case WText:
 		{
 			if (bFocus) MCRepOutline(L, N.X, N.Y, N.W, N.H, -1); int32 Y = N.Y + 4; for (const FMCRichText& T : MCRepSplit(N.Text, 292)) { L.Centered(T, N.X + N.W / 2, Y, -1); Y += 9; } break;
 		}
@@ -316,7 +314,7 @@ void FMCReportUi::DrawWidgets(FMCGuiList& L, int32 Mx, int32 My)
 			for (int32 i = 0; i < List.Num; ++i)
 			{
 				const int32 T = List.Top(i); if (T + List.ItemH < List.Y || T > List.Y + List.H) continue; const bool bSel = List.Selected == i; const FRow* R = Screen == EScreen::Select ? &Rows[i] : nullptr;
-				const bool bMark = R ? R->Kind == 0 && (bSel || (List.Selected < 0 && Hover == i && R->bCanReport)) : bSel || (Hover == i && !bKeyboard); // shouldHighlightEntry; AbstractSelectionList.extractItem
+				const bool bMark = R ? R->Kind == 0 && (bSel || (List.Selected < 0 && Hover == i && R->bCanReport)) : bSel || (Hover == i && !bKeyboard);
 				if (bMark) { L.Fill(X, T, X + List.RowW, T + List.ItemH, bFocus && bSel ? -1 : -8355712); L.Fill(X + 1, T + 1, X + List.RowW - 1, T + List.ItemH - 1, -16777216); }
 				if (!R) { L.String(MCPlainText(MCReport_ReasonTitle(Reasons[i])), CX + 1, T + 2 + (CH - 9) / 2 + 1, -1); continue; }
 				const int32 CY = T + 2, TY = CY + 1 + (CH - 9) / 2, Color = R->bCanReport ? -1 : MCRepFaded;
@@ -337,7 +335,7 @@ void FMCReportUi::DrawWidgets(FMCGuiList& L, int32 Mx, int32 My)
 	}
 }
 
-void FMCReportUi::DrawSkin(FMCGuiList& L, const FW& N) // gui/components/PlayerSkinWidget.java + gui/render/pip/GuiSkinRenderer.java
+void FMCReportUi::DrawSkin(FMCGuiList& L, const FW& N)
 {
 	const int32 S = FMath::Max(1, MCGui_ScaleNow()), PW = N.W * S, PH = N.H * S; const FString Key = FString::Printf(TEXT("%s %.2f %.2f %d"), *MCSkin_OfPlayer(Report.Player).Body, SkinX, SkinY, S); static bool bPicture = false;
 	if (Key != SkinKey)
@@ -370,7 +368,7 @@ void FMCReportUi::Draw(FMCGuiList& L, int32 W, int32 H, int32 Mx, int32 My, doub
 	GuiW = W; GuiH = H; LastFrame = GFrameCounter; Now = NowMs; if (Mx != Mouse[0] || My != Mouse[1]) { if (bKeyboard && (Mouse[0] || Mouse[1])) bKeyboard = false; Mouse[0] = Mx; Mouse[1] = My; }
 	if ((List.bScrolling || BoxDown || bBoxBar || bSkinDrag) && !MCRepDown(EKeys::LeftMouseButton)) Release();
 	const bool bWorld = GMCBootState == EMCBootState::Playing; if (!bWorld) MCPanorama_Draw(L, W, H);
-	if (Screen == EScreen::Waiting) // gui/screens/GenericWaitingScreen.java
+	if (Screen == EScreen::Waiting)
 	{
 		if (Wait.GuiW != W || Wait.GuiH != H) { Wait.Open(W, H); Wait.bKeyboardNav = bKeyboard; if (bFirstFocus) Wait.SetInitialFocus(); bFirstFocus = false; WaitTickMs = NowMs; }
 		for (; NowMs - WaitTickMs >= 50.0; WaitTickMs += 50.0) Wait.Tick(); Wait.Draw(L, Mx, My, NowMs); Speak(); return;
@@ -439,7 +437,7 @@ bool FMCReportUi::Click(double Mx, double My, int32 Button)
 	{
 		List.Grab(Mx, My); int32 Row = List.At(Mx, My); if (Row < 0) break;
 		if (Screen == EScreen::Reason) { SelectRow(Row, true); SetFocus(N->Id); break; }
-		if (Rows[Row].Kind) break; const int32 Before = Rows.Num(), Id = N->Id; SelectRow(-1, false); Row += Rows.Num() - Before; if (ToggleRow(Row)) { SelectRow(Row, false); SetFocus(Id); } break; // MessageEntry.mouseClicked, then the container gives the entry the focus
+		if (Rows[Row].Kind) break; const int32 Before = Rows.Num(), Id = N->Id; SelectRow(-1, false); Row += Rows.Num() - Before; if (ToggleRow(Row)) { SelectRow(Row, false); SetFocus(Id); } break;
 	}
 	}
 	return true;
@@ -453,10 +451,10 @@ void FMCReportUi::Wheel(double ScrollY)
 void FMCReportUi::Drag(double Mx, double My, double DY)
 {
 	const double DX = Mx - DragX; DragX = Mx;
-	if (bSkinDrag) { SkinX = FMath::Clamp(SkinX - (float)DY * 2.5F, -50.0F, 50.0F); SkinY += (float)DX * 2.5F; } // PlayerSkinWidget.onDrag
+	if (bSkinDrag) { SkinX = FMath::Clamp(SkinX - (float)DY * 2.5F, -50.0F, 50.0F); SkinY += (float)DX * 2.5F; }
 	else if (List.bScrolling) ListScroll(List.DragTo(My, DY));
 	else if (bBoxBar) {} // the box moves its bar itself (FMCMultiLineBox::Draw)
-	else if (BoxDown) Box.Drag(Mx, My); // MultiLineEditBox.onDrag: the selection follows
+	else if (BoxDown) Box.Drag(Mx, My);
 }
 
 void FMCReportUi::Escape()
@@ -468,11 +466,11 @@ void FMCReportUi::Escape()
 	case EScreen::Reason: case EScreen::Select: Go(EScreen::Edit, true); break;
 	case EScreen::Link: if (LinkFrom == EScreen::None) Leave(OnBack); else Go(LinkFrom, true); break; // ConfirmLinkScreen: callback.accept(false)
 	case EScreen::Waiting: { FMCGenericWaitingScreen Copy = Wait; Copy.Key(41); break; }
-	default: break; // DiscardReportWarningScreen.shouldCloseOnEsc is false
+	default: break;
 	}
 }
 
-bool FMCReportUi::Key(int32 Vk, bool bShift, bool bCtrl) // Screen.keyPressed (:134-165)
+bool FMCReportUi::Key(int32 Vk, bool bShift, bool bCtrl)
 {
 	if (Vk == 41) { Escape(); return true; } if (Vk == 13 || Vk == 88) Vk = 40; bKeyboard = true; MCNarrate_Input(EMCNarrationTrigger::Keyboard);
 	if (Screen == EScreen::Waiting) { Wait.bKeyboardNav = true; FMCGenericWaitingScreen Copy = Wait; const uint32 Mine = Serial; Copy.Key(Vk, bShift); if (Mine == Serial && Screen == EScreen::Waiting) Wait.Nav = Copy.Nav; return true; }
@@ -484,7 +482,7 @@ bool FMCReportUi::Key(int32 Vk, bool bShift, bool bCtrl) // Screen.keyPressed (:
 	}
 	if (F && bSelection) { if (F->Kind == WButton || F->Kind == WCheck) { if (F->bActive) Press(F->Id); return true; } if (F->Kind == WList && Screen == EScreen::Select) return ToggleRow(List.Selected); return true; }
 	const int32 Dir = Vk == VkUp ? 0 : Vk == VkDown ? 1 : Vk == VkLeft ? 2 : Vk == VkRight ? 3 : -1; if (Vk != 9 && Dir < 0) return false; const bool bReason = Screen == EScreen::Reason;
-	if (F && F->Kind == WList && Dir >= 0) { if (const int32 Next = NextRow(List.Selected, Dir == 0 ? -1 : Dir == 1 ? 1 : 0); Next >= 0) { SelectRow(Next, bReason); return true; } SelectRow(-1, bReason); } // ObjectSelectionList.nextFocusPath
+	if (F && F->Kind == WList && Dir >= 0) { if (const int32 Next = NextRow(List.Selected, Dir == 0 ? -1 : Dir == 1 ? 1 : 0); Next >= 0) { SelectRow(Next, bReason); return true; } SelectRow(-1, bReason); }
 	FMCFocusNav N = Nav(); const int32 Old = N.Focused; if (Dir >= 0) N.Arrow(Dir); else N.Tab(!bShift);
 	if (N.Focused >= 0 && N.Focused != Old) { const FW& To = Widgets[N.Focused]; SetFocus(To.Id); if (To.Kind == WList) SelectRow(List.Selected >= 0 ? List.Selected : NextRow(-1, Dir == 0 || (Dir < 0 && bShift) ? -1 : 1), bReason); }
 	return true;
@@ -505,13 +503,13 @@ void FMCReportUi::Speak()
 	case EScreen::Reason: Title = L(TEXT("gui.abuseReport.reason.title")); break;
 	case EScreen::Select: Title = MCRepJoin(L(TEXT("gui.chatSelection.title")), L(TEXT("gui.chatSelection.context"))); break;
 	case EScreen::Warning: Title = MCTextString(WarnTitle); break;
-	case EScreen::Waiting: Title = MCRepJoin(WaitTitle, MCTextString(Wait.MessageText)); break;
+	case EScreen::Waiting: Title = MCRepJoin(WaitTitle, MCTextString(Wait.Message)); break;
 	case EScreen::Link: Title = bPrivacyLink ? MCRepJoin(L(TEXT("gui.privacy_link.title")), L(TEXT("gui.privacy_link.message"))) : MCRepJoin(FString(), L(TEXT("chat.link.confirmTrusted")) + TEXT(" ") + LinkUrl); break;
 	default: return;
 	}
 	MCNarrate_Screen(FString::Printf(TEXT("report %u"), Serial), Title, Now, [this](TArray<FMCNarratable>& Out)
 	{
-		if (Screen == EScreen::Waiting) { if (Wait.bButtonActive) Out.Add(MCNarrate_Button(1, MCTextString(Wait.ButtonLabel), FString(), Wait.Nav.Focused == 0, MCRepIn(Mouse[0], Mouse[1], (GuiW - 150) / 2, FMath::Min(120 + FMath::Max(MCRepSplit(Wait.MessageText, 360).Num() + 1, 5) * 9, GuiH - 40), 150, 20))); return; }
+		if (Screen == EScreen::Waiting) { if (Wait.bButtonActive) Out.Add(MCNarrate_Button(1, MCTextString(Wait.ButtonLabel), FString(), Wait.Nav.Focused == 0, MCRepIn(Mouse[0], Mouse[1], (GuiW - 150) / 2, FMath::Min(120 + FMath::Max(MCRepSplit(Wait.Message, 360).Num() + 1, 5) * 9, GuiH - 40), 150, 20))); return; }
 		for (const FW& N : Widgets)
 		{
 			if (!N.bActive) continue; const bool bFocus = N.Id == Focus, bHover = MCRepIn(Mouse[0], Mouse[1], N.X, N.Y, N.W, N.H); const FString Text = MCTextString(N.Text);
@@ -522,7 +520,7 @@ void FMCReportUi::Speak()
 			case WBox: Out.Add(MCNarrate_Box(N.Id, MCLang(TEXT("gui.abuseReport.comments")), Box.Value, bFocus, bHover)); break;
 			case WText: Out.Add(MCNarrate_Message(N.Id, Text, bFocus, bHover)); break;
 			case WSkin: { FMCNarratable A; A.Id = N.Id; A.bFocused = bFocus; A.bHovered = bHover; A.Update = [](const FMCNarrationOutput&) {}; Out.Add(A); break; }
-			case WList: // ObjectSelectionList.updateWidgetNarration
+			case WList:
 			{
 				const int32 Hover = List.At(Mouse[0], Mouse[1]); FMCNarratable A; A.Id = N.Id; A.bFocused = bFocus; A.bHovered = Hover >= 0;
 				A.Update = [this, Hover, bFocus](const FMCNarrationOutput& O)
@@ -550,7 +548,7 @@ void MCReportUi_DrawDraftButton(FMCGuiList& L, FMCButton& B, bool bOnlyUnreporta
 {
 	const bool bDraft = MCReportUi_DraftMatters(bOnlyUnreportableLater); B.TooltipKey = bDraft ? TEXT("menu.disconnect.draft_report.tooltip") : TEXT(""); if (bDraft) MCRepSpriteButton(L, B, Mx, My, NowMs); else B.Draw(L, Mx, My, NowMs);
 }
-bool MCReportUi_HasRecentMessages(const FGuid& Id) // SocialInteractionsPlayerList.collectProfilesFromChatLog
+bool MCReportUi_HasRecentMessages(const FGuid& Id)
 {
 	const FMCChatLog& Log = MCReport_Context().Log; for (int32 i = Log.End(); i >= Log.Start(); --i) if (const FMCLoggedMessage* M = Log.Lookup(i); M && M->bPlayer && M->Sig.Num() && M->Sender == Id) return true; return false;
 }
@@ -561,7 +559,7 @@ FMCReportButton MCReportUi_PlayerButton(const FGuid& Id)
 }
 void MCReportUi_ReportPlayer(const FGuid& Id, const FString& Name, bool bBlocked, TFunction<void()> OnBack)
 {
-	if (!MCReport_Enabled()) return; FMCReportUi::FAsk A; A.Id = Id; A.Name = Name; A.bChatDisabledOrBlocked = !MCMC_CanReceivePlayerChat() || bBlocked; A.bRecentMessages = MCReportUi_HasRecentMessages(Id);
-	const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id); if (!E) E = GMCHud.Tab.Seen.Find(Id); A.bChatReportable = E ? E->Chat.Has() : true; // PlayerInfo.hasVerifiableChat; a player known from the chat log only counts as reportable
+	if (!MCReport_Enabled()) return; FMCReportUi::FAsk A; A.Id = Id; A.Name = Name; A.bChatDisabledOrBlocked = !MCChat_Allows(false) || bBlocked; A.bRecentMessages = MCReportUi_HasRecentMessages(Id);
+	const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id); if (!E) E = GMCHud.Tab.Seen.Find(Id); A.bChatReportable = E ? E->Chat.Has() : true;
 	GMCReportUi.OpenPlayer(A, OnBack);
 }

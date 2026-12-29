@@ -1,38 +1,34 @@
-// ParticleEngine and the ClientLevel calls that make particles. Coordinates: Minecraft blocks. Game thread only.
+// Makes, moves and draws all particles. What the kinds look like: World/Motes/MCMoteKinds.cpp. Coordinates: Minecraft blocks. Game thread only.
 #pragma once
-
-#include "World/Particles/MCParticleCore.h"
+#include "World/Motes/MCMote.h"
 
 class FMCReader;
-struct FNbtTag;
 class UMCConnection;
 class UWorld;
 
-struct FMCExplosionParticle { mcp::ParticleOptions Particle; float Scaling = 1, Speed = 1; int32 Weight = 1; }; // Weighted<ExplosionParticleInfo>
+struct FMCExplosionParticle { FMCMoteSpec Particle; float Scaling = 1, Speed = 1; int32 Weight = 1; }; // one of the kinds an explosion throws about; Weight: how often compared with the others
 
 namespace MCParticles
 {
-	// ParticleTypes.STREAM_CODEC. false = the packet cannot be read any further.
-	bool Read(FMCReader& R, mcp::ParticleOptions& Out, UMCConnection& Conn);
+	bool Read(FMCReader& R, FMCMoteSpec& Out, UMCConnection& Conn); // a spec as the server writes it; false: the rest of the packet cannot be read
+	void Packet(FMCReader& R, UMCConnection& Conn);                 // the server wants particles somewhere
 
-	void Add(const mcp::ParticleOptions& Options, const FVector& Pos, const FVector& Vel = FVector::ZeroVector, bool bOverrideLimiter = false, bool bAlwaysShow = false); // ClientLevel.addParticle
-	void Add(const FString& Type, const FVector& Pos, const FVector& Vel = FVector::ZeroVector);
-	mcp::Particle* Create(const mcp::ParticleOptions& Options, const FVector& Pos, const FVector& Vel); // ParticleEngine.createParticle: no distance rule; may be null
-	void AddRaw(mcp::Particle* P);                                                                      // ParticleEngine.add; takes ownership
-	void Emitter(int32 Eid, const mcp::ParticleOptions& Options, int32 LifeTime = 3);                    // createTrackingEmitter
-	void DestroyBlock(const FIntVector& At, uint32 State);                                               // addDestroyBlockEffect
-	void Brush(const FVector& At, int32 Face, uint32 State, const FVector& View, bool bRightArm);        // BrushItem.spawnDustParticles
-	void HitBlock(const FIntVector& At, int32 Face, uint32 State);                                       // addBreakingParticles
-	void Explosion(const FVector& Center, float Radius, int32 Blocks, const TArray<FMCExplosionParticle>& Particles); // trackExplosionEffects
-	void PickupItem(int32 ItemEid, int32 TakerEid);                                                      // ItemPickupParticle; call before the entity goes
-	void Packet(FMCReader& R, UMCConnection& Conn);                                                      // ClientboundLevelParticles
+	void Add(const FMCMoteSpec& Spec, const FVector& Pos, const FVector& Vel = FVector::ZeroVector, bool bAnyway = false, bool bImportant = false); // by the player's setting and distance; bAnyway: always, bImportant: sometimes even at Minimal
+	void Add(const FString& Kind, const FVector& Pos, const FVector& Vel = FVector::ZeroVector);
+	bool Make(const FMCMoteSpec& Spec, const FVector& Pos, const FVector& Vel, FMCMote& Out);     // only made, not in the world yet
+	void Put(FMCMote&& M);                                                                        // into the world with the next tick
+	void Emitter(int32 Eid, const FMCMoteSpec& Spec, int32 Ticks = 3);                            // a cloud around an entity for some ticks
+	void DestroyBlock(const FIntVector& At, uint32 State);
+	void HitBlock(const FIntVector& At, int32 Face, uint32 State);
+	void Brush(const FVector& At, int32 Face, uint32 State, const FVector& View, bool bRightArm);
+	void Explosion(const FVector& Center, float Radius, int32 Blocks, const TArray<FMCExplosionParticle>& Particles);
+	void PickupItem(int32 ItemEid, int32 TakerEid);                                               // the item flies to whoever took it; call before the entity goes
+	void Firework(const FVector& Pos, const FVector& Vel, const TArray<FMCFireworkExplosion>& Stars);
 
-	void Tick(UWorld* World, UMCConnection* Conn);  // 20 Hz
-	void Draw(UWorld* World, float Partial);        // every frame
+	void Tick(UWorld* World, UMCConnection* Conn); // 20 times a second
+	void Draw(UWorld* World, float Partial);       // every frame
 	void Clear();
-	int32 Count(); int32 Count(mcp::ParticleRenderType Group);
-	FString SpriteName(uint32 State); // "block/dirt": the name of getParticleMaterial(state).sprite(); empty when there is none
-	mcp::ClientLevel& Level();
+	int32 Count(); int32 Count(EMCMoteGroup Group);
+	FString SpriteName(uint32 State);              // "block/dirt": the picture a block's crumbs are cut from; empty when it has none
 }
-
-void MCParticles_AtlasChanged(); // the block atlas was stitched again: the particle sprites in it moved
+void MCParticles_AtlasChanged(); // the block pictures moved within their sheet

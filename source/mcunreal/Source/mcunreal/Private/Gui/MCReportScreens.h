@@ -1,7 +1,4 @@
-// MCReportScreens.h: reporting a player. CL/gui/screens/reporting of 26.4: ReportPlayerScreen, AbstractReportScreen with ChatReportScreen, SkinReportScreen and
-// NameReportScreen, ReportReasonSelectionScreen, ChatSelectionScreen + ChatSelectionLogFiller, DiscardReportWarningScreen, DraftIconButton, and the
-// GenericWaitingScreen and ConfirmLinkScreen they open. One screen at a time, as Gui.setScreen. The host draws GMCReportUi in place of its own screen while
-// IsOpen() and hands it the input: FMCSocialScreen for the game, others with the functions at the end.
+// MCReportScreens.h: reports a player: what for, which messages, and the pages on the way. A page that wants them asks IsOpen() and hands them its input.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -26,24 +23,22 @@ struct FMCReportList // AbstractSelectionList / ObjectSelectionList with rows of
 	void Back(FMCGuiList& L) const;       // extractListBackground
 	void Front(FMCGuiList& L) const;      // extractListSeparators + extractScrollbar
 	bool Grab(double Mx, double My);      // updateScrolling
-	double DragTo(double My, double DY) const; // AbstractScrollArea.mouseDragged: the new scroll amount
+	double DragTo(double My, double DY) const;
 };
 
 struct FMCReportUi
 {
 	enum class EScreen : uint8 { None, Player, Edit, Reason, Select, Warning, Waiting, Link };
-	struct FAsk // what PlayerOptionsScreen.report (:323-339) knows about the player
+	struct FAsk
 	{
 		FGuid Id; FString Name; bool bChatDisabledOrBlocked = false, bChatReportable = false, bRecentMessages = false, bSkinReportable = true;
 	};
 
 	bool IsOpen() const { return Screen != EScreen::None; }
-	void OpenPlayer(const FAsk& Ask, TFunction<void()> OnBack);  // PlayerOptionsScreen.report: a draft for this player asks first. OnBack = setScreen(lastScreen)
-	// ReportingContext.draftReportHandled. False: there is no draft that matters (the caller goes on, onDiscard). True: the question is open; OnGoOn runs when the
-	// player throws the draft away, OnBack when he goes back.
+	void OpenPlayer(const FAsk& Ask, TFunction<void()> OnBack);
 	bool AskDraft(bool bQuit, bool bOnlyUnreportableLater, TFunction<void()> OnGoOn, TFunction<void()> OnBack);
-	void OpenLink(const FString& Url, bool bPrivacy, TFunction<void()> OnBack = nullptr); // ConfirmLinkScreen.confirmLinkNow; OnBack when no report screen is open
-	void Removed();                                              // another screen took the place of this one: Screen.removed of the open one, then none
+	void OpenLink(const FString& Url, bool bPrivacy, TFunction<void()> OnBack = nullptr);
+	void Removed();
 
 	void Draw(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, int32 My, double NowMs);
 	bool Click(double Mx, double My, int32 Button);
@@ -52,9 +47,9 @@ struct FMCReportUi
 	void Drag(double Mx, double My, double DY);
 	bool Key(int32 Vk, bool bShift, bool bCtrl);                 // true = used up, the key types nothing
 	bool Char(TCHAR C);                                          // false: nothing took it
-	void Escape();                                               // Screen.keyPressed :134-138: shouldCloseOnEsc -> onClose
+	void Escape();
 	bool Watch();                                                // false when the open screen was not drawn for a while: its host is gone, Removed was run
-	bool bKeyboard = false;                                      // Minecraft.getLastInputType().isKeyboard
+	bool bKeyboard = false;
 
 private:
 	enum EW : uint8 { WButton, WCheck, WBox, WList, WText, WSkin };
@@ -76,7 +71,7 @@ private:
 
 	void Go(EScreen To, bool bSame = false);  // setScreen: removed() of the old one, added() and init() of the new one; bSame = the same screen object comes back
 	void Leave(const TFunction<void()>& To);  // setScreen of the host
-	void Edit(const FMCReport& R);            // Report.createScreen
+	void Edit(const FMCReport& R);
 	void Build(FMCGuiList& L);                // the widgets of the open screen, in the order they are added
 	const FW* At(double Mx, double My) const; const FW* Focused() const; FMCFocusNav Nav() const; void SetFocus(int32 Id);
 	void Press(int32 Id); void DrawWidgets(FMCGuiList& L, int32 Mx, int32 My); void DrawTips(FMCGuiList& L, int32 Mx, int32 My); void DrawSkin(FMCGuiList& L, const FW& W); void Speak();
@@ -92,7 +87,7 @@ bool MCReportUi_DraftMatters(bool bOnlyUnreportableLater);
 void MCReportUi_DrawDraftButton(FMCGuiList& L, FMCButton& B, bool bOnlyUnreportableLater, int32 Mx, int32 My, double NowMs);
 void MCReportUi_DrawIconButton(FMCGuiList& L, const FMCButton& B, int32 Mx, int32 My, double NowMs); // TEXT_AND_ICON
 
-struct FMCReportButton { FString Text, TipKey; bool bActive = false, bIcon = false; }; // the report button of PlayerOptionsScreen (:233-245, :143-146)
+struct FMCReportButton { FString Text, TipKey; bool bActive = false, bIcon = false; };
 FMCReportButton MCReportUi_PlayerButton(const FGuid& Id);
-void MCReportUi_ReportPlayer(const FGuid& Id, const FString& Name, bool bBlocked, TFunction<void()> OnBack); // PlayerOptionsScreen.report
+void MCReportUi_ReportPlayer(const FGuid& Id, const FString& Name, bool bBlocked, TFunction<void()> OnBack);
 bool MCReportUi_HasRecentMessages(const FGuid& Id);

@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Components/PrimitiveComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "MCTerrainFaces.h"
 #include "MCTerrainGpu.generated.h"
 
@@ -17,8 +17,6 @@ struct FMCGpuStats { int64 VertexBytes = 0, TotalBytes = 0; int32 Columns = 0, C
 struct FMCVideoMemory { int64 Total = 0, Used = 0, Budget = 0; }; // bytes: of the card, of this program, and what Windows grants this program now. Total 0 = not known
 MCTERRAINGPU_API FMCVideoMemory MCVideoMemory(); // game thread; asks at most twice a second
 
-// The colour of the block light in 7 bits (0 = the ordinary warm torch light): which channel is the strongest and how much the other two have of it. It travels in the alpha byte of the vertex colour, which
-// otherwise only says "alpha test" (255) or "none" (0): 255 - LightColor. The unlit material still reads 1 or 0.
 MCTERRAINGPU_API uint8 MCTerrainGpu_LightColor(const FLinearColor& C);
 MCTERRAINGPU_API FLinearColor MCTerrainGpu_LightHue(uint8 I); // the way back
 

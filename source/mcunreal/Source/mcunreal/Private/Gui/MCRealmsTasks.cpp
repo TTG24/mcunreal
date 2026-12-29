@@ -1,5 +1,3 @@
-// MCRealmsTasks.cpp: util/task/*.java, RealmsLongRunningMcoTaskScreen.java, RealmsLongRunningMcoConnectTaskScreen.java and net/minecraft/realms/RealmsConnect.java.
-// A task's Run is on a worker thread; everything of the game it touches is posted to the game thread (MCRealms_Post), as Minecraft.execute does.
 #include "Gui/MCRealmsScreens.h"
 #include "Gui/MCChat.h"        // GMCBootState, GMCBootStatus
 #include "Gui/MCGameScreens.h"
@@ -15,10 +13,9 @@
 #include "Net/MCServerAddress.h"
 #include "Net/MCServerPacks.h"
 
-// ---- LongRunningTask.java ----
 void FRlmTask::Pause(int64 Seconds) { for (int64 i = 0; i < Seconds * 10 && !IsEngineExitRequested(); ++i) FPlatformProcess::Sleep(0.1f); }
 void FRlmTask::SetScreen(TFunction<FRlmScreenPtr()> Make) { MCRealms_Post([Make = MoveTemp(Make)] { Rlm_SetScreen(Make()); }); }
-void FRlmTask::Fail(const FMCRichText& Message) { Abort(); SetScreen([Message] { return RlmScr_Error(Message, RlmScr_Main()); }); } // :32-36
+void FRlmTask::Fail(const FMCRichText& Message) { Abort(); SetScreen([Message] { return RlmScr_Error(Message, RlmScr_Main()); }); }
 void FRlmTask::Fail(const FMCRealmsFail& F) { Fail(Rlm_Lit(F.Error.ErrorMessage())); }
 static void RlmTask_Log(const TCHAR* What, const FMCRealmsFail& F) { UE_LOG(LogMCUnreal, Error, TEXT("REALMS: %s: %s"), What, *F.Error.LogMessage()); }
 
@@ -27,7 +24,7 @@ struct FRlmLongTask : FRlmScreen // RealmsLongRunningMcoTaskScreen
 {
 	FRlmScreenPtr Last; TArray<FRlmTaskRef> Tasks; TSharedRef<FRlmLinear> Layout = Rlm_Column(); FMCRichText Now; TSharedPtr<FRlmDots> Dots;
 	FRlmLongTask(FRlmScreenPtr InLast, const TArray<FRlmTaskRef>& InTasks) : FRlmScreen(FMCRichText()), Last(InLast), Tasks(InTasks) { Now = Tasks[0]->Title(); }
-	void Start() // the thread of the constructor, :40-55
+	void Start()
 	{
 		const FMCRealmsClientRef Client = FMCRealmsClient::Get(); Async(EAsyncExecution::Thread, [Me = TWeakPtr<FRlmNode>(AsShared()), List = Tasks, Client]() mutable
 		{
@@ -39,7 +36,7 @@ struct FRlmLongTask : FRlmScreen // RealmsLongRunningMcoTaskScreen
 		});
 	}
 	void SetTitle(const FMCRichText& T) { if (Dots) Dots->SetMsg(T); Now = T; }
-	virtual void Tick() override // RepeatedNarrator.java: the same text at most every 5 seconds
+	virtual void Tick() override
 	{
 		static FString Said; static double NextMs = 0; if (!Dots) return; const FString S = MCTextString(Dots->Msg); const double Ms = MCRealms_NowMs(); if (S == Said && Ms < NextMs) return; Said = S; NextMs = Ms + 5000; GMCNarrator.SaySystemNow(S);
 	}
@@ -65,7 +62,6 @@ struct FRlmLongConnect : FRlmLongTask // RealmsLongRunningMcoConnectTaskScreen
 };
 FRlmScreenPtr RlmScr_LongConnect(FRlmScreenPtr Last, const FMCRealmsJoinInfo& Address, FRlmTaskRef Task) { const TSharedRef<FRlmLongConnect> S = MakeShared<FRlmLongConnect>(Last, Address, Task); S->Start(); return S; }
 
-// ---- RealmsConnect.java: the connection itself is the one of the server list (MCMenu_RequestConnect) ----
 struct FRlmJoinState { bool bActive = false, bPlayed = false, bKicked = false; FRlmScreenPtr Last; }; static FRlmJoinState GRlmJoin;
 struct FRlmAfterPage { bool bActive = false, bSeen = false; double Since = 0; FString BackKey; FRlmScreenPtr Next; }; static FRlmAfterPage GRlmAfter; // the parent of the DisconnectedScreen
 bool RlmJoin_InRealm() { return GRlmJoin.bActive; }
@@ -80,7 +76,7 @@ static void RlmJoin_Start(const FMCRealmsServerRef& Server, const FString& Addre
 	GRlmJoin = FRlmJoinState(); GRlmJoin.bActive = true; GRlmJoin.Last = Last; GMCSocial.bOnRealm = true; MCReport_Realm(Server->Id, Server->ActiveSlot);
 	MCQuickPlayLog_SetWorldData(EMCQuickPlayType::Realms, LexToString(Server->Id), Server->bName ? Server->Name : FString(TEXT("unknown")));
 }
-static void RlmJoin_Abort() // RealmsConnect.abort, then DownloadedPackSource.cleanupAfterDisconnect
+static void RlmJoin_Abort()
 {
 	if (GRlmJoin.bActive && !GRlmJoin.bPlayed)
 	{
@@ -95,7 +91,6 @@ void RlmJoin_Failed(const TCHAR* TitleKey, const TCHAR* ReasonKey, const TCHAR* 
 	GRlmAfter = FRlmAfterPage(); GRlmAfter.bActive = true; GRlmAfter.Since = MCRealms_NowMs(); GRlmAfter.BackKey = BackKey; GRlmAfter.Next = Next;
 }
 
-// A pack that a realm's address names: DownloadedPackSource.waitForPackFeedback
 struct FRlmPackWait { bool bActive = false; TArray<uint8> Id; TFunction<void(bool)> Done; }; static FRlmPackWait GRlmPack;
 static void RlmPack_Tick()
 {
@@ -109,13 +104,13 @@ void RlmJoin_Tick()
 	if (J.bActive && GMCBootState == EMCBootState::Playing)
 	{
 		if (!J.bPlayed) { J.bPlayed = true; Rlm_SetScreen(nullptr); }
-		J.bKicked = GMCGameScreens.bDisconnected && !GMCGameScreens.Disconnect.bLeaving && GMCGameScreens.Disconnect.ReconfigSince < 0; if (J.bKicked) GMCGameScreens.Disconnect.BackKey = TEXT("gui.back"); // ClientCommonPacketListenerImpl.java:381
+		J.bKicked = GMCGameScreens.bDisconnected && !GMCGameScreens.Disconnect.bLeaving && GMCGameScreens.Disconnect.ReconfigSince < 0; if (J.bKicked) GMCGameScreens.Disconnect.BackKey = TEXT("gui.back");
 	}
 	else if (J.bActive && GMCBootState == EMCBootState::Menu)
 	{
-		if (J.bPlayed && !J.bKicked) RlmJoin_Left(); // Minecraft.java:2228
+		if (J.bPlayed && !J.bKicked) RlmJoin_Left();
 		else if (J.bPlayed) { const FRlmScreenPtr Next = J.Last; J = FRlmJoinState(); GMCMenuScreen = EMCMenuScreen::Title; Rlm_SetScreen(Next); } // the button of the DisconnectedScreen: postDisconnectScreen
-		else { GRlmAfter = FRlmAfterPage(); GRlmAfter.bActive = true; GRlmAfter.Since = MCRealms_NowMs(); GRlmAfter.BackKey = TEXT("gui.back"); GRlmAfter.Next = J.Last; J = FRlmJoinState(); GMCMenuScreen = EMCMenuScreen::Title; } // ClientHandshakePacketListenerImpl.java:223: the menu opens the page with the reason
+		else { GRlmAfter = FRlmAfterPage(); GRlmAfter.bActive = true; GRlmAfter.Since = MCRealms_NowMs(); GRlmAfter.BackKey = TEXT("gui.back"); GRlmAfter.Next = J.Last; J = FRlmJoinState(); GMCMenuScreen = EMCMenuScreen::Title; }
 	}
 	FRlmAfterPage& A = GRlmAfter; if (!A.bActive) return;
 	if (GMCMenuDisconnectOpen) { if (!A.bSeen) { A.bSeen = true; GMCMenuDisconnect.BackKey = A.BackKey; Rlm_SetScreen(nullptr); } }
@@ -185,7 +180,7 @@ struct FRlmTaskDetails : FRlmTask // GetServerDetailsTask
 	FMCRealmsServerRef Server; FRlmScreenPtr Last; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.connect.connecting")); }
 	virtual void Run(FMCRealmsClient& C) override
 	{
-		FMCRealmsJoinInfo A; FMCRealmsFail F; bool bGot = false; for (int32 i = 0; i < 40 && !bGot; ++i) // fetchServerAddress :102-118
+		FMCRealmsJoinInfo A; FMCRealmsFail F; bool bGot = false; for (int32 i = 0; i < 40 && !bGot; ++i)
 		{
 			if (Aborted()) { UE_LOG(LogMCUnreal, Log, TEXT("REALMS: User aborted connecting to realms")); return; } F = FMCRealmsFail(); A = C.Join(Server->Id, F); if (F.bRetry) { Pause(F.DelaySeconds); continue; } if (F) break; bGot = true;
 		}
@@ -199,13 +194,13 @@ struct FRlmTaskDetails : FRlmTask // GetServerDetailsTask
 		if (!A.bAddress) { Fail(Rlm_T(TEXT("mco.errorMessage.connectionFailure"))); return; }
 		SetScreen([A, L = Last, S = Server]() -> FRlmScreenPtr
 		{
-			const TFunction<FRlmScreenPtr()> Go = [A, L, S] { return RlmScr_LongConnect(L, A, RlmTask_Connect(L, S, A)); }; if (A.PackUrl.IsEmpty() || A.PackHash.IsEmpty()) return Go(); // connectScreen :120
-			return RlmPopup_Info(L, Rlm_T(TEXT("mco.configure.world.resourcepack.question")), [A, L, S, Go](FRlmPopup&) { Pack(A, *S, L, Go); }); // resourcePackDownloadConfirmationScreen :124-137
+			const TFunction<FRlmScreenPtr()> Go = [A, L, S] { return RlmScr_LongConnect(L, A, RlmTask_Connect(L, S, A)); }; if (A.PackUrl.IsEmpty() || A.PackHash.IsEmpty()) return Go();
+			return RlmPopup_Info(L, Rlm_T(TEXT("mco.configure.world.resourcepack.question")), [A, L, S, Go](FRlmPopup&) { Pack(A, *S, L, Go); });
 		});
 	}
-	static void Pack(const FMCRealmsJoinInfo& A, const FMCRealmsServer& S, FRlmScreenPtr L, TFunction<FRlmScreenPtr()> Go) // scheduleResourcePackDownload :139-157
+	static void Pack(const FMCRealmsJoinInfo& A, const FMCRealmsServer& S, FRlmScreenPtr L, TFunction<FRlmScreenPtr()> Go)
 	{
-		Rlm_SetScreen(MakeShared<FRlmMessage>(Rlm_T(TEXT("multiplayer.applyingPack")))); const FString Of = !S.MinigameName.IsEmpty() ? TEXT("minigame:") + S.MinigameName : FString::Printf(TEXT("realms:%s:%d"), *S.Name, S.ActiveSlot); // generatePackId :91-95
+		Rlm_SetScreen(MakeShared<FRlmMessage>(Rlm_T(TEXT("multiplayer.applyingPack")))); const FString Of = !S.MinigameName.IsEmpty() ? TEXT("minigame:") + S.MinigameName : FString::Printf(TEXT("realms:%s:%d"), *S.Name, S.ActiveSlot);
 		TArray<uint8> Id; Id.SetNumUninitialized(16); { FMD5 M; const FTCHARToUTF8 U(*Of); M.Update((const uint8*)U.Get(), U.Length()); M.Final(Id.GetData()); } Id[6] = (Id[6] & 0x0F) | 0x30; Id[8] = (Id[8] & 0x3F) | 0x80; // UUID.nameUUIDFromBytes
 		const auto Done = [A, L, Go](bool bOk) { if (bOk) { Rlm_SetScreen(Go()); return; } GMCServerPacks.EndConnection(); UE_LOG(LogMCUnreal, Error, TEXT("REALMS: Failed to download the resource pack of a realm")); Rlm_SetScreen(RlmScr_Error(Rlm_T(TEXT("mco.download.resourcePack.fail")), L)); };
 		if (!A.PackUrl.StartsWith(TEXT("https://"), ESearchCase::IgnoreCase) && !MCRealmsHttp_IsLocal(A.PackUrl)) { Done(false); return; }

@@ -1,4 +1,3 @@
-// PERF JOB 2 (TASK-PERF) — see MeshJobPool.h for the full threading scheme.
 #include "Thread/MeshJobPool.h"
 #include "MCMem.h"
 #include "Render/MCLook.h"
@@ -19,10 +18,6 @@
 #include "Misc/Timespan.h"
 #include <atomic>
 
-// mc.perf.pool: 0 = legacy synchronous remesh on the game thread (TickWorld drains 2/frame),
-// 1 = job pool (2 worker threads build, game thread applies <=2ms/frame).
-// VISFIX item 7 (TASK-VISFIX): default flipped 0 -> 1 per PERF's proven result
-// (game-thread p99 10.72ms -> 0.30ms). mc.perf.pool 0 restores the legacy path.
 static TAutoConsoleVariable<int32> CVarMeshPool(
 	TEXT("mc.perf.pool"), 1,
 	TEXT("PERF JOB 2: 1 = section mesh builds run on the 2-thread MeshJobPool (sphere-order priority), "
@@ -265,8 +260,6 @@ void GMCMeshJobPoolShutdown()
 		Threads = MoveTemp(GThreads);
 		if (GWake) GWake->Trigger(); // manual-reset: wakes both workers out of Wait()
 	}
-	// Join OUTSIDE GCS: a worker finishing its build needs GCS to push the result — waiting
-	// for it while holding the lock deadlocked the whole pool (TASK-PERF-RESUME bug a).
 	for (FRunnableThread* T : Threads)
 	{
 		if (T) { T->WaitForCompletion(); delete T; }

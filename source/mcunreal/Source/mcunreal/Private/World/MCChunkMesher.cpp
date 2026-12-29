@@ -8,41 +8,14 @@
 
 using namespace GMCBlockModels;
 
-// MESHPOL Job 1 — mc.render.ao cvar (task card): 1 = baked per-vertex corner AO (default),
-// 0 = flat (AO=3 on every corner, the pre-AO TEXA4 look). Toggling requires a chunk remesh
-// (re-place a block via mc.test.setblock or rejoin) — AO is baked into vertex colors at mesh
-// time, per the task card ("bake into existing VC at mesh time").
-//
-// Vanilla 26.4 AO mechanism (c264 source, cited per task card):
-//   BlockModelLighter.java prepareQuadAmbientOcclusion :36-205 samples the 4 corner neighbors
-//   (AdjacencyInfo.corners :292-562) and per-neighbor shade via Cache.getShadeBrightness
-//   :688-707 -> BlockBehaviour.java:311-313 getShadeBrightness = isCollisionShapeFullBlock
-//   ? 0.2F : 1.0F. Per-vertex brightness = (shadeA+shadeB+shadeCorner+shadeCenter)*0.25
-//   (:189-192 non-smooth-blend branch). For full-block (shade 0.2) neighbors that average is
-//   EXACTLY the classic AO table: 0 occ -> 1.0, 1 -> 0.8, 2 -> 0.6, 3 -> 0.4 (= 0.4+0.2*AO
-//   with AO = 3 - occ, baked below). Diagonal rule: when both side neighbors are opaque the
-//   corner is not sampled (lightPermeable shortcut :60-114, shadeCorner = shadeCenter) — the
-//   classic (b1&&b2) ? 0 form below; flip-quad triangulation keeps the darker diagonal
-//   (AmbientVertexRemap :603-636 picks the vertex order so the AO gradient follows the
-//   shorter edge; our FaceInfo-order quads + fixed triangulation match for axis-aligned cubes).
-//   Documented approximation vs 26.4: (a) non-full-block occluders (fences/slabs, shade 1.0)
-//   still count as occ 1 here where vanilla averages them as bright; (b) we use single-sample
-//   shade + the 0.4/0.6/0.8/1.0 multiplier table instead of LightCoordsUtil.smoothBlend
-//   (:66-88) light-coords averaging — the task card prescribes exactly this bake.
 static TAutoConsoleVariable<int32> CVarMCAO(
 	TEXT("mc.render.ao"), 1,
 	TEXT("Baked per-vertex ambient occlusion (1, vanilla 26.4 BlockModelLighter) vs flat (0). "));
 
-// Q280: cutoutLeaves option (Options.java:221-226, default true). 1 = fancy: leaf quads stay in the
-// TRANSLUCENT/Semi buffer; 0 = fast: forceOpaque (ModelBlockRenderer.java:46-47
-// `forceOpaque = !cutoutLeaves && blockState.getBlock() instanceof LeavesBlock`; SectionCompiler.java:101
-// picks opaqueQuadOutput). Toggling needs a remesh (synced in MCApplyMcOptions).
 static TAutoConsoleVariable<int32> CVarMCCutoutLeaves(
 	TEXT("mc.render.cutoutleaves"), 1,
-	TEXT("Leaves in the solid pass when 0 (fast graphics, ModelBlockRenderer.java:46-47). Synced from GMCOptions 'cutoutLeaves'."));
+	TEXT("Leaves in the solid pass when 0. Synced from GMCOptions 'cutoutLeaves'."));
 
-// Q280: biomeBlendRadius option (Options.java:475-478 IntRange(0,7) default 2). Applied in the
-// BiomeTint lambda below (ClientLevel.calculateBlockTint :1002-1024). Toggling needs a remesh.
 static TAutoConsoleVariable<int32> CVarMCBiomeBlendRadius(
 	TEXT("mc.render.biomeblendradius"), 2,
 	TEXT("Biome colour blend radius 0..7 (ClientLevel.calculateBlockTint :1002-1024). Synced from GMCOptions 'biomeBlendRadius'."));
@@ -64,7 +37,7 @@ namespace
 	int32 PackLight(int32 Block, int32 Sky) { return Block << 4 | Sky << 20; }
 	int32 SkyOf(int32 P) { return P >> 20 & 15; }
 	int32 BlockOf(int32 P) { return P >> 4 & 15; }
-	int32 SmoothBlend(int32 A, int32 B, int32 C, int32 Center) // LightCoordsUtil.smoothBlend
+	int32 SmoothBlend(int32 A, int32 B, int32 C, int32 Center)
 	{
 		if (SkyOf(Center) > 2 || BlockOf(Center) > 2)
 			for (int32* N : { &A, &B, &C }) { if (*N == 0) *N = Center; else if (SkyOf(*N) == 0) *N |= Center & 0xFF0000; }
@@ -89,7 +62,7 @@ namespace
 			}
 		}
 		int32 Coords(int32 I) const { return Coords(*Facts[I], I); }
-		int32 Coords(const FMCRenderState& S, int32 I) const // LightCoordsUtil.getLightCoords
+		int32 Coords(const FMCRenderState& S, int32 I) const
 		{
 			if (S.Flags & FMCRenderState::Emissive) return 15728880;
 			return BlockOf(Light[I]) < S.LightEmission ? (Light[I] & 0xFF0000) | S.LightEmission << 4 : Light[I];
@@ -144,10 +117,6 @@ namespace
 		}
 	}
 
-	// FluidRenderer.java port: map a sprite-local UV (su left->right 0..1, sv top->bottom
-	// 0..1, per TextureAtlasSprite.getU/getV) through the atlas frame rect to absolute
-	// atlas UVs. Frame 0 of the tile (water_still/lava_still are animated; the mesher
-	// bakes frame 0 like every other tile).
 	void FluidSpriteUV(const UMCBlockRegistry& Reg, int32 Tile, float SU, float SV, float& AU, float& AV)
 	{
 		if (Reg.Tiles.IsValidIndex(Tile))
@@ -159,10 +128,8 @@ namespace
 		}
 		else { AU = 0.0f; AV = 0.0f; }
 	}
-	thread_local bool GMeshFar = false; // LeavesBlock.skipRendering as with cutoutLeaves off, only for far chunks: nobody sees the faces inside a tree from 500 blocks away
+	thread_local bool GMeshFar = false;
 	bool IsLeaves(const FMCModelStore& Models, const FMCRenderState& S) { const int64 Id = &S - &Models.State(0); return Id >= 0 && Id < 37840 && (GCBStateSkip[Id] & 64) != 0; }
-	// ModelBlockRenderer.tesselateBlock for one block; vertices in 1/16 block, Off = where the block sits.
-	// bLeaves = the block class chain contains LeavesBlock (bit 6 of GCBStateSkip, MCBlockRegistry.h:77).
 	template <class FTint> void EmitBaked(const FSectionCache& Cache, const FMCModelStore& Models, const FMCStateModel& Baked, const FMCRenderState& RS, int32 I, int32 WX, int32 WY, int32 WZ,
 		const FVector3f& Off, bool bNether, bool bLeaves, FTint& BiomeTint, FMCChunkMeshData& Out, int32* DirQuads)
 	{
@@ -200,14 +167,7 @@ namespace
 				}
 				T = TintOf[Q.Tint];
 			}
-			// cutoutLeaves 0 (fast graphics): leaf quads bake into the SOLID buffer instead of Semi
-			// (ModelBlockRenderer.java:46-47 forceOpaque; SectionCompiler.java:101 opaqueQuadOutput).
 			const bool bFastLeaves = bLeaves && CVarMCCutoutLeaves.GetValueOnAnyThread() == 0;
-			// Fancy leaves bake to the CUTOUT layer: alpha-tested, never blended (ChunkSectionLayer.java:14
-			// and :34 byTransparency hasTransparent -> CUTOUT; TerrainRenderPipelineVariant.java:20-21 cutout
-			// test 0.5). The masked Solid buffer is our CUTOUT pass, so leaf quads leave the blended Semi
-			// pass entirely; fast leaves mark themselves with vertex alpha 0 so the shader skips the test
-			// (SOLID variant hasAlphaCutout=false, TerrainRenderPipelineVariant.java:17-18).
 			const bool bToSemi = Q.Layer == 2 && !bLeaves;
 			TArray<FMCVertex>& VB = bToSemi ? Out.SemiVerts : Out.SolidVerts; TArray<int32>& TB = bToSemi ? Out.SemiTris : Out.SolidTris;
 			const int32 Base = VB.Num();
@@ -249,8 +209,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 	const int32 BaseZ = Chunk.ChunkZ * 16;
 	const int32 MinY = Chunk.MinSectionY; // section INDEX of section 0: overworld -64/16 = -4 (MCChunk.h:132)
 
-	// Fluid textures resolved once (procedural fluid cubes ignore model JSON geometry).
-	// Still + flowing sprites per FluidModel.java (stillMaterial / flowingMaterial).
 	int32 WaterOverlayTile = INDEX_NONE; // block/water_overlay, seen through glass and leaves
 	int32 WaterTile = INDEX_NONE, LavaTile = INDEX_NONE, WaterFlowTile = INDEX_NONE, LavaFlowTile = INDEX_NONE;
 	for (int32 t = 0; t < Reg.Tiles.Num(); ++t)
@@ -267,10 +225,8 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 	const bool bSkyDim = Env.HasSkyLight(), bNether = Env.NetherShade();
 	const TSharedPtr<const FMCBiomeColors, ESPMode::ThreadSafe> Colors = MCBiomeColors();
 	TMap<int64, FColor> TintCache;
-	// Q280: mc.render.biomeblendradius, read once per build (run-constant cvar, worker-thread safe
-	// like CVarMCAO). Options.java:475-478 IntRange(0,7) default 2.
 	const int32 BlendDist = CVarMCBiomeBlendRadius.GetValueOnAnyThread();
-	auto BiomeTint = [&](int32 Kind, int32 X, int32 Y, int32 Z) -> FColor // ClientLevel.calculateBlockTint :1002-1024; Kind 2 grass 3 foliage 4 dry 5 water
+	auto BiomeTint = [&](int32 Kind, int32 X, int32 Y, int32 Z) -> FColor
 	{
 		const int64 Key = ((int64)(Y + 2048) << 24) | ((int64)Kind << 16) | ((X & 255) << 8) | (Z & 255); // BlendDist constant per build, not in key
 		if (const FColor* F = TintCache.Find(Key)) return *F;
@@ -282,14 +238,11 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 			if (Colors && Colors->Grass.IsValidIndex(Id)) C = Kind == 2 ? MCBiome_GrassAt(*Colors, Id, X + DX, Z + DZ) : Kind == 3 ? Colors->Foliage[Id] : Kind == 4 ? Colors->Dry[Id] : Colors->Water[Id];
 			R += C.R; G += C.G; B += C.B;
 		}
-		// count = (dist*2+1)^2 (:1008), integer channel division (:1023); dist 0 -> one sample /1,
-		// same RGB as the single-biome getColor(getBiome(pos)) path (:1004-1006).
 		const int32 Count = (2 * BlendDist + 1) * (2 * BlendDist + 1);
 		return TintCache.Add(Key, FColor((uint8)(R / Count), (uint8)(G / Count), (uint8)(B / Count)));
 	};
 	const TUniquePtr<FSectionCache> Cache = MakeUnique<FSectionCache>();
 
-	// Run-37: per-direction emitted-quad census, logged once per Build at the end.
 	int32 DirQuads[6] = { 0, 0, 0, 0, 0, 0 };
 
 	for (int32 Sec = 0; Sec < Chunk.Sections.Num(); ++Sec)
@@ -300,12 +253,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 		// superflat test world), so only skip non-single empty sections.
 		if (S.NonEmptyCount == 0 && !S.bSingle) continue;
 
-		// World Y of section Sec = (sectionIndex + MinSectionY) << 4:
-		//   LevelHeightAccessor.java:52-54 getSectionYFromSectionIndex(i) = i + getMinSectionY();
-		//   SectionPos.java:128-129 sectionToBlockCoord(c) = c << 4;
-		//   overworld getMinSectionY = blockToSectionCoord(-64) = -4 (LevelHeightAccessor.java:49-51).
-		// (Was `MinY + Sec * 16` — treated the section index -4 as a world Y, shifting every
-		// block +60 up and making all light samples read from empty sections above the terrain.)
 		const int32 SecBaseY = (MinY + Sec) * 16;
 		Cache->Fill(World, BaseX, SecBaseY, BaseZ, bSkyDim);
 		for (int32 Y = 0; Y < 16; ++Y)
@@ -333,15 +280,12 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 					// solid block's black (sky-light-0, two-sided) inner shell -> 100% black frames.)
 					const FVector3f Off((float)X * 16.0f, (float)WY * 16.0f, (float)Z * 16.0f);
 
-					// ---- FluidRenderer.tesselate: any state holding a fluid, waterlogged blocks and water plants included ----
 					if (const FMCRenderState& FS = Models.State(StateId); FS.Fluid)
 					{
 						const int32 I = FSectionCache::Idx(X, Y, Z), F = FS.Fluid; const FMCRenderState* const* N = &Cache->Facts[I];
 						const bool bLava = F == 2;
 						auto Own = [](const FMCRenderState& S) { return S.Amount / 9.0f; };
 						auto Height = [&](int32 P) { const FMCRenderState& S = *Cache->Facts[P]; return S.Fluid == F ? (Cache->Facts[P + DirStep[1]]->Fluid == F ? 1.0f : Own(S)) : S.Flags & FMCRenderState::Solid ? -1.0f : 0.0f; };
-						// FluidRenderer.java:46-61 isFaceOccludedByState. Cover (DumpModels.java) = the greatest height in 1/16 whose box this face shape still hides:
-						// 0 for none, 16 for a full face, 8 for the side of a bottom slab, which hides water up to half a block high.
 						auto Hidden = [&](int32 Dir, float H) { const uint8 C = N[DirStep[Dir]]->Cover[Dir ^ 1]; return C != 0 && (Dir == 1 ? C == 16 && H == 1.0f : H <= C / 16.0f); }; // isFaceOccludedByNeighbor
 						auto Shown = [&](int32 Dir) { return N[DirStep[Dir]]->Fluid != F && FS.Cover[Dir] != 16; };
 						const bool bUp = N[DirStep[1]]->Fluid != F, bDown = Shown(0) && !Hidden(0, 0.8888889f);
@@ -372,15 +316,8 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 								Vt.Color = FColor((uint8)(T.R * B / 255), (uint8)(T.G * B / 255), (uint8)(T.B * B / 255), 255); Vt.BlockLight = (uint8)(L & 255); Vt.SkyLight = (uint8)(L >> 16 & 255);
 							}
 							TB.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 });
-							// FluidRenderer.java:345-379 addFace(..., addBackFace): the back quad keeps the same
-							// position/UV pairing (x0,x3,x2,x1 / uv0,uv3,uv2,uv1) with reversed vertex order.
 							if (bBack) TB.Append({ Base, Base + 2, Base + 1, Base, Base + 3, Base + 2 });
 						};
-						// FluidState.java:85-97 shouldRenderBackwardUpFace(level, pos.above()): the up face gets a
-						// back face (FluidRenderer.java:196) when any of the 8 neighbours of pos.above() holds a
-						// fluid state that is not this fluid's type and whose block is not isSolidRender. The
-						// centre cell is the fluid itself and never matches, so the 3x3 sweep is the Java
-						// BlockPos.betweenClosed ring around pos.above().
 						bool bUpBack = false;
 						for (int32 ox = -1; ox <= 1 && !bUpBack; ++ox) for (int32 oz = -1; oz <= 1; ++oz)
 						{
@@ -392,7 +329,7 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 						if (bUp && !Hidden(1, FMath::Min(FMath::Min(NW, SW), FMath::Min(SE, NE))))
 						{
 							NW -= 0.001f; SW -= 0.001f; SE -= 0.001f; NE -= 0.001f;
-							double FX = 0, FZ = 0; // FlowingFluid.getFlow; its falling term only tilts y
+							double FX = 0, FZ = 0;
 							for (int32 D = 2; D < 6; ++D)
 							{
 								const FMCRenderState& Nb = *N[DirStep[D]]; if (Nb.Fluid && Nb.Fluid != F) continue;
@@ -412,7 +349,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 								Face(P, { 0.5f - Cs - Sn, 0.5f - Cs + Sn, 0.5f + Cs + Sn, 0.5f + Cs - Sn }, { 0.5f - Cs + Sn, 0.5f + Cs + Sn, 0.5f + Cs - Sn, 0.5f - Cs - Sn }, Flow, ShUp, LightAt(I), bUpBack);
 							}
 						}
-						// FluidRenderer.java:212-235: the down face is added with addBackFace = false.
 						if (bDown) Face({ { 0, Lo, 0 }, { 1, Lo, 0 }, { 1, Lo, 1 }, { 0, Lo, 1 } }, { 0, 1, 1, 0 }, { 0, 0, 1, 1 }, Still, CardinalLight(0, bNether), LightAt(I + DirStep[0]), false);
 						for (int32 D = 2; D < 6; ++D)
 						{
@@ -421,10 +357,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 							constexpr float E = 0.001f;
 							const float X0 = D == 2 ? 0.0f : D == 3 ? 1.0f : D == 4 ? E : 1.0f - E, X1 = D == 2 ? 1.0f : D == 3 ? 0.0f : X0, Z0 = D == 2 ? E : D == 3 ? 1.0f - E : D == 4 ? 1.0f : 0.0f, Z1 = D < 4 ? Z0 : 1.0f - Z0;
 							const int32 Side = !bLava && WaterOverlayTile >= 0 && (N[DirStep[D]]->Flags & FMCRenderState::WaterOverlay) ? WaterOverlayTile : Flow;
-							// FluidRenderer.java:294-303 + :316-339: side faces are added with
-							// addBackFace = !isOverlay; isOverlay is true only when the overlay sprite was
-							// picked, which needs model.overlayMaterial() != null — null for lava
-							// (FluidStateModelSet.java:19-21), so lava sides always get a back face.
 							Face({ { X0, H0, Z0 }, { X1, H1, Z1 }, { X1, Lo, Z1 }, { X0, Lo, Z0 } }, { 0, 0.5f, 0.5f, 0 }, { (1 - H0) * 0.5f, (1 - H1) * 0.5f, 0.5f, 0.5f }, Side, ShUp * CardinalLight(D, bNether), LightAt(I), Side != WaterOverlayTile);
 						}
 					}
@@ -432,7 +364,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 										const EMCSpecial Special = MCSpecial_KindOf(StateId);
 					if (Special != EMCSpecial::None) Out.Specials.Add({ WX, WY, WZ, StateId, Special });
 
-					// ---- the client's own baked model (ModelBlockRenderer.tesselateBlock) ----
 					if (const FMCStateModel* Baked = Models.Model(StateId); Baked && Baked->bAnyQuads)
 					{
 						// bit 6 of Skip = block class chain contains LeavesBlock (MCBlockRegistry.h:77).

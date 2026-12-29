@@ -1,3 +1,4 @@
+// The rules of Unreal's side: which player controller and pawn the game starts with.
 #pragma once
 
 #include "CoreMinimal.h"

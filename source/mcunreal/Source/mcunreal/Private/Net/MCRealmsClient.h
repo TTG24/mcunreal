@@ -1,9 +1,4 @@
-// MCRealmsClient.h: the Realms service (com/mojang/realmsclient/client/RealmsClient.java, RealmsError.java, dto/*, RealmsAvailability.java,
-// gui/task/DataFetcher.java, gui/RealmsDataFetcher.java, gui/RealmsNewsManager.java, util/RealmsPersistence.java, client/Ping.java).
-//
-// Every request of FMCRealmsClient blocks and belongs on a worker thread: MCRealms_Async / MCRealms_Call run one there and give the answer back
-// on the game thread, from MCRealms_Answers(). Nothing is ever asked while nobody is signed in: the answer is then the 401 Java gets.
-// -mcrealmshost=http://127.0.0.1:<port> replaces all three addresses, as RealmsClient.Environment.LOCAL does.
+// MCRealmsClient.h: everything one can ask the service for rented worlds.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -11,8 +6,8 @@
 #include "Net/MCRealmsHttp.h"
 
 FString MCRealms_Args(const FString& Text, const TArray<FString>& Args);  // the %s, %1$s and %% of a translation (TranslatableContents)
-FString MCRealms_Text(const TCHAR* Key, const TArray<FString>& Args = {}); // Component.translatable(key, args).getString()
-bool MCRealms_HasKey(const FString& Key);                                  // Language.has
+FString MCRealms_Text(const TCHAR* Key, const TArray<FString>& Args = {});
+bool MCRealms_HasKey(const FString& Key);
 
 struct FMCRealmsError // RealmsError
 {
@@ -50,7 +45,7 @@ struct FMCRealmsOptions // RealmsWorldOptions
 using FMCRealmsSettings = TArray<TPair<FString, FString>>; // List<RealmsSetting>
 struct FMCRealmsSlot { int32 SlotId = 1; FMCRealmsOptions Options; FMCRealmsSettings Settings; bool IsHardcore() const; static FMCRealmsSlot Defaults(int32 Slot); static FMCRealmsSettings Hardcore(bool b); };
 struct FMCRealmsRegion { const TCHAR* Name; const TCHAR* Id; const TCHAR* Key; };
-TConstArrayView<FMCRealmsRegion> MCRealms_Regions(); // RealmsRegion.values()
+TConstArrayView<FMCRealmsRegion> MCRealms_Regions();
 const FMCRealmsRegion* MCRealms_FindRegion(const FString& Name); // by nameId or by the enum's name; "invalid" for others
 struct FMCRealmsRegionPref { int32 Preference = 1; const FMCRealmsRegion* Region = nullptr; bool operator==(const FMCRealmsRegionPref& O) const { return Preference == O.Preference && Region == O.Region; } }; // 0 automatic player, 1 automatic owner, 2 manual
 struct FMCRealmsRegionData { const FMCRealmsRegion* Region = nullptr; int32 Quality = 5; }; // ServiceQuality 1 great .. 5 unknown
@@ -104,7 +99,7 @@ struct FMCRealmsClient
 	static TSharedRef<FMCRealmsClient, ESPMode::ThreadSafe> Get(); // getOrCreate, game thread
 	bool SignedIn() const { return bSignedIn; } bool IsLocal() const { return bLocal; } const FString& Session() const { return Sid; } const FString& User() const { return Name; } const FString& Token() const { return AccessToken; }
 	bool HasFlag(const TCHAR* Flag); // getFeatureFlags().contains; "v2upload", "download_v2", "realms_in_aks". Waits for the first answer
-	static void SetBlocked(const TSet<FGuid>& Ids); // PlayerSocialManager.isBlocked
+	static void SetBlocked(const TSet<FGuid>& Ids);
 
 	TArray<FMCRealmsServerRef> ListRealms(FMCRealmsFail& F);
 	TArray<FMCRealmsServerRef> ListSnapshotEligibleRealms(FMCRealmsFail& F);
@@ -146,7 +141,7 @@ struct FMCRealmsClient
 	void AcceptInvitation(const FString& Id, FMCRealmsFail& F);
 	void RejectInvitation(const FString& Id, FMCRealmsFail& F);
 	FMCRealmsDownloadInfo RequestDownloadInfo(int64 Id, int32 SlotId, FMCRealmsFail& F);
-	FMCRealmsUploadInfo RequestUploadInfo(int64 Id, FMCRealmsFail& F); static void ForgetUploadToken(int64 Id); // UploadTokenCache.invalidate
+	FMCRealmsUploadInfo RequestUploadInfo(int64 Id, FMCRealmsFail& F); static void ForgetUploadToken(int64 Id);
 	FString CreateUploadSession(int64 Id, int32 SlotId, const FString& ArchiveFormat, TSharedPtr<FMCRealmsCancel, ESPMode::ThreadSafe> Cancel, FMCRealmsFail& F);
 	void AgreeToTos(FMCRealmsFail& F);
 	FString GetNews(FMCRealmsFail& F); // the news link, empty = none
@@ -181,7 +176,7 @@ struct FMCRealmsAvailability { enum class EType : uint8 { Success, IncompatibleC
 TSharedRef<FMCRealmsAvailability> MCRealmsAvailability_Get(); // bDone is set later, on the game thread; asked again after an unexpected error
 
 // ---- DataFetcher ----
-double MCRealms_NowMs(); // Util.timeSource in milliseconds
+double MCRealms_NowMs();
 template <class T> struct TMCRealmsTask // DataFetcher.Task
 {
 	TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Updater; double Period = 60000; int32 MaxBackoff = 0, Failures = 0; // 0 = RepeatedDelayStrategy.CONSTANT
@@ -216,9 +211,9 @@ struct FMCRealmsData // RealmsDataFetcher + RealmsNewsManager
 {
 	TMCRealmsTask<TArray<FMCRealmsNotification>> Notifications; TMCRealmsTask<TArray<FMCRealmsServerRef>> ServerList; TMCRealmsTask<int32> PendingInvites; TMCRealmsTask<bool> Trial; TMCRealmsTask<FString> News; TMCRealmsTask<FMCRealmsOnline> OnlinePlayers;
 	bool bUnreadNews = false; FString NewsLink; void UpdateUnreadNews(const FString& Link);
-	static FMCRealmsData& Get(); // Minecraft.realmsDataFetcher
+	static FMCRealmsData& Get();
 };
 struct FMCRealmsStored { FString NewsLink; bool bUnreadNews = false; };
 FMCRealmsStored MCRealmsStored_Read(); void MCRealmsStored_Write(const FMCRealmsStored& D); // Saved/realms_persistence.json
 
-TArray<TPair<FString, int32>> MCRealms_PingAllRegions(bool bLocal); // Ping.pingAllRegions, worker thread
+TArray<TPair<FString, int32>> MCRealms_PingAllRegions(bool bLocal);

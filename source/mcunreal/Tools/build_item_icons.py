@@ -1,72 +1,5 @@
 #!/usr/bin/env python3
-"""P5F — item icon atlas + wire-id tables extractor.
-
-Source data (G:/minecraftunreal/mc264-data/client-26.4.jar):
-  assets/minecraft/models/item/*.json      layer0 resolution chain (parent inheritance)
-  assets/minecraft/models/block/*.json    block-item fallback (no models/item/<name>.json exists
-                                           for block items — stone.json is NOT in the jar)
-  assets/minecraft/textures/item/*.png    ~837 flat sprites (task card: ~836)
-  assets/minecraft/textures/block/*.png   block texture fallback
-  assets/minecraft/blockstates/*.json     26.4 waxed copper: no models/textures of its own,
-                                          blockstate points at the base model
-                                          (waxed_copper_block.json -> block/copper_block)
-
-Registration order (G:/minecraftunreal/java-src/):
-  m264/net/minecraft/world/item/Items.java          1246 `public static final Item X = ...` fields,
-                                                    wire id = declaration order, 0-based (air=0).
-                                                    Sole registration site: registerItem/registerBlock
-                                                    helpers -> Registry.register(BuiltInRegistries.ITEM, id, item).
-                                                    + 20 `ColorCollection<Item>` fields x16 (DyeColor
-                                                    record order) + 15 `WeatheringCopperCollection<Item>`
-                                                    fields x8: registration order = weathering
-                                                    (unaffected/exposed/weathered/oxidized) then waxed x4
-                                                    (WeatheringCopperCollection.java forEach :66-76,
-                                                    ByState.create(v)=v x4 :132-134); names =
-                                                    PREFIXES[i] + weathering-side name
-                                                    (prefixWithState :25-27, PREFIXES :20-23).
-                                                    COPPER_BLOCK special names
-                                                    ("copper_block","copper","copper","copper")
-                                                    BlockItemIds.java:814-820; other 14 via
-                                                    createSimpleCopper(base) BlockItemIds.java:841-843.
-  m264/net/minecraft/references/ItemIds.java        FIELD = create("path")  (302 entries)
-  m264/net/minecraft/references/BlockItemIds.java   FIELD = BlockItemId.create("block"[, "item"])
-                                                    (793 entries; 2-arg overload: item path = 2nd arg,
-                                                     BlockItemId.java:12-19)
-  m264/net/minecraft/core/component/DataComponents.java  123 fields :117-456, wire id = declaration
-                                                    order; kind classified from the
-                                                    networkSynchronized(...) codec expression per field.
-
-Wire formats implemented in the generated C++ skipper (MCConnection.cpp container cases):
-  ItemStack.OPTIONAL (ItemStack.java:125,:172-197): varint count; <=0 empty; else varint item id
-    + DataComponentPatch (DataComponentPatch.java:64-93: varint posCount + varint negCount;
-    positive = varint type id + payload; negative = varint id only).
-  Component payloads: Tool.java:27-36 + Rule :68-76; Weapon.java:19-20;
-    Enchantable.java:14 (varint); Repairable.java:18-19 (holderSet(ITEM));
-    ItemAttributeModifiers.java:39-40 + Entry (~:295-312) + Display (:126-160);
-    AttributeModifier.java:22-27 (Identifier + DOUBLE + enum varint);
-    EquipmentSlotGroup.java:26 (enumCodec varint);
-    FoodProperties.java:30-36 (VAR_INT + FLOAT + BOOL);
-    Consumable.java:49-61 (FLOAT + enum varint + optional IDENT + BOOL + consume-effect list);
-    ConsumeEffect.java:16-40 (registry varint id 0-4 + per-type payload; ByteBufCodecs.registry
-    .dispatch); ConsumeEffect types: apply_effects=remove_effects=clear_all_effects=
-    teleport_randomly=play_sound (registration order :25-40).
-    Equippable.java:63-84 composite; EquipmentSlot enumCodec varint (EquipmentSlot.java:23);
-    ResourceKey.streamCodec = Identifier UTF string (ResourceKey.java); optional = BOOL + payload
-    (ByteBufCodecs.java:412-425); either = BOOL(true=left) + payload (:580-595);
-    holderSet = VarInt(count+1); -1 -> named tag Identifier string; else direct holder varints
-    (ByteBufCodecs.java:712-730); list = VarInt count + elements; BlockPos = LONG
-    (FriendlyByteBuf.java:296-298).
-
-Emits:
-  Content/MCUnreal/Textures/mcitems.png   (POT atlas, BLEED=1 + GAP=2, build_gui_sprites.py scheme)
-  Source/mcunreal/Public/Generated/MCItemIcons.generated.h
-    GItemIcons[1686]  wire id -> atlas rect + UV
-    GItemNames[1686]  wire id -> jar item path (for logs)
-    GCompTypes[123]   wire id -> {name, kind} for the container-case component skipper
-
-Re-runnable: PYTHONIOENCODING=utf-8 python Tools/build_item_icons.py
-Fails loud (sys.exit) on count/pattern mismatches.
-"""
+"""Makes one of the files of the game."""
 import json
 import os
 import re
@@ -134,11 +67,8 @@ def main():
     jar_names = set(zf.namelist())
 
     # ---- item wire ids ----------------------------------------------------------
-    # Items.java: 1246 `public static final Item X` fields + 20 `ColorCollection<Item>`
-    # fields (each registering 16 items in DyeColor record order, ColorCollection.java:14-36
     # VALUES/NAMES) + 15 `WeatheringCopperCollection<Item>` fields (each registering 8 items:
     # weathering unaffected/exposed/weathered/oxidized then waxed x4,
-    # WeatheringCopperCollection.java:66-76) -> 1246 + 320 + 120 = 1686 wire ids, air=0,
     # declaration order.
     decl_re = re.compile(r'public static final (Item|ColorCollection<Item>|WeatheringCopperCollection<Item>) (\w+) = (.*)$')
     typed = []
@@ -166,12 +96,6 @@ def main():
     def simple_map(path, pat):
         return dict((m.group(1), m.group(2)) for m in re.finditer(pat, "\n".join(read_java(path))))
 
-    # ItemIds.java factories (ItemIds.java:479-503):
-    #   create("p") | createSpawnEgg(EntityTypeIds.X) -> p+"_spawn_egg" (:495-497)
-    #   createMusicDisc(JukeboxSongs.X) -> "music_disc_"+p (:491-493)
-    #   createPotterySherd(DecoratedPotPatterns.X) -> p+"_pottery_sherd" (:483-485)
-    #   createArmorTrimSmithingTemplate(TrimPatterns.X) -> p+"_armor_trim_smithing_template" (:487-489)
-    #   createSimpleColored(base) -> ColorCollection "<color>_<base>" (:499-502, prefixWithColor ColorCollection.java:61-63)
     itemid_src = "\n".join(read_java(ITEMIDS_JAVA))
     etype = simple_map(os.path.join(SRC, "m264/net/minecraft/world/entity/EntityTypeIds.java"),
                        r'(\w+) = create\("([^"]+)"\)')
@@ -203,20 +127,16 @@ def main():
         itemids[m.group(1)] = trims[m.group(2)] + "_armor_trim_smithing_template"
     for m in re.finditer(r'(\w+) = createSimpleColored\("([^"]+)"\)', itemid_src):
         itemids_colored[m.group(1)] = m.group(2)
-    # BlockItemIds.java: BlockItemId.create("p"[, "item"]) + createSimpleColored(:836-838)
     blockid_src = "\n".join(read_java(BLOCKITEMIDS_JAVA))
     blockids = {}
     blockids_colored = {}
     for m in re.finditer(r'(\w+) = BlockItemId\.create\("([^"]+)"\)', blockid_src):
         blockids[m.group(1)] = m.group(2)
     for m in re.finditer(r'(\w+) = BlockItemId\.create\("([^"]+)",\s*"([^"]+)"\)', blockid_src):
-        blockids[m.group(1)] = m.group(3)  # item path = 2nd arg (BlockItemId.java:12-15)
+        blockids[m.group(1)] = m.group(3)
     for m in re.finditer(r'(\w+) = createSimpleColored\("([^"]+)"\)', blockid_src):
         blockids_colored[m.group(1)] = m.group(2)
     # WeatheringCopper: createSimpleCopper(base) -> weathering-side names (base x4)
-    # (BlockItemIds.java:841-843 + WeatheringCopperCollection.create/same :29-34,
-    #  ByState.create(v)=v x4 :132-134); COPPER_BLOCK uses COPPER_BLOCK_SPECIAL_NAMES
-    # ("copper_block","copper","copper","copper") via prefixWithState(same(...)) (:814-820).
     blockids_copper = {}
     for m in re.finditer(r'(\w+) = createSimpleCopper\("([^"]+)"\)', blockid_src):
         blockids_copper[m.group(1)] = (m.group(2), m.group(2), m.group(2), m.group(2))
@@ -228,7 +148,6 @@ def main():
     print(f"ItemIds: {len(itemids)} plain/factory + {len(itemids_colored)} colored; "
           f"BlockItemIds: {len(blockids)} + {len(blockids_colored)} colored + {len(blockids_copper)} copper")
 
-    # DyeColor NAMES order = ColorCollection record field order (ColorCollection.java:14-16)
     COLORS = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
               "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"]
 
@@ -239,8 +158,6 @@ def main():
         return [(name, c + "_" + base) for c in COLORS]
 
     # WeatheringCopperCollection registration order: weathering (unaffected, exposed,
-    # weathered, oxidized) then waxed x4 (forEach :66-76); name = PREFIXES[i] +
-    # weathering-side name (prefixWithState :25-27, PREFIXES :20-23).
     WCC_PRE = (("", "exposed_", "weathered_", "oxidized_"),
                ("waxed_", "waxed_exposed_", "waxed_weathered_", "waxed_oxidized_"))
 
@@ -298,18 +215,10 @@ def main():
 
     # ---- default max_damage per item ------------------------------------------------
     # The server only syncs the max_damage component when it was explicitly set on the
-    # stack; the item-TYPE default lives in Item.Properties (Item.java:429-431
     # durability(N) -> component(MAX_DAMAGE, N)):
-    #   explicit .durability(N)                    e.g. ELYTRA 432 (Items.java:1498),
-    #                                              FLINT_AND_STEEL/BRUSH 64 (:1551,:2764)
-    #   sword/pickaxe/axe/shovel/hoe(ToolMaterial) -> ToolMaterial.durability
-    #                                              (ToolMaterial.java:24-30: WOOD 59,
     #                                               STONE 131, COPPER 190, IRON 250,
     #                                               DIAMOND 1561, GOLD 32, NETHERITE 2031)
-    #   humanoidArmor(ArmorMaterials.M, ArmorType.T) -> ArmorType.unitDurability x
     #                                              ArmorMaterial multiplier
-    #                                              (ArmorType.java:6-10,26-28;
-    #                                               ArmorMaterials.java:8-38)
     TOOLMAT_DUR = {"WOOD": 59, "STONE": 131, "COPPER": 190, "IRON": 250,
                    "DIAMOND": 1561, "GOLD": 32, "NETHERITE": 2031}
     ARMOR_MULT = {"LEATHER": 5, "COPPER": 11, "CHAINMAIL": 15, "IRON": 15, "GOLD": 7,
@@ -610,7 +519,6 @@ def main():
     atlas.save(OUT_PNG)
     print(f"wrote {OUT_PNG}")
 
-    # ---- data component types (DataComponents.java field order) ---------------------
     comp_fields = parse_fields(read_java(DATACOMP_JAVA),
                                r'public static final DataComponentType<[^>]*>*\s*(\w+) = register\((.*)$',
                                EXPECTED_COMP_FIELDS)
@@ -654,7 +562,7 @@ def main():
         "compostable": "RESOLVABLE_INT", "cooking_fuel": "RESOLVABLE_INT",
         "brewing_fuel": "RESOLVABLE_INT",
         "mob_visibility": "REG_VARINT", "map_post_processing": "REG_VARINT",
-        "dyed_color": "INT32",  # DyedItemColor = ByteBufCodecs.INT (DyedItemColor.java)
+        "dyed_color": "INT32",
         # holder sets
         "provides_banner_patterns": "HOLDER_SET", "dispense_behavior": "HOLDER_SET",
         "damage_resistant": "HOLDER_SET", "repairable": "HOLDER_SET",
