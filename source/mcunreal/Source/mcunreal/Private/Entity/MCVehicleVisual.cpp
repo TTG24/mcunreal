@@ -186,8 +186,8 @@ void FMCVehicleVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 		// FallingBlockRenderer.submit :28-39; the card maps the falling block's block state to R.ObjectData.
 		const uint32 FbState = Ctx.R->ObjectData;
 		if (Ctx.World && Ctx.World->GetState(FMath::FloorToInt32(Ctx.R->Pos.X), FMath::FloorToInt32(Ctx.R->Pos.Y), FMath::FloorToInt32(Ctx.R->Pos.Z)) == FbState) return; // shouldRender: still the block itself, or landed already
-		const FMCModel* FbModel = GMCBlockRegistry.GetModel(FbState); // the :31-32 RenderShape.MODEL gate: void states (air) have no geometry
-		if (FbModel && FbModel->RenderType != MC_RT_VOID)
+		const FMCBlockState* FbInfo = GMCBlockRegistry.GetState(FbState); // a state without a block model (air) draws nothing
+		if (FbInfo && !(FbInfo->Flags & GMCBlockModels::MCOF_INVISIBLE))
 		{
 			FMCPose Pose;
 			Pose.Translate(-0.5, 0.0, -0.5); // :34
@@ -208,7 +208,7 @@ void FMCVehicleVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 		S.isUnderWater = IsUnderWater(Ctx); // :63
 		S.rowingTimeLeft = MCBoat_RowTime(bPaddleState[0], PaddlePositions[0], Ctx.Partial);  // :64 getRowingTime(0, partialTicks), AbstractBoat.java:364-366
 		S.rowingTimeRight = MCBoat_RowTime(bPaddleState[1], PaddlePositions[1], Ctx.Partial); // :65
-		Model->setupAnim(S); // ModelFeatureRenderer.java:35; the generated BoatModel animates the paddles from the rowing times
+		Model->Animate(S); // ModelFeatureRenderer.java:35; the generated BoatModel animates the paddles from the rowing times
 		const FMCPose Pose = BoatPose(Ctx, S.isUnderWater);
 		const FString Tex = TEXT("mob/") + Texture; // "mob/boat/oak" = Textures/mob/boat/oak.png (MCVisualCtx.h:29)
 		MCVis_Part(*Model->root, Pose, Tex, false, Ctx.Light, Out); // :39 submitModel with NO_OVERLAY and tint -1; the hurt feedback is the wobble rotation only
@@ -250,9 +250,9 @@ void FMCVehicleVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 		else DisplayBlock = MCVehicle_StateOf(TEXT("air"), {});                                                                  // AbstractMinecart.java:574-576 Blocks.AIR.defaultBlockState()
 	}
 	const int32 Custom = Ctx.Int(MCKey::AbstractMinecart::DATA_ID_CUSTOM_DISPLAY_BLOCK, 0); const uint32 Shown = Custom ? (uint32)Custom : DisplayBlock;
-	const FMCModel* DM = GMCBlockRegistry.GetModel(Shown);
+	const FMCBlockState* DM = GMCBlockRegistry.GetState(Shown);
 	const bool bChest = !Custom && T == TEXT("chest_minecart"); // drawn by the chest model, not by a block model
-	MS.bHasDisplayBlock = bChest || DM && DM->RenderType != MC_RT_VOID; // :57 (&& binds first) !
+	MS.bHasDisplayBlock = bChest || DM && !(DM->Flags & GMCBlockModels::MCOF_INVISIBLE); // :57 (&& binds first) !
 	FMCPose Pose;
 	MCMinecart_Pose(Pose, MS); // submit :39-68: seed jitter, oldRender, hurt rotation, display-block pose, scale(-1, -1, 1)
 	MCVis_Part(*Model->root, Pose, TEXT("mob/minecart/minecart"), false, Ctx.Light, Out); // MINECART_LOCATION :24, submitModel :67 with NO_OVERLAY

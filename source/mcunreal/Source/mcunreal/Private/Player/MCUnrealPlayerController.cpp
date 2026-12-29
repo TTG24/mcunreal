@@ -465,10 +465,6 @@ static TAutoConsoleVariable<int32> CVarDebugEntities(
 	TEXT("mc.debug.entities"), 0,
 	TEXT("1 = log entity spawns/positions/teleports/removes/data to the log (FMCEntityStore.bDebugLog)."));
 
-static TAutoConsoleVariable<int32> CVarDebugPlayerModel(
-	TEXT("mc.debug.playermodel"), 0,
-	TEXT("1 = client-side-only steve model actor 5 blocks ahead of the camera (TASK-P4 E4). "
-	     "Not a server entity — pure local visual for model/UV verification."));
 
 static TAutoConsoleVariable<FString> CVarTestTp(
 	TEXT("mc.test.tp"), TEXT(""),
@@ -504,10 +500,6 @@ static TAutoConsoleVariable<FString> CVarEntSpawnItem(
 	     "(TypeName \"item\", synched-data key 0 = ITEM_STACK serializer 7). Default itemWireId "
 	     "1035 (diamond, Items.java declaration order), count 1, pos in front of eye. "
 	     "Consumed after firing."));
-static TAutoConsoleVariable<int32> CVarEntAnimLog(
-	TEXT("mc.ent.animlog"), 0,
-	TEXT("P4F GA1: 1 = per-20Hz-step log of walk state + applied right_hind_leg.xRot vs the "
-	     "QuadrupedModel.java:68-71 formula cos(pos*0.6662)*1.4*speed (epsilon check)."));
 static TAutoConsoleVariable<FString> CVarEntRemove(
 	TEXT("mc.ent.remove"), TEXT(""),
 	TEXT("P4F GA3: one-shot \"[eid]\" — FMCEntityStore.Remove + OnEntityRemove (same path as the "
@@ -5093,7 +5085,6 @@ void AMCUnrealPlayerController::TickEntities()
 			{
 				// Mirror of the PLAY_CB_DAMAGE_EVENT dispatch (LivingEntity.java:2071-2082).
 				R->HurtTime = 10;
-				R->Anim.Speed = 1.5f;          // walkAnimation.setSpeed(1.5F) :2072
 				UE_LOG(LogMCUnreal, Log, TEXT("ENT HURT(local) eid=%d hurtTime=10 speed=1.5 ambientReset=-80"), Eid);
 			}
 			else
@@ -5260,38 +5251,11 @@ void AMCUnrealPlayerController::TickEntities()
 	// Vanilla runs these in LivingEntity.tick / Mob.baseTick at 20Hz; one anim step per 0.05s of
 	// engine time keeps per-step distance == vanilla per-tick distance for updateWalkAnimation.
 	const float P4FDt = 0.05f; // this function runs once per game tick
-	const bool bAnimLog = CVarEntAnimLog.GetValueOnGameThread() != 0;
 	for (auto& Pair : Store.Entities)
 	{
 		FMCEntityRecord& R = Pair.Value;
 		R.AnimTickAccum += P4FDt;
-		bool bStepped = false;
-		float StepDist = 0.0f;
-		while (R.AnimTickAccum >= 0.05f)
-		{
-			R.AnimTickAccum -= 0.05f;
-			bStepped = true;
-			const FVector RP = R.GetRenderPos();
-			StepDist = (float)FVector::Dist(RP, R.LastAnimPos); // MC blocks this tick
-			R.LastAnimPos = RP;
-			MCEntityAnimator::UpdateWalk(R.Anim, StepDist); // LivingEntity.java:2662-2665
-			if (R.TypeName.Contains(TEXT("chicken")))
-				MCEntityAnimator::UpdateChickenFlap(R.Anim, R.bOnGround); // Chicken.java:121-133
-			R.Anim.AgeTicks++;
-			if (R.HurtTime > 0) R.HurtTime--;  // hurtTime counts down per tick (:2074-2075)
-			if (R.DeathTime > 0) R.DeathTime--;
-		}
-		// GA1 formula check: applied setupAnim rotation vs the c264 formula.
-		if (bStepped && bAnimLog && R.TypeName.Contains(TEXT("pig")))
-		{
-			TMap<FString, FMCEntityAnimRot> AnimRots;
-			MCEntityAnimator::SetupAnim(TEXT("pig"), R.Anim, AnimRots);
-			const float Applied = AnimRots.FindRef(TEXT("right_hind_leg")).X;
-			const float Formula = FMath::Cos(R.Anim.Position * 0.6662f) * 1.4f * R.Anim.Speed; // QuadrupedModel.java:68-71
-			UE_LOG(LogMCUnreal, Log, TEXT("ENT ANIM eid=%d speed=%.4f pos=%.4f age=%d stepDist=%.4f applied=%.6f formula=%.6f diff=%.6f"),
-				R.Eid, R.Anim.Speed, R.Anim.Position, R.Anim.AgeTicks, StepDist, Applied, Formula,
-				FMath::Abs(Applied - Formula));
-		}
+		while (R.AnimTickAccum >= 0.05f) { R.AnimTickAccum -= 0.05f; ++R.Anim.AgeTicks; if (R.HurtTime > 0) --R.HurtTime; if (R.DeathTime > 0) --R.DeathTime; }
 	}
 
 	// Q51a: per-entity client sim before the render loop, once over the whole store:
@@ -5368,8 +5332,7 @@ void AMCUnrealPlayerController::TickEntities()
 		if (!R) continue; // removed between delegate fire and tick
 		// P4F: pass anim state + hurt time (walk rotations, red tint, item spin/bob age).
 		A->TickVisual(*R); R->Events.Reset(); if (A->HasVisual()) continue;
-		A->UpdatePose(R->GetRenderPos(), R->GetRenderYaw(), R->GetRenderPitch(), R->GetRenderHeadYaw(),
-			&R->Anim, R->HurtTime);
+		A->MoveItem(R->GetRenderPos());
 		if (const FMCMetaValue* MV = R->TypeName.EndsWith(TEXT("item")) ? R->Metadata.Find(MCKey::ItemEntity::DATA_ITEM) : nullptr; MV && MV->ItemId > 0)
 			A->SetItemStack(MV->ItemId, MV->ItemCount);
 	}
@@ -5402,37 +5365,6 @@ void AMCUnrealPlayerController::TickEntities()
 		}
 	}
 
-	const bool bPM = CVarDebugPlayerModel.GetValueOnGameThread() != 0;
-	if (bPM && bMcStateValid)
-	{
-		if (!PlayerModelActor)
-		{
-			if (UWorld* W = GetWorld())
-			{
-				PlayerModelActor = W->SpawnActor<AMCEntityActor>();
-				if (PlayerModelActor) PlayerModelActor->InitEntity(-1, TEXT("minecraft:player"));
-			}
-		}
-		if (PlayerModelActor)
-		{
-			// 5 blocks ahead of the eye, along the MC view vector (same Dir as the interactor).
-			const FVector Eye(McX, McY + (double)GMCPlayer.EyeHeight(), McZ);
-			const double PR = FMath::DegreesToRadians((double)McPitch);
-			const double YR = FMath::DegreesToRadians((double)McYaw);
-			const FVector Dir(
-				-FMath::Sin(YR) * FMath::Cos(PR),
-				-FMath::Sin(PR),
-				FMath::Cos(YR) * FMath::Cos(PR));
-			const FVector Pos = Eye + Dir * 5.0;
-			PlayerModelActor->UpdatePose(Pos, McYaw, McPitch, McYaw);
-		}
-	}
-	else if (PlayerModelActor)
-	{
-		PlayerModelActor->Destroy();
-		PlayerModelActor = nullptr;
-	}
-
 	MCOwnBody_Tick(*Connection); // Q66: own body visual, once per 20 Hz tick (Connection checked at :1745)
 }
 
@@ -5456,29 +5388,9 @@ void AMCUnrealPlayerController::SpawnEntityActor(const FMCEntityRecord& E)
 	if (!W) return;
 	AMCEntityActor* A = W->SpawnActor<AMCEntityActor>();
 	if (!A) return;
-	// InitEntity logs + returns false for types with no extracted model (actor stays meshless).
 	A->InitEntity(E.Eid, E.TypeName);
 	EntityActors.Add(E.Eid, A);
-	// TEXA4 run39 crash fix (EXCEPTION_ACCESS_VIOLATION reading 0x3b6f35e0 in InitEntity's
-	// MeshComp->SetMaterial, MCEntityActor.cpp:275): GetEntityMaterial caches its runtime
-	// UMaterials in a plain static TMap<FString, TObjectPtr<UMaterialInterface>> (invisible to the
-	// GC) created via NewObject(GetTransientPackage()). When every actor holding a given texname is
-	// destroyed (run39 14:11:17 mass entity wipe) a GC purge collects the transient material, but the
-	// static cache keeps the dangling TObjectPtr; the next spawn of that texname hands the freed
-	// pointer to SetMaterial -> AV. Rooting the material on first bind (right after InitEntity binds
-	// it to the component) keeps it alive for the process lifetime, so the cache never dangles.
-	// ~11 entity textures -> negligible permanent root cost. MeshComp is private on AMCEntityActor;
-	// FindComponentByClass is public AActor API.
-	if (UProceduralMeshComponent* PMC = A->FindComponentByClass<UProceduralMeshComponent>())
-	{
-		if (UMaterialInterface* M = PMC->GetMaterial(0))
-		{
-			M->AddToRoot();
-		}
-	}
-	// P4F: pass anim state + hurt time so synth pigs/items animate from the first tick.
-	A->TickVisual(E); A->UpdatePose(E.GetRenderPos(), E.GetRenderYaw(), E.GetRenderPitch(), E.GetRenderHeadYaw(),
-		&E.Anim, E.HurtTime);
+	A->TickVisual(E); A->MoveItem(E.GetRenderPos());
 	UE_LOG(LogMCUnreal, Log, TEXT("ENT ACTOR spawn eid=%d type=%s renderpos=(%.3f, %.3f, %.3f) yaw=%.1f pitch=%.1f head=%.1f"),
 		E.Eid, *E.TypeName,
 		E.GetRenderPos().X, E.GetRenderPos().Y, E.GetRenderPos().Z,

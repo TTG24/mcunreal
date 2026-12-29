@@ -1428,7 +1428,6 @@ namespace
 }
 
 // Q269: defined in Entity/MCEntityActor.cpp — drops the entity texel bake cache (unity build, same module)
-void MCEntity_ReloadPackTextures();
 void MCWorldTexture_ReloadPacks(); // Entity/MCModelDraw.cpp
 void MCGuiEntity_ReloadPacks();
 void MCSkin_GuiChanged() { for (auto It = GSmoothFileCache.CreateIterator(); It; ++It) if (It.Key().StartsWith(TEXT("skin:mob/skins/"))) It.RemoveCurrent(); MCGuiEntity_ReloadPacks(); MCItemIcon::ReloadPackTextures(); } // a skin arrived
@@ -1497,7 +1496,6 @@ void MCGui_ReloadPackTextures()
 	GSmoothFileCache.Empty(); for (const auto& R : GRawTexCache) if (!R.Key.StartsWith(TEXT("glintgui/"))) Drop(R.Value.T); GRawTexCache.Empty();
 	MCGui_ApplyPackSprites();
 	MCWorldTexture_ReloadPacks(); MCGuiEntity_ReloadPacks();
-	MCEntity_ReloadPackTextures();    // Q269: the entity bakes rebuild with the textures/entity/** overrides
 }
 
 // FontManager.prepare + apply: the font files of all packs over the game's own, every provider loaded, every font baked. Also when an option of the fonts changes.

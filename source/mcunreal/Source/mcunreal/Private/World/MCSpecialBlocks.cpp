@@ -367,7 +367,7 @@ namespace
 		for (const FK& K : Ks) if (N.StartsWith(K.Key))
 		{
 			static TMap<FString, std::unique_ptr<mcm::Model>*> Ms; std::unique_ptr<mcm::Model>*& M = Ms.FindOrAdd(K.Key); if (!M) M = new std::unique_ptr<mcm::Model>(mcm::MakeModel(K.Class, K.Layer)); if (!*M) return;
-			mcm::RenderState R; R.animationPos = Anim; (*M)->setupAnim(R); B.Add((*M)->root, P, Skin.IsEmpty() ? FString(TEXT("mob/")) + K.Tex : Skin); break;
+			mcm::RenderState R; R.animationPos = Anim; (*M)->Animate(R); B.Add((*M)->root, P, Skin.IsEmpty() ? FString(TEXT("mob/")) + K.Tex : Skin); break;
 		}
 	}
 

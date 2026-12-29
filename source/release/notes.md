@@ -1,3 +1,9 @@
+**Second build of 1.0.6**
+
+- How creatures move is now written by us. Before, that part was translated from Minecraft's code by a script. It was compared with Minecraft in thousands of situations and moves the same.
+- The shapes of creatures and blocks are no longer inside our program. They come only from your own copy of Minecraft.
+- Already on 1.0.6? The launcher offers this build once more under the same number.
+
 **New in 1.0.6**
 
 - **MCUnreal can only be played with an account that owns Minecraft: Java Edition.** The launcher asks Mojang before every start, and the game asks again itself. Without a yes there is no title screen, no singleplayer and no server. Playing without the internet is no longer possible: the check needs it at the start.

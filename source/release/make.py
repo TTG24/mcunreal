@@ -1,4 +1,5 @@
 """Puts a release together:  python make.py VERSION      (after build.sh, launcher/setup/pack_setup.py and launcher.sh)
+AGAIN=1: the same version once more with other files; the line break after the number makes launchers of 1.0.6 see it (later ones compare the build).
 assets/MCUnreal-Setup.exe, assets/MCUnreal-game-VERSION.zip, assets/mcunreal.json. Looks into every file for what must not go out: things of Mojang, source code, debug files, places and names of the maker's computer."""
 import hashlib, json, os, re, sys, zipfile, glob, time
 R = 'G:/minecraftunreal/'; O = R + 'dev/release/'; A = O + 'assets/'; V = sys.argv[1]; G = O + 'pub/Windows/'; files = []
@@ -36,5 +37,5 @@ with zipfile.ZipFile(z, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as q:
     for a, n in sorted(files, key=lambda x: x[1]): q.writestr(zipfile.ZipInfo(n, (2026, 1, 1, 0, 0, 0)), clean(open(a, 'rb').read()), zipfile.ZIP_DEFLATED, 6)
 piece = lambda f: {'file': os.path.basename(f), 'size': os.path.getsize(f), 'sha256': hashlib.sha256(open(f, 'rb').read()).hexdigest()}
 news = [l.strip() for l in open(O + 'news.txt', encoding='utf-8') if l.strip()]; assert 0 < len(news) <= 3 and all(len(l) <= 70 for l in news), 'news.txt: one to three lines of at most 70 characters, for the notice in the launcher'
-json.dump({'version': V, 'tag': 'v' + V, 'news': news, 'files': hashlib.sha256(open(O + 'setup/setup.bin', 'rb').read() + open(O + 'setup/dump.jar', 'rb').read()).hexdigest()[:16], 'game': piece(z), 'launcher': piece(A + 'MCUnreal-Setup.exe')}, open(A + 'mcunreal.json', 'w'), indent=1)
+json.dump({'version': V + ('\n' if os.environ.get('AGAIN') else ''), 'tag': 'v' + V, 'news': news, 'files': hashlib.sha256(open(O + 'setup/setup.bin', 'rb').read() + open(O + 'setup/dump.jar', 'rb').read()).hexdigest()[:16], 'game': piece(z), 'launcher': piece(A + 'MCUnreal-Setup.exe')}, open(A + 'mcunreal.json', 'w'), indent=1)
 print(len(files), 'files,', sum(os.path.getsize(a) for a, _ in files) // 1048576, 'MB, zip', os.path.getsize(z) // 1048576, 'MB', round(time.time() - t), 's'); print('\n'.join(map(str, bad)) or 'nothing found that must not go out')

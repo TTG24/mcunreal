@@ -47,112 +47,18 @@ static TAutoConsoleVariable<int32> CVarMCBiomeBlendRadius(
 	TEXT("mc.render.biomeblendradius"), 2,
 	TEXT("Biome colour blend radius 0..7 (ClientLevel.calculateBlockTint :1002-1024). Synced from GMCOptions 'biomeBlendRadius'."));
 
-// VIS3 JOB 2: mc.grassdump — set to a block name (e.g. grass_block) and every quad emitted for
-// that block on the next remesh is logged: buffer (Solid/Semi), vertex base index (= emission
-// order inside the buffer), element index, face, tile index + atlas name, tint index, light,
-// shade, corner brightness, and per-vertex pos/UV/baked vertex color. The grass block side is
-// two coplanar quads (vanilla models/block/grass_block.json: element 0 faces use #side,
-// element 1 the four side faces use #overlay tintindex 0, both AABB [0,0,16]) — this dump says
-// which one is black and why, instead of guessing. Trigger a remesh with mc.test.setblock on
-// the block after setting the cvar.
-static TAutoConsoleVariable<FString> CVarMCDumpName(
-	TEXT("mc.grassdump"), TEXT(""),
-	TEXT("Block name whose emitted quads are logged at remesh (e.g. grass_block). Empty = off."));
-
 namespace
 {
-	// FaceInfo.java vertex orders (corner bits: 1=x-max, 2=y-max, 4=z-max) for
-	// DOWN, UP, NORTH, SOUTH, WEST, EAST, transcribed from the Extent lists:
-	//   FaceInfo.java:11-16 DOWN  = (MIN_X,MIN_Y,MAX_Z)(MIN_X,MIN_Y,MIN_Z)(MAX_X,MIN_Y,MIN_Z)(MAX_X,MIN_Y,MAX_Z) = {4,0,1,5}
-	//   FaceInfo.java:17-22 UP    = (MIN_X,MAX_Y,MIN_Z)(MIN_X,MAX_Y,MAX_Z)(MAX_X,MAX_Y,MAX_Z)(MAX_X,MAX_Y,MIN_Z) = {2,6,7,3}
-	//   FaceInfo.java:23-28 NORTH = (MAX_X,MAX_Y,MIN_Z)(MAX_X,MIN_Y,MIN_Z)(MIN_X,MIN_Y,MIN_Z)(MIN_X,MAX_Y,MIN_Z) = {3,1,0,2}
-	//   FaceInfo.java:29-34 SOUTH = (MIN_X,MAX_Y,MAX_Z)(MIN_X,MIN_Y,MAX_Z)(MAX_X,MIN_Y,MAX_Z)(MAX_X,MAX_Y,MAX_Z) = {6,4,5,7}
-	//   FaceInfo.java:35-40 WEST  = (MIN_X,MAX_Y,MIN_Z)(MIN_X,MIN_Y,MIN_Z)(MIN_X,MIN_Y,MAX_Z)(MIN_X,MAX_Y,MAX_Z) = {2,0,4,6}
-	//   FaceInfo.java:41-46 EAST  = (MAX_X,MAX_Y,MAX_Z)(MAX_X,MIN_Y,MAX_Z)(MAX_X,MIN_Y,MIN_Z)(MAX_X,MAX_Y,MIN_Z) = {7,5,1,3}
-	// The registry (MCBlockRegistry.cpp GFaceVertOrder :126-133) baked FaceVerts with a DIFFERENT
-	// wrong table for 5 of 6 faces (UP {4,6,7,5} -> quads on the z=16 plane, SOUTH {6,2,3,7} ->
-	// y=16 plane, NORTH {7,5,0,4} -> twisted, WEST {4,0,2,6}, EAST {7,3,1,5}), so the mesher
-	// rebuilds quad positions here from FMCModelElem::Corners (post-rotation AABB corners).
-	const int32 GFaceCornerOrders[6][4] = {
-		{ 4, 0, 1, 5 }, // down
-		{ 2, 6, 7, 3 }, // up
-		{ 3, 1, 0, 2 }, // north
-		{ 6, 4, 5, 7 }, // south
-		{ 2, 0, 4, 6 }, // west
-		{ 7, 5, 1, 3 }, // east
-	};
-
-	// Rebuild one face quad in FaceInfo vertex order (0..16 block units) from the element's
-	// post-rotation AABB corners. FMCModelElem::Corners[c] = corner c with bit0=x-max,
-	// bit1=y-max, bit2=z-max (MCBlockRegistry.cpp :276-290), element rotation already applied —
-	// the same position pipeline as FaceBakery.bakeVertex (FaceBakery.java:118-157:
-	// vertexInfo.select(from,to) then elementRotation/modelState transforms).
-	// Face.AU/AV stay index-paired: bakeVertex uses faceInfo.getVertexInfo(index) for position
-	// and CuboidFace.getU/getV(uvs, uvRotation, index) for UV (FaceBakery.java:141-142;
-	// CuboidFace.java:18-23 + UVs.getVertexU/V :78-82; Quadrant.rotateVertexIndex
-	// (Quadrant.java:61-63) = (index+shift)%4 — matches the registry's UvIdx=(k+UVRot)&3 bake).
-	void FaceQuadFromCorners(const FMCModelElem& E, int32 F, float Out[12])
+	// Smooth light. The four neighbours that touch a face, as sides of the block (0 down, 1 up, 2 north, 3 south, 4 west, 5 east): two along one edge direction, two along the
+	// other. Corner i of the face lies towards the pair TouchPair(i); an odd side is the far end of its axis.
+	const uint8 GTouch[6][4] = { { 4, 5, 2, 3 }, { 5, 4, 2, 3 }, { 1, 0, 5, 4 }, { 4, 5, 0, 1 }, { 1, 0, 2, 3 }, { 0, 1, 2, 3 } };
+	struct FTouchPair { uint8 A, B; };
+	FTouchPair TouchPair(int32 Dir, int32 i) { return { GTouch[Dir][i < 2 ? 0 : 1], GTouch[Dir][i == 0 || i == 3 ? 3 : 2] }; }
+	// How much light sample i counts at corner v of a face that does not fill its side: the closer the corner lies to that sample, the more (Shape = the face's bounds, then 1 - bounds).
+	float TouchWeight(const float Shape[12], int32 Dir, int32 v, int32 i)
 	{
-		for (int32 k = 0; k < 4; ++k)
-		{
-			const int32 c = GFaceCornerOrders[F][k];
-			for (int32 j = 0; j < 3; ++j) Out[k * 3 + j] = E.Corners[c * 3 + j];
-		}
+		const FTouchPair At = TouchPair(Dir, v), To = TouchPair(Dir, i); return Shape[At.A + (To.A & 1 ? 0 : 6)] * Shape[At.B + (To.B & 1 ? 0 : 6)];
 	}
-
-	// True face normal, vanilla-exact: FaceBakery.calculateFacing (:173-176) =
-	// GeometryUtils.normal(p0,p1,p2) = cross(p1-p0, p2-p0) over the FaceInfo-ordered quad,
-	// then findClosestDirection (:181-197): dot with each Direction unit vec over
-	// Direction.values() order (DOWN,UP,NORTH,SOUTH,WEST,EAST == MCDIR_*), product >= 0 &&
-	// product > closestProduct (STRICT >, init 0.0F — ties keep the earlier direction, unlike
-	// the registry's X-priority SnapNormal). For an unrotated cube the cross product is exactly
-	// the outward axis normal (hand-verified per face: DOWN (0,-256,0), UP (0,256,0),
-	// NORTH (0,0,-256), SOUTH (0,0,256), WEST (-256,0,0), EAST (256,0,0)); for rotated elements
-	// it reproduces vanilla's finalDirection on the rotated quad.
-	void FaceNormalFromQuad(const float P[12], int8& NX, int8& NY, int8& NZ)
-	{
-		const float ax = P[3] - P[0], ay = P[4] - P[1], az = P[5] - P[2]; // p1 - p0
-		const float bx = P[6] - P[0], by = P[7] - P[1], bz = P[8] - P[2]; // p2 - p0
-		const float N[3] = { ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx };
-		const float Unit[6][3] = { { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } };
-		int32 Best = -1;
-		float BestProd = 0.0f;
-		for (int32 d = 0; d < 6; ++d)
-		{
-			const float Prod = N[0] * Unit[d][0] + N[1] * Unit[d][1] + N[2] * Unit[d][2];
-			if (Prod >= 0.0f && Prod > BestProd) { BestProd = Prod; Best = d; }
-		}
-		NX = Best >= 0 ? (int8)Unit[Best][0] : 0;
-		NY = Best >= 0 ? (int8)Unit[Best][1] : 0;
-		NZ = Best >= 0 ? (int8)Unit[Best][2] : 0;
-	}
-
-	// Vanilla face shading by normal direction (CardinalLighting defaults, confirmed in
-	// c264 BlockModelLighter.java): up 1.0, down 0.5, X-facing 0.6, Z-facing 0.8.
-	float FaceShade(int8 NX, int8 NY, int8 NZ)
-	{
-		if (NY == 1) return 1.0f;
-		if (NY == -1) return 0.5f;
-		if (NX != 0) return 0.6f;
-		return 0.8f;
-	}
-
-	// Direction index 0..5 (DOWN, UP, NORTH, SOUTH, WEST, EAST) of a snapped normal.
-	int32 DirOfNormal(int8 NX, int8 NY, int8 NZ)
-	{
-		if (NY < 0) return MCDIR_DOWN;
-		if (NY > 0) return MCDIR_UP;
-		if (NZ < 0) return MCDIR_NORTH;
-		if (NZ > 0) return MCDIR_SOUTH;
-		if (NX < 0) return MCDIR_WEST;
-		return MCDIR_EAST;
-	}
-
-	// Light travels to the GPU as lightmap coordinates (x16); the terrain material samples the live lightmap (MCEnvTexture).
-	struct FMCVertexLight { uint8 Block = 0, Sky = 240; };
-	FMCVertexLight ComputeVertexLight(int32 SkyLevel, int32 BlockLevel) { return { (uint8)(BlockLevel * 16), (uint8)(SkyLevel * 16) }; }
-
-#include "World/MCLighterTables.inl"
 
 	// ---------------------------------------------------------------- vanilla block lighting
 	int32 PackLight(int32 Block, int32 Sky) { return Block << 4 | Sky << 20; }
@@ -209,7 +115,7 @@ namespace
 	void LightSmooth(const FSectionCache& C, const FMCRenderState& S, int32 I, const FMCBakedQuad& Q, bool bNether, FQuadLight& Out) // prepareQuadAmbientOcclusion
 	{
 		float Shape[12]; bool bPartial, bCubic; QuadShape(Q, S, Shape, bPartial, bCubic);
-		const int32 D = DirStep[Q.Dir], Base = bCubic ? I + D : I; const uint8* Cr = GCorners[Q.Dir];
+		const int32 D = DirStep[Q.Dir], Base = bCubic ? I + D : I; const uint8* Cr = GTouch[Q.Dir];
 		int32 L[4]; float Sh[4]; bool bPerm[4];
 		for (int32 c = 0; c < 4; ++c) { const int32 P = Base + DirStep[Cr[c]]; L[c] = C.Coords(P); Sh[c] = C.Facts[P]->Shade; bPerm[c] = (C.Facts[P + D]->Flags & FMCRenderState::LightPermeable) != 0; }
 		auto Corner = [&](int32 a, int32 b, float& OutS, int32& OutL) // vanilla falls back to corner 0 in all four cases
@@ -229,45 +135,13 @@ namespace
 			const int32 O = Remap[Q.Dir][v]; float B = T[v]; int32 Lc = K[v];
 			if (bPartial)
 			{
-				const uint8* W = &GWeights[Q.Dir][v * 8]; float w[4]; for (int32 i = 0; i < 4; ++i) w[i] = Shape[W[i * 2]] * Shape[W[i * 2 + 1]];
+				float w[4]; for (int32 i = 0; i < 4; ++i) w[i] = TouchWeight(Shape, Q.Dir, v, i);
 				B = FMath::Clamp(T[0] * w[0] + T[1] * w[1] + T[2] * w[2] + T[3] * w[3], 0.0f, 1.0f);
 				float Sk = 0, Bl = 0; for (int32 i = 0; i < 4; ++i) { Sk += (K[i] >> 16 & 255) * w[i]; Bl += (K[i] & 255) * w[i]; }
 				Lc = ((int32)Bl & 255) | ((int32)Sk & 255) << 16;
 			}
 			Out.Bright[O] = (uint8)(int32)(As8(B) * Card); Out.Coords[O] = Lc;
 		}
-	}
-
-	// Block.java:303-334 shouldRenderFace. A state occludes when its occlusion shape is
-	// non-empty: canOcclude (initCache: occlusionShape = canOcclude ? getOcclusionShape
-	// : Shapes.empty(), BlockBehaviour.java ~:514) and not Shapes.empty().
-	bool StateOccludes(const FMCBlockState* S)
-	{
-		return S && (S->Flags & MCOF_CAN_OCCLUDE) && !(S->Flags & MCOF_EMPTY_SHAPE);
-	}
-
-	bool Occludes(uint32 StateId, const UMCBlockRegistry& Reg)
-	{
-		return StateOccludes(Reg.GetState(StateId));
-	}
-
-	// Bake one quad from 4 positions (0..16 block units, FaceInfo order) + per-vertex normalized
-	// atlas UVs + per-corner brightness (light*shade*AO already combined per channel).
-	void EmitQuad(TArray<FMCVertex>& Verts, TArray<int32>& Tris, const float Pos[12],
-		const float AU[4], const float AV[4], const FVector4f& Tint,
-		const FMCVertexLight& Light, float Shade, const float AOB[4], const FVector3f& Off, uint16 Tile)
-	{
-		const int32 Base = Verts.Num();
-		for (int32 k = 0; k < 4; ++k)
-		{
-			FMCVertex V;
-			V.Pos = FVector3f(Pos[k * 3] + Off.X, Pos[k * 3 + 1] + Off.Y, Pos[k * 3 + 2] + Off.Z);
-			V.UV = FVector2f(AU[k], AV[k]); V.Tile = Tile; V.BlockLight = Light.Block; V.SkyLight = Light.Sky;
-			const float B = 255.0f * Shade * AOB[k]; // vertexColor = tint x shade x AO in raw sRGB bytes
-			V.Color = FColor((uint8)FMath::Clamp(FMath::RoundToInt32(Tint.X * B), 0, 255), (uint8)FMath::Clamp(FMath::RoundToInt32(Tint.Y * B), 0, 255), (uint8)FMath::Clamp(FMath::RoundToInt32(Tint.Z * B), 0, 255), 255);
-			Verts.Add(V);
-		}
-		Tris.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 }); // counter-clockwise in Minecraft axes faces the viewer
 	}
 
 	// FluidRenderer.java port: map a sprite-local UV (su left->right 0..1, sv top->bottom
@@ -371,32 +245,9 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 	FMCChunkMeshData Out;
 	if (!Reg.bLoaded) return Out;
 
-	// VIS3 JOB 2: read once per build (run-constant cvar, worker-thread safe like CVarMCAO).
-	const FString GDumpName = CVarMCDumpName.GetValueOnAnyThread();
-
 	const int32 BaseX = Chunk.ChunkX * 16;
 	const int32 BaseZ = Chunk.ChunkZ * 16;
 	const int32 MinY = Chunk.MinSectionY; // section INDEX of section 0: overworld -64/16 = -4 (MCChunk.h:132)
-
-	// P2-gate light instrumentation: record every light sample taken for an emitted face.
-	// VIS2 JOB A: light comes from SERVER DATA ONLY. The invented fallbacks (ColTopOpaque
-	// column scan + the `15 - (Top-SY)*2` depth ramp for SK==0) are gone: with the
-	// little-endian light-mask fix and the SkyLightSectionStorage walk-up in
-	// FMCChunk::GetSkyLight (MCChunk.h), a real server packet answers every sample —
-	// absent sky sections walk up to the next section with a layer and read its bottom
-	// row; above the top data section the value is 15; absent block light is 0.
-	auto SampleLight = [&Out, &World](int32 SX, int32 SY, int32 SZ) -> FMCVertexLight
-	{
-		const int32 SK = World.GetSkyLight(SX, SY, SZ);
-		const int32 BK = World.GetBlockLight(SX, SY, SZ);
-		++Out.LightSampleCount;
-		Out.LightSkyMin = FMath::Min(Out.LightSkyMin, SK);
-		Out.LightSkyMax = FMath::Max(Out.LightSkyMax, SK);
-		Out.LightSkySum += SK;
-		Out.LightBlockMax = FMath::Max(Out.LightBlockMax, BK);
-		if (SK == 0 && BK == 0) ++Out.ZeroLightQuads;
-		return ComputeVertexLight(SK, BK);
-	};
 
 	// Fluid textures resolved once (procedural fluid cubes ignore model JSON geometry).
 	// Still + flowing sprites per FluidModel.java (stillMaterial / flowingMaterial).
@@ -436,32 +287,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 		const int32 Count = (2 * BlendDist + 1) * (2 * BlendDist + 1);
 		return TintCache.Add(Key, FColor((uint8)(R / Count), (uint8)(G / Count), (uint8)(B / Count)));
 	};
-	// Non-baked fallback tint: Java BlockTintSources per-state colors the static registry table cannot hold.
-	auto FallbackTint = [&](const FMCBlockState* St, int8 TI, int32 BX, int32 BY, int32 BZ) -> FVector4f
-	{
-		if (TI < 0 || !St) return FVector4f(1, 1, 1, 1); // GetFaceTint semantics (MCBlockRegistry.cpp:440-444)
-		auto F4 = [](int R, int G, int B) { return FVector4f(R / 255.f, G / 255.f, B / 255.f, 1.f); };
-		auto Prop = [&St](const TCHAR* Key, int32 Def) { const FString* V = St->Props.Find(Key); return V ? FCString::Atoi(**V) : Def; };
-		if (St->Name == TEXT("redstone_wire") && TI == 0) // RedstoneWireBlock.java:49-57 COLORS[16] by power property
-		{
-			const float P = Prop(TEXT("power"), 0) / 15.0f;
-			const float R = P * 0.6f + (P > 0.0f ? 0.4f : 0.3f);
-			const float G = FMath::Clamp(P * P * 0.7f - 0.5f, 0.0f, 1.0f);
-			const float B = FMath::Clamp(P * P * 0.6f - 0.7f, 0.0f, 1.0f);
-			return F4(FMath::FloorToInt(R * 255.0f), FMath::FloorToInt(G * 255.0f), FMath::FloorToInt(B * 255.0f)); // ARGB.java:341-343 channel = Mth.floor(value*255)
-		}
-		if ((St->Name == TEXT("melon_stem") || St->Name == TEXT("pumpkin_stem")) && TI == 0) // BlockTintSources.java:171-183 stem(): ARGB.color(age*32, 255-age*8, age*4)
-		{
-			const int32 A = Prop(TEXT("age"), 0);
-			return F4(A * 32, 255 - A * 8, A * 4);
-		}
-		if (St->Name == TEXT("sugar_cane") && TI == 0) // BlockTintSources.java:87-98 colorInWorld = BiomeColors.getAverageGrassColor
-		{
-			const FColor C = BiomeTint(2, BX, BY, BZ);
-			return FVector4f(C.R / 255.f, C.G / 255.f, C.B / 255.f, 1.f);
-		}
-		return Reg.GetFaceTint(St->Name, TI);
-	};
 	const TUniquePtr<FSectionCache> Cache = MakeUnique<FSectionCache>();
 
 	// Run-37: per-direction emitted-quad census, logged once per Build at the end.
@@ -492,14 +317,7 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 					const uint32 StateId = S.GetStateId(X, Y, Z);
 					if (StateId == 0) continue;
 					const FMCBlockState* Info = Reg.GetState(StateId);
-					const FMCModel* Model = Reg.GetModel(StateId);
-					if (!Info || !Model) continue;
-					// VIS2 JOB D: MCOF_TRANSLUCENT (generator: FaceBakery.computeMaterialTransparency
-					// semantics — slot force_translucent or 0<alpha<255 pixels in the face uv rect)
-					// routes this state's cube/cross faces to the Semi second pass, like vanilla's
-					// ChunkSectionLayer.TRANSLUCENT. Fluids keep their own Liquid pass above.
-					const bool bSemi = (Info->Flags & MCOF_TRANSLUCENT) != 0;
-
+					if (!Info) continue;
 					const int32 WX = BaseX + X;
 					const int32 WY = SecBaseY + Y;
 					const int32 WZ = BaseZ + Z;
@@ -611,9 +429,7 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 						}
 					}
 
-					if (Model->RenderType == MC_RT_VOID && MCSpecial_KindOf(StateId) == EMCSpecial::None) continue;
-
-					const EMCSpecial Special = MCSpecial_KindOf(StateId);
+										const EMCSpecial Special = MCSpecial_KindOf(StateId);
 					if (Special != EMCSpecial::None) Out.Specials.Add({ WX, WY, WZ, StateId, Special });
 
 					// ---- the client's own baked model (ModelBlockRenderer.tesselateBlock) ----
@@ -626,117 +442,6 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 							const float Up = (Out.SolidVerts[v].Pos.Y - Off.Y) / 16.0f; const int32 At = Hd - (Up >= 0.9999f ? 1 : 0); Out.SolidVerts[v].Color.A = At < 0 || (Ht == 1 && Up > 0.874f && MCHang_Kind(StateId) == 4) ? 127 : (uint8)(1 + Ht * (Ht - 1) / 2 + At);
 						}
 						continue;
-					}
-					if (Special != EMCSpecial::None) continue;
-					// Below: anything left without a baked model, from our own approximations.
-
-					// ---- CROSS (plants): double-sided quads, no culling/AO, shade 1.0 ----
-					if (Model->RenderType == MC_RT_CROSS)
-					{
-						// VIS2 JOB D: buffer choice per state (e.g. tripwire bakes to TRANSLUCENT).
-						TArray<FMCVertex>& VBuf = bSemi ? Out.SemiVerts : Out.SolidVerts;
-						TArray<int32>& TBuf = bSemi ? Out.SemiTris : Out.SolidTris;
-						const FMCVertexLight Light = SampleLight(WX, WY, WZ);
-						for (const FMCModelCrossQuad& Q : Model->CrossQuads)
-						{
-							if (Q.Tile == 0xFFFF) continue;
-							const FVector4f Tint = FallbackTint(Info, Q.TintIndex, WX, WY, WZ);
-							const float AOB[4] = { 1, 1, 1, 1 };
-							EmitQuad(VBuf, TBuf, Q.Verts, Q.AU, Q.AV, Tint, Light, 1.0f, AOB, Off, Q.Tile);
-							// second winding: cross quads are double-sided (RenderShape CROSS,
-							// ModelBakery renders them with culling off).
-							float RV[12];
-							for (int32 v = 0; v < 4; ++v)
-								for (int32 c = 0; c < 3; ++c)
-									RV[v * 3 + c] = Q.Verts[((3 - v) & 3) * 3 + c];
-							float RU[4], RWr[4];
-							for (int32 v = 0; v < 4; ++v) { RU[v] = Q.AU[(3 - v) & 3]; RWr[v] = Q.AV[(3 - v) & 3]; }
-							EmitQuad(VBuf, TBuf, RV, RU, RWr, Tint, Light, 1.0f, AOB, Off, Q.Tile);
-						}
-						continue;
-					}
-
-					// ---- CUBE ----
-					// VIS2 JOB D: buffer choice per state (glass/stained glass/ice/slime/honey/
-					// tinted glass bake to Out.Semi*, everything else stays in Solid*).
-					TArray<FMCVertex>& VBuf = bSemi ? Out.SemiVerts : Out.SolidVerts;
-					TArray<int32>& TBuf = bSemi ? Out.SemiTris : Out.SolidTris;
-					for (int32 ElemIdx = 0; ElemIdx < Model->Elems.Num(); ++ElemIdx)
-					{
-						const FMCModelElem& E = Model->Elems[ElemIdx];
-						for (int32 F = 0; F < 6; ++F)
-						{
-							const FMCModelFace& Face = E.Faces[F];
-							if (Face.Tile == 0xFFFF) continue;
-
-							// Rebuild the quad in FaceInfo order from the post-rotation AABB corners
-							// (registry FaceVerts carry the broken corner-order bake) and derive the
-							// true normal vanilla-style: cross(p1-p0, p2-p0) -> findClosestDirection
-							// (FaceBakery.java:173-197). Dir/neighbor/shade/AO all key off this normal.
-							float FV[12];
-							FaceQuadFromCorners(E, F, FV);
-							int8 NX, NY, NZ;
-							FaceNormalFromQuad(FV, NX, NY, NZ);
-							const int32 Dir = DirOfNormal(NX, NY, NZ);
-							const int32 LNbX = WX + NX, LNbY = WY + NY, LNbZ = WZ + NZ;
-							const uint32 NbState = World.GetStateId(LNbX, LNbY, LNbZ);
-							// Block.java:303-334 shouldRenderFace on the real client data: mcmodels.bin stores
-							// each state's per-face getFaceOcclusionShape (DumpModels.java:143), the
-							// skipRendering category byte (:150) and the Shapes.joinIsNotEmpty(ONLY_FIRST)
-							// join table (:162-163), so faces between two different blocks of a family
-							// (stairs/slabs/panes/walls/bars/gates) cull exactly like vanilla — the same
-							// call the baked-model path makes (EmitBaked above).
-							if (!Models.ShouldRenderFace(Models.State(StateId), Models.State(NbState), Dir)) continue;
-							++DirQuads[Dir];
-
-							// light sampled at the neighbor (air-side) block
-							const FMCVertexLight Light = SampleLight(LNbX, LNbY, LNbZ);
-							const float Shade = FaceShade(NX, NY, NZ);
-
-							// AO: tangent axes = the two axes the normal is not along.
-							const int32 NormAxis = (NX != 0) ? 0 : (NY != 0 ? 1 : 2);
-							int32 Tang[2] = { 0, 0 };
-							{
-								int32 T = 0;
-								for (int32 a = 0; a < 3; ++a)
-									if (a != NormAxis) Tang[T++] = a;
-							}
-
-							const FVector4f Tint = FallbackTint(Info, Face.TintIndex, WX, WY, WZ);
-							// FV: rebuilt FaceInfo-order quad positions (0..16 units), see above.
-
-							// mc.render.ao gate (Job 1): AO=3 (brightest, 0.4+0.2*3 = 1.0) on every
-							// corner when the cvar is 0 — the flat pre-AO TEXA4 look. Sampling still
-							// runs (3 GetStateId calls per corner) so the cvar toggle is the only delta.
-							// PERF JOB 2: GetValueOnAnyThread — the bake runs on MeshJobPool workers too;
-							// the int read is atomic-enough for a run-constant cvar (default 1, never toggled mid-build).
-							const bool bAOEnabled = CVarMCAO.GetValueOnAnyThread() != 0;
-							float CornerBright[4];
-							for (int32 k = 0; k < 4; ++k)
-							{
-								// corner signs along tangent axes (block-local 0..16; <8 => -1)
-								const float PC[3] = { FV[k * 3], FV[k * 3 + 1], FV[k * 3 + 2] };
-								const int32 SU = PC[Tang[0]] < 8.0f ? -1 : 1;
-								const int32 SV = PC[Tang[1]] < 8.0f ? -1 : 1;
-								int32 S1[3] = { LNbX, LNbY, LNbZ };
-								S1[Tang[0]] += SU;
-								int32 S2[3] = { LNbX, LNbY, LNbZ };
-								S2[Tang[1]] += SV;
-								int32 CC[3] = { LNbX, LNbY, LNbZ };
-								CC[Tang[0]] += SU;
-								CC[Tang[1]] += SV;
-								const bool b1 = Occludes(World.GetStateId(S1[0], S1[1], S1[2]), Reg);
-								const bool b2 = Occludes(World.GetStateId(S2[0], S2[1], S2[2]), Reg);
-								const bool bc = Occludes(World.GetStateId(CC[0], CC[1], CC[2]), Reg);
-								// Diagonal rule: both side neighbors opaque -> AO 0 regardless of corner
-								// (26.4 lightPermeable shortcut, BlockModelLighter.java:60-114).
-								const int32 AO = !bAOEnabled ? 3 : ((b1 && b2) ? 0 : (3 - ((b1 ? 1 : 0) + (b2 ? 1 : 0) + (bc ? 1 : 0))));
-								CornerBright[k] = Shade * (0.4f + 0.2f * (float)AO);
-							}
-
-							EmitQuad(VBuf, TBuf, FV, Face.AU, Face.AV, Tint, Light, 1.0f, CornerBright, Off, Face.Tile);
-
-						}
 					}
 				}
 			}

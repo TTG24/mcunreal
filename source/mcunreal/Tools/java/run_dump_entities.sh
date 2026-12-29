@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regenerates mcentities.bin (all entity models and keyframe animations), the pose answer key and the render state field list.
+# Regenerates mcentities.bin (all entity models and keyframe animations) and the pose answer key.
 D=$(cd "$(dirname "$0")/../.." && pwd); J="/c/java/jdk-25/bin"
 CP=$(python - <<'P'
 import json, os
@@ -13,4 +13,4 @@ P
 )
 O=$(cygpath -w "$(mktemp -d)")
 "$J/javac.exe" -cp "$CP" -d "$O" "$(cygpath -w $D/Tools/java/DumpEntities.java)" 2>&1 | grep -v '^Note' | head -${LINES_MAX:-30}
-cd "$O" && "$J/java.exe" --enable-native-access=ALL-UNNAMED -cp "$O;$CP" DumpEntities "$(cygpath -m $D/Content/MCUnreal/Data/mcentities.bin)" "$(cygpath -m $D/Tools/dev_tests/entity_poses.txt)" "$(cygpath -m $D/Source/mcunreal/Private/Entity/MCRenderStateFields.inl)" G:/minecraftunreal/java-src/c264 G:/minecraftunreal/mc264-data/client-26.4.jar 2>&1 | grep -v '^\s*at java\|WARNING:' | tail -24
+cd "$O" && "$J/java.exe" --enable-native-access=ALL-UNNAMED -cp "$O;$CP" DumpEntities "$(cygpath -m $D/Content/MCUnreal/Data/mcentities.bin)" "$(cygpath -m $D/Tools/dev_tests/entity_poses.txt)" - G:/minecraftunreal/java-src/c264 G:/minecraftunreal/mc264-data/client-26.4.jar 2>&1 | grep -v '^\s*at java\|WARNING:' | tail -24

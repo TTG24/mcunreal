@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Math/RandomStream.h" // FRandomStream (per-entity RandStream)
-#include "Entity/MCEntityAnimator.h"
 #include "Net/MCBuffer.h"
 #include "Net/MCProtocol.h" // FMCTickRateManager (freeze gate for tickEntities)
 #include "Gui/MCGuiOps.h" // FMCRichText
@@ -138,7 +137,7 @@ struct FMCEntityRecord
 	TArray<uint8> Events;                  // entity event bytes not yet handed to the visual
 
 	// --- P4F animation / damage / ambient state ---
-	FMCEntityAnimState Anim;               // walk/flap/age replica (MCEntityAnimator.h)
+	struct { int32 AgeTicks = 0; float BobOffset = 0.0f; } Anim; // dropped items: how long it lies there and where its bobbing starts
 	FVector LastAnimPos = FVector::ZeroVector; // pos at previous 20Hz anim step (walk distance)
 	float AnimTickAccum = 0.0f;            // engine-dt accumulator; anim steps at fixed 20Hz
 	int32 HurtTime = 0;                    // LivingEntity.hurtTime (ticks; :2075, :1894-1898)

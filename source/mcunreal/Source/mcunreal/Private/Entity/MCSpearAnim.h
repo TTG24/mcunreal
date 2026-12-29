@@ -35,7 +35,7 @@ namespace MCSpearAnim
 	void FirstPersonUse(float TicksSinceKineticHitFeedback, FMCPose& PoseStack, float TimeHeld, int32 Arm, const FMCSpear* Item); // SpearAnimations.java:101-130
 	void FirstPersonAttack(float Attack, FMCPose& PoseStack, int32 Invert); // SpearAnimations.java:132-134
 	void FirstPersonAttack(float Attack, FMCPose& PoseStack, int32 Invert, double Translation, bool bRotate); // SpearAnimations.java:136-148
-	void ThirdPersonHandSway(int32 HoldingArm, const FMCSpear* Item, const mcm::RenderState& State, float Out[3]); // the KineticWeapon part of thirdPersonHandUse, SpearAnimations.java:34-49: y, z, x; the rest is in MCEntityPoses.manual.inl
+	void ThirdPersonHandSway(int32 HoldingArm, const FMCSpear* Item, const mcm::RenderState& State, float Out[3]); // the KineticWeapon part of thirdPersonHandUse, SpearAnimations.java:34-49: y, z, x; the rest is in MCMobMotion.cpp
 	void ThirdPersonUseItem(const mcm::RenderState& State, FMCPose& PoseStack, float TimeHeld, int32 Arm, const FMCSpear* ActualItem); // SpearAnimations.java:54-72
 	void ThirdPersonAttackHand(mcm::ModelPart* RightArm, mcm::ModelPart* LeftArm, mcm::ModelPart* Body, int32 Arm, float Animation); // SpearAnimations.java:74-82; HumanoidModel.getArm HumanoidModel.java:470-472
 	void ThirdPersonAttackItem(const mcm::RenderState& State, FMCPose& PoseStack, const FMCSpear* MainHandItem); // SpearAnimations.java:84-95

@@ -193,9 +193,6 @@ private:
 	// REMOVE_ENTITIES). Poses driven from FMCEntityStore each 20Hz tick (TickEntities).
 	UPROPERTY()
 	TMap<int32, AMCEntityActor*> EntityActors;
-	// mc.debug.playermodel: client-side-only steve model actor 5 blocks ahead of the camera (E4).
-	UPROPERTY()
-	AMCEntityActor* PlayerModelActor = nullptr;
 	// Q51a: per-entity 20Hz tick state (motion sim, particle PosO + counters); entries pruned in TickEntities when the entity is gone.
 	TMap<int32, FMCMCEntityTickState> EntTickStates;
 

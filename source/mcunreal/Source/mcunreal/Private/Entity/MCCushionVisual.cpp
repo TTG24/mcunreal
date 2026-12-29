@@ -28,8 +28,8 @@ void FMCCushionVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 	P.Deg(XP, 180.0);
 	P.Translate(0.0, -0.25, 0.0);
 	if (!Model) Model = mcm::MakeModel("CushionModel", "cushion#main"); // CushionRenderer.java:28 ModelLayers.CUSHION = register("cushion") (ModelLayers.java:84)
-	// CushionModel.java:13-28 has no setupAnim override (generated stub MCEntityPoses.generated.cpp:3367-3374); state.direction and
+	// CushionModel.java:13-28 has no setupAnim override (generated stub MCMobMotion.cpp); state.direction and
 	// state.texture are read only by the renderer, so the default RenderState suffices.
 	mcm::RenderState State;
-	if (Model) { Model->setupAnim(State); MCVis_Part(*Model->root, P, Tex, false, Ctx.Light, Out); } // opaque entityCutout (EntityModel.java:13-15 default renderType); light is the entity's lightCoords, no override in CushionRenderer
+	if (Model) { Model->Animate(State); MCVis_Part(*Model->root, P, Tex, false, Ctx.Light, Out); } // opaque entityCutout (EntityModel.java:13-15 default renderType); light is the entity's lightCoords, no override in CushionRenderer
 }

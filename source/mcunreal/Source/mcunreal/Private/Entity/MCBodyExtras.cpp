@@ -67,7 +67,7 @@ namespace
 		FMCWeaRandom BE_Random; BE_Random.SetSeed(C.S.id); // :65 RandomSource.create(state.id) per the card; LegacyRandomSource LCG (MCWeather.h:45-48)
 		mcm::Model* BE_Model = C.Model(ModelClass, Layer); if (!BE_Model) return; // ArrowLayer.java:16 / BeeStingerLayer.java:17
 		mcm::RenderState BE_ItemState{}; // :52 submitModel poses the item model with its fresh state; {} = Java's zeroed defaults (shake 0)
-		BE_Model->setupAnim(BE_ItemState);
+		BE_Model->Animate(BE_ItemState);
 		static const char* BE_Parts[] = { "head", "body", "left_arm", "right_arm", "left_leg", "right_leg" }; // :69 PlayerModel.java:40 bodyParts order
 		for (int32 BE_i = 0; BE_i < Count; ++BE_i)
 		{
@@ -117,11 +117,11 @@ void MCGear_BodyExtras(const FMCGearCtx& C, const FMCEntityRecord& R, FMCItemMes
 		FMCPose BE_PP = C.Pose; // :53 pushPose
 		BE_PP.Translate(BE_Side == 0 ? 0.4 : -0.4, C.S.isCrouching ? -1.3 : -1.5, 0.0); // :54 isLeft ? 0.4F : -0.4F, isCrouching ? -1.3F : -1.5F
 		mcm::RenderState BE_PS = C.S; // :55-61 a fresh ParrotRenderState fed from the player state
-		BE_PS.pose = 4; // :56 ParrotModel.Pose.ON_SHOULDER; ordinals FLYING 0, STANDING 1, SITTING 2, PARTY 3, ON_SHOULDER 4 (MCEntityPoses.generated.cpp:27)
-		BE_PS.flapAngle = 0.0f; // :55 the fresh state keeps the default; the ON_SHOULDER bobbing uses it (MCEntityPoses.generated.cpp:4283-4293)
+		BE_PS.pose = 4; // :56 ParrotModel.Pose.ON_SHOULDER; ordinals FLYING 0, STANDING 1, SITTING 2, PARTY 3, ON_SHOULDER 4
+		BE_PS.flapAngle = 0.0f; // :55 the fresh state keeps the default; the ON_SHOULDER bobbing uses it
 		// :57-59 ageInTicks / walkAnimationPos / walkAnimationSpeed and :60-61 yRot / xRot (= the layer's
 		// entity rotation, C.S.yRot / C.S.xRot) all carry over through the copy.
-		BE_Parrot->setupAnim(BE_PS); // :62 submitModel poses the parrot model
+		BE_Parrot->Animate(BE_PS); // :62 submitModel poses the parrot model
 		MCVis_Part(*BE_Parrot->root, BE_PP, BE_ParrotTex[FMath::Clamp(BE_Raw - 1, 0, 4)], false, C.Light, Out, FColor::White, 255, 0.0015); // :62-64 getVariantTexture, NO_OVERLAY
 	}
 	// SpinAttackEffectLayer.java:31-33: gate state.isAutoSpinAttack, texture :15 trident_riptide, NO_OVERLAY.
@@ -130,7 +130,7 @@ void MCGear_BodyExtras(const FMCGearCtx& C, const FMCEntityRecord& R, FMCItemMes
 		mcm::Model* BE_Spin = C.Model("SpinAttackEffectModel", "spin_attack#main"); // :20 ModelLayers.PLAYER_SPIN_ATTACK (ModelLayers.java:200)
 		if (BE_Spin)
 		{
-			BE_Spin->setupAnim(C.S); // :32 submitModel; setupAnim rotates box0/box1 by state.ageInTicks (SpinAttackEffectModel.java:44-51)
+			BE_Spin->Animate(C.S); // :32 submitModel; setupAnim rotates box0/box1 by state.ageInTicks (SpinAttackEffectModel.java:44-51)
 			MCVis_Part(*BE_Spin->root, C.Pose, TEXT("mob/trident/trident_riptide"), false, C.Light, Out, FColor::White, 255, 0.0015); // :15, :32
 		}
 	}

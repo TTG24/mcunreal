@@ -37,8 +37,8 @@ void AMCUnrealGameMode::InitGame(const FString& MapName, const FString& Options,
 	{
 		const FString DataDir = CVarMCDataDirGM.GetValueOnGameThread();
 		const bool bOk = GMCBlockRegistry.Load(DataDir);
-		UE_LOG(LogMCUnreal, Log, TEXT("Block registry %s (%d states, %d models, %d tiles)"),
-			bOk ? TEXT("loaded") : TEXT("FAILED"), GMCBlockRegistry.States.Num(), GMCBlockRegistry.Models.Num(), GMCBlockRegistry.Tiles.Num());
+		UE_LOG(LogMCUnreal, Log, TEXT("Block registry %s (%d states, %d tiles)"),
+			bOk ? TEXT("loaded") : TEXT("FAILED"), GMCBlockRegistry.States.Num(), GMCBlockRegistry.Tiles.Num());
 	}
 
 	UWorld* World = GetWorld();

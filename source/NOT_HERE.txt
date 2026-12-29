@@ -2,20 +2,15 @@ Files the program is built with that are not in this folder, because they are ma
 
 mcunreal/Source/mcunreal/Private/Entity/MCEntityKeys.generated.h
 mcunreal/Source/mcunreal/Private/Entity/MCEntityLooks.generated.inl
-mcunreal/Source/mcunreal/Private/Entity/MCEntityPoses.generated.cpp
-mcunreal/Source/mcunreal/Private/Entity/MCEntityPoses.manual.inl
 mcunreal/Source/mcunreal/Private/Entity/MCEntityTypeIds.generated.h
-mcunreal/Source/mcunreal/Private/Entity/MCRenderStateFields.inl
 mcunreal/Source/mcunreal/Private/Generated/MCCreativeTabs.generated.inl
 mcunreal/Source/mcunreal/Private/Generated/MCItemProps.generated.inl
 mcunreal/Source/mcunreal/Private/Generated/MCWea.generated.h
-mcunreal/Source/mcunreal/Private/World/MCLighterTables.inl
 mcunreal/Source/mcunreal/Public/Generated/MCAtlas.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCBlockModels.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCCont2Sprites.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCCont3Sprites.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCContainerSprites.generated.h
-mcunreal/Source/mcunreal/Public/Generated/MCEntityModels.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCFont.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCGuiSprites.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCItemIcons.generated.h
@@ -24,4 +19,3 @@ mcunreal/Source/mcunreal/Public/Generated/MCMenuRules.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCMenuSprites.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCSkySprites.generated.h
 mcunreal/Source/mcunreal/Public/Generated/MCSoundMap.generated.h
-mcunreal/Source/mcunreal/Public/Generated/MCSounds.generated.h

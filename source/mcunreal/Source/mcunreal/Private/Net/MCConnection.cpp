@@ -3979,7 +3979,6 @@ void UMCConnection::HandlePlayCb(uint8 Id, FMCReader& R)
 		//   hurtDuration = 10; hurtTime = hurtDuration       :2074-2075
 		//   playHurtSound(getHurtSound())                    :2076-2079
 		E->HurtTime = 10;            // red tint 0.5 s: LivingEntityRenderer.java:280 red = hurtTime/hurtDuration * 0.5
-		E->Anim.Speed = 1.5f;        // setSpeed(1.5F) — walk animation snaps to 1.5 on damage
 		// the hurt sound comes from the server as its own packet
 		UE_LOG(LogMCUnreal, Log, TEXT("ENT DAMAGE eid=%d cause=%d direct=%d srcpos=%d(%.1f,%.1f,%.1f) hurtTime=10 speed=1.5"),
 			Eid, CauseRaw > 0 ? CauseRaw - 1 : -1, DirectRaw > 0 ? DirectRaw - 1 : -1,

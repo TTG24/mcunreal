@@ -236,16 +236,16 @@ partial class Shell : UserControl
     Release newest;
     async Task LookForNew()
     {
-        if (!Paths.Installed || who is null) return; newest ??= await Task.Run(() => Pack.Newest(CancellationToken.None)); if (newest == null || newest.Version == Pack.Have || playing || main != (Action)Play || Status.Text != "") return;
-        if (later == newest.Version) StatusSay($"MCUnreal {newest.Version} is out.", "Update", Renew); else ShowNews(newest);
+        if (!Paths.Installed || who is null) return; newest ??= await Task.Run(() => Pack.Newest(CancellationToken.None)); if (newest == null || !Pack.IsNew(newest) || playing || main != (Action)Play || Status.Text != "") return;
+        if (later == newest.Build) StatusSay($"MCUnreal {newest.Name} is out.", "Update", Renew); else ShowNews(newest);
     }
     string later;                                                                       // "Later" was pressed for this version: only the small line until the next start
     void Renew() { HideNews(); StatusSay("Your worlds, servers and settings stay.", "Stop", () => { work.Cancel(); Ready("Stopped"); }); _ = Do(async stop => await Get(stop, newest), () => Ready("")); }
     void OnNews(object s, RoutedEventArgs e) => Renew();
-    void OnNewsLater(object s, RoutedEventArgs e) { later = newest?.Version; HideNews(); if (newest != null) StatusSay($"MCUnreal {newest.Version} is out.", "Update", Renew); if (Window.GetWindow(this)?.IsActive == true) Main.Focus(); }
+    void OnNewsLater(object s, RoutedEventArgs e) { later = newest?.Build; HideNews(); if (newest != null) StatusSay($"MCUnreal {newest.Name} is out.", "Update", Renew); if (Window.GetWindow(this)?.IsActive == true) Main.Focus(); }
     void ShowNews(Release r)
     {
-        NewsTitle.Text = $"MCUnreal {r.Version} is here"; NewsText.Text = r.News.Length > 0 ? string.Join("\n", r.News.Select(t => "\u2022 " + t)) : "A newer version is ready for you."; if (News.Visibility == Visibility.Visible) return; News.Visibility = Visibility.Visible; if (still) return;
+        NewsTitle.Text = $"MCUnreal {r.Name} is here"; NewsText.Text = r.News.Length > 0 ? string.Join("\n", r.News.Select(t => "\u2022 " + t)) : "A newer version is ready for you."; if (News.Visibility == Visibility.Visible) return; News.Visibility = Visibility.Visible; if (still) return;
         void Loop(IAnimatable o, DependencyProperty p, double a, double b, double seconds, bool back) => o.BeginAnimation(p, new DoubleAnimation(a, b, TimeSpan.FromSeconds(seconds)) { RepeatBehavior = RepeatBehavior.Forever, AutoReverse = back, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
         News.Opacity = 0; NewsMove.Y = 26; Animate(News, OpacityProperty, 1, 420); Animate(NewsMove, TranslateTransform.YProperty, 0, 520); Loop(NewsGlow, System.Windows.Media.Effects.DropShadowEffect.OpacityProperty, 0.35, 0.95, 1.3, true); Loop(NewsNod, TranslateTransform.YProperty, -2.5, 2.5, 0.75, true);
         var shine = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(4), RepeatBehavior = RepeatBehavior.Forever }; shine.KeyFrames.Add(new DiscreteDoubleKeyFrame(-160, TimeSpan.Zero)); shine.KeyFrames.Add(new LinearDoubleKeyFrame(560, TimeSpan.FromSeconds(1.3))); NewsShine.BeginAnimation(TranslateTransform.XProperty, shine);
@@ -276,7 +276,7 @@ partial class Shell : UserControl
             Hold("You can close the launcher, it goes on where it stopped."); await Task.Run(() => new GameFiles(Tell, MinecraftFolder.Find(set)).Run(stop), stop);
             Hold("All files are from Mojang and checked. This takes about a minute."); gaps = await Task.Run(() => Setup.Build(Tell, stop), stop); Busy("Putting it together"); await Task.Run(Setup.Install, stop); if (gaps.Count == 0 && Paths.Installed && made != null) Pack.FilesMade(made);
         }
-        var no = await Task.Run(Setup.Lacking, stop); if (no.Count == 0) { Ready(wanted != null ? $"MCUnreal {wanted.Version} is ready" : Paths.Installed ? "Everything is ready. Have fun!" : gaps.Count == 0 ? "The files are complete and checked" : ""); return; }
+        var no = await Task.Run(Setup.Lacking, stop); if (no.Count == 0) { Ready(wanted != null ? $"MCUnreal {wanted.Name} is ready" : Paths.Installed ? "Everything is ready. Have fun!" : gaps.Count == 0 ? "The files are complete and checked" : ""); return; }
         Button("Check again", GetAgain); StatusSay("");
         throw new Trouble("notinstalled", gaps.Count == 0 ? "The files are ready, but not in the game yet" : "Some files could not be made", gaps.Count == 0 ? $"They are complete in {Path.Combine(Paths.Built, "Content")}. {no[0]}" : string.Join("\n", gaps.Take(4)));
     }

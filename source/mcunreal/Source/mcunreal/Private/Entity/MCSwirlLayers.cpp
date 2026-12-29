@@ -24,7 +24,7 @@ namespace
 	{
 		mcm::Model* M = C.Model(Cl, Ly); // CreeperPowerLayer.java:16 CREEPER_ARMOR, WitherArmorLayer.java:17 WITHER_ARMOR, BreezeWindLayer.java:21 BREEZE_WIND
 		if (!M) return;
-		M->setupAnim(C.S); // ModelFeatureRenderer.java:35 (extra layers are posed here, MCMobLayers.cpp:52)
+		M->Animate(C.S); // ModelFeatureRenderer.java:35 (extra layers are posed here, MCMobLayers.cpp:52)
 		const FString Key = Tex + (bAdd ? TEXT("|g") : TEXT("|a")); // ENERGY_SWIRL blends ADDITIVE, BREEZE_WIND TRANSLUCENT
 		const int32 Begin = Out.FindOrAdd(Key).P.Num(), T0 = Out.FindOrAdd(Key).T.Num();
 		MCVis_Part(*M->root, C.Pose, Key, false, bAdd ? FVector2D(400, 400) : C.Light, Out, Tint, 255, 0.0015); // ENERGY_SWIRL is emissive: no light map (400 = full bright)

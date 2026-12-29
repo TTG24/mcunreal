@@ -103,14 +103,14 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 		if (T == TEXT("spectral_arrow")) Tex = TEXT("mob/projectiles/arrow_spectral"); // SpectralArrowRenderer.java:8,16
 		else if (Ctx.Int(MCKey::Arrow::ID_EFFECT_COLOR, -1) > 0) Tex = TEXT("mob/projectiles/arrow_tipped"); // TippableArrowRenderer.java:9,16,25 entity.getColor() > 0
 		// ArrowModel.java:37-43 setupAnim adds -sin(shake*3)*shake degrees to root zRot when shake > 0; State.shake stays 0 (MCRenderStateFields.inl:214)
-		// and the degree value is added to the root after setupAnim, converted to the radians root zRot uses (MCEntityPoses.generated.cpp:1879).
-		if (Model) { Model->setupAnim(State); Model->root->zRot += FMath::DegreesToRadians(MCProjectile_ArrowShakeRotDeg(Shake)); MCVis_Part(*Model->root, P, Tex, false, Light, Out); } // opaque (ArrowModel.java:20)
+		// and the degree value is added to the root after setupAnim, converted to the radians root zRot uses.
+		if (Model) { Model->Animate(State); Model->root->zRot += FMath::DegreesToRadians(MCProjectile_ArrowShakeRotDeg(Shake)); MCVis_Part(*Model->root, P, Tex, false, Light, Out); } // opaque (ArrowModel.java:20)
 	}
 	else if (T == TEXT("trident"))
 	{
 		if (!Model) Model = MCObject_MakeModel("TridentModel", Look.ModelLayer);
 		MCProjectile_TridentPose(P, Ctx.YRot, Ctx.XRot); // ThrownTridentRenderer.java:30-31, rotations with partialTicks (:54-55)
-		if (Model) { Model->setupAnim(State); MCVis_Part(*Model->root, P, TEXT("mob/trident/trident"), false, Light, Out); } // ThrownTridentRenderer.java:18,37; opaque entitySolid (TridentModel.java:18)
+		if (Model) { Model->Animate(State); MCVis_Part(*Model->root, P, TEXT("mob/trident/trident"), false, Light, Out); } // ThrownTridentRenderer.java:18,37; opaque entitySolid (TridentModel.java:18)
 		if (Model && Ctx.Int(MCKey::ThrownTrident::ID_FOIL) != 0) MCGaps_TridentGlint(*Model->root, P, Light, Out); // ThrownTrident.java:32,104 ID_FOIL (set :45) -> entitySolidGlint (ThrownTridentRenderer.java:32-35)
 	}
 	else if (!Look.ItemName.IsEmpty() && T != TEXT("firework_rocket"))
@@ -144,7 +144,7 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 	{
 		if (!Model) Model = MCObject_MakeModel("LeashKnotModel", Look.ModelLayer);
 		MCProjectile_LeashKnotPose(P); // LeashKnotRenderer.java:25 scale(-1,-1,1)
-		if (Model) { Model->setupAnim(State); MCVis_Part(*Model->root, P, TEXT("mob/lead_knot/lead_knot"), false, Light, Out); } // :14,26; opaque entityCutout (LeashKnotModel.java:17)
+		if (Model) { Model->Animate(State); MCVis_Part(*Model->root, P, TEXT("mob/lead_knot/lead_knot"), false, Light, Out); } // :14,26; opaque entityCutout (LeashKnotModel.java:17)
 	}
 	else if (T == TEXT("evoker_fangs"))
 	{
@@ -156,10 +156,10 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 			BiteProgress = Remaining <= 0 ? 1.0F : 1.0F - ((float)Remaining - Ctx.Partial) / 20.0F; // :142-144, ATTACK_DURATION 20 (:22)
 		}
 		if (BiteProgress == 0.0F) return; // EvokerFangsRenderer.java:26-27: nothing submitted before the attack
-		State.biteProgress = BiteProgress; // EvokerFangsRenderer.java:45; the generated EvokerFangsModel.setupAnim reads it (MCEntityPoses.generated.cpp:3714)
+		State.biteProgress = BiteProgress; // EvokerFangsRenderer.java:45; the generated EvokerFangsModel.setupAnim reads it
 		MCProjectile_EvokerFangsPose(P, Ctx.R ? Ctx.R->Yaw : 0.0F, BiteProgress); // EvokerFangsRenderer.java:29, :44 getYRot() is NOT interpolated
 		if (!Model) Model = MCObject_MakeModel("EvokerFangsModel", Look.ModelLayer);
-		if (Model) { Model->setupAnim(State); MCVis_Part(*Model->root, P, TEXT("mob/illager/evoker_fangs"), false, Light, Out); } // :15,32; opaque entityCutout (EvokerFangsModel.java:21-22)
+		if (Model) { Model->Animate(State); MCVis_Part(*Model->root, P, TEXT("mob/illager/evoker_fangs"), false, Light, Out); } // :15,32; opaque entityCutout (EvokerFangsModel.java:21-22)
 	}
 	else if (T == TEXT("end_crystal"))
 	{
@@ -167,7 +167,7 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 		State.showsBottom = Ctx.Int(MCKey::EndCrystal::DATA_SHOW_BOTTOM, 1) != 0; // :59; EndCrystal.java:27-28,50 default true
 		if (!Model) Model = MCObject_MakeModel("EndCrystalModel", Look.ModelLayer);
 		MCProjectile_EndCrystalPose(P); // EndCrystalRenderer.java:29-30 scale(2), translate(0,-0.5,0)
-		if (Model) { Model->setupAnim(State); MCVis_Part(*Model->root, P, TEXT("mob/end_crystal/end_crystal"), false, Light, Out); } // :18,31; opaque entityCutout (EndCrystalModel.java:26); setupAnim reads showsBottom and ageInTicks (MCEntityPoses.generated.cpp:3449-3451)
+		if (Model) { Model->Animate(State); MCVis_Part(*Model->root, P, TEXT("mob/end_crystal/end_crystal"), false, Light, Out); } // :18,31; opaque entityCutout (EndCrystalModel.java:26); setupAnim reads showsBottom and ageInTicks
 		// Beam (EndCrystalRenderer.java:33-41): submitted on the entity base pose AFTER popPose (:32), translated by beamOffset (:39).
 		const FMCMetaValue* V = Ctx.R ? Ctx.R->Metadata.Find(MCKey::EndCrystal::DATA_BEAM_TARGET) : nullptr;
 		if (V && V->IntVal != 0) // OPTIONAL_BLOCK_POS presence flag (EndCrystal.java:24-26,49 default empty)
@@ -204,12 +204,12 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 	}
 	else if (T == TEXT("shulker_bullet"))
 	{
-		State.yRot = Ctx.YRot; State.xRot = Ctx.XRot; // ShulkerBulletRenderer.java:56-57 interpolated; the generated ShulkerBulletModel.setupAnim reads them (MCEntityPoses.generated.cpp:4674-4675)
+		State.yRot = Ctx.YRot; State.xRot = Ctx.XRot; // ShulkerBulletRenderer.java:56-57 interpolated; the generated ShulkerBulletModel.setupAnim reads them
 		if (!Model) Model = MCObject_MakeModel("ShulkerBulletModel", Look.ModelLayer);
 		MCProjectile_ShulkerBulletPose(P, Ctx.Age); // :36-41 tc = state.ageInTicks (= Ctx.Age, not overridden), translate/rotations/scale(-0.5,-0.5,0.5)
 		if (Model)
 		{
-			Model->setupAnim(State);
+			Model->Animate(State);
 			MCVis_Part(*Model->root, P, TEXT("mob/shulker/spark"), false, Light, Out); // :19,42 solid pass, opaque entityCutout (ShulkerBulletModel.java:17); fullbright light (:28-30)
 			P.Scale(1.5, 1.5, 1.5); // :43 glow pass scale
 			// :44-45 order(1).submitModel(entityTranslucent, lightCoords, NO_OVERLAY, 654311423): 0x26FFFFFF -> white tint, alpha 38; order is not representable here.
@@ -219,12 +219,12 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 	else if (T == TEXT("wither_skull"))
 	{
 		State.isDangerous = Ctx.Int(MCKey::WitherSkull::DATA_DANGEROUS) != 0; // WitherSkullRenderer.java:62; animationPos stays 0 (:63)
-		State.yRot = Ctx.YRot; State.xRot = Ctx.XRot; // :64-65 interpolated; the generated SkullModel.setupAnim reads them (MCEntityPoses.generated.cpp:4762-4763)
+		State.yRot = Ctx.YRot; State.xRot = Ctx.XRot; // :64-65 interpolated; the generated SkullModel.setupAnim reads them
 		if (!Model) Model = MCObject_MakeModel("SkullModel", Look.ModelLayer); // WitherSkullRenderer.java:26 uses SkullModel
 		MCProjectile_WitherSkullPose(P); // :44 scale(-1,-1,1)
 		if (Model)
 		{
-			Model->setupAnim(State);
+			Model->Animate(State);
 			// :52-54 texture switches on isDangerous; SkullModelBase render type entityTranslucent (SkullModelBase.java:9) -> "|t"; fullbright light (:36-38).
 			MCVis_Part(*Model->root, P, State.isDangerous ? TEXT("mob/wither/wither_invulnerable") : TEXT("mob/wither/wither"), true, Light, Out);
 		}
@@ -233,13 +233,13 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 	{
 		MCProjectile_LlamaSpitPose(P, Ctx.YRot, Ctx.XRot); // LlamaSpitRenderer.java:25-27, rotations with partialTicks (:39-40)
 		if (!Model) Model = MCObject_MakeModel("LlamaSpitModel", Look.ModelLayer);
-		if (Model) { Model->setupAnim(State); MCVis_Part(*Model->root, P, TEXT("mob/llama/llama_spit"), false, Light, Out); } // :15,28; opaque entityCutout (LlamaSpitModel.java:16)
+		if (Model) { Model->Animate(State); MCVis_Part(*Model->root, P, TEXT("mob/llama/llama_spit"), false, Light, Out); } // :15,28; opaque entityCutout (LlamaSpitModel.java:16)
 	}
 	else if (T == TEXT("wind_charge") || T == TEXT("breeze_wind_charge"))
 	{
 		// WindChargeRenderer.java:24-34: NO pose transform and no light override; the model spins in setupAnim from ageInTicks
-		// (MCEntityPoses.generated.cpp:5234-5235). BREEZE_WIND uses Lighting.NONE (EntityRenderPipelineVariant.java:263-268), so the submit is unlit.
+		//. BREEZE_WIND uses Lighting.NONE (EntityRenderPipelineVariant.java:263-268), so the submit is unlit.
 		if (!Model) Model = MCObject_MakeModel("WindChargeModel", Look.ModelLayer);
-		if (Model) { Model->setupAnim(State); MCGaps_WindCharge(*Model->root, P, Ctx.Age, Light, Out); } // :15,25-33 texture and lightCoords (:30); uv offset :29, RenderTypes.java:720-729
+		if (Model) { Model->Animate(State); MCGaps_WindCharge(*Model->root, P, Ctx.Age, Light, Out); } // :15,25-33 texture and lightCoords (:30); uv offset :29, RenderTypes.java:720-729
 	}
 }

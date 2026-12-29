@@ -165,7 +165,7 @@ void FMCMobStateF::Extract(const FString& Type, float Partial, float AgeInTicks,
 	}
 	else if (Type == TEXT("witch")) // WitchRenderer.java:29-36
 	{
-		S.entityId = EntityId; // :32, read by the project WitchModel (MCEntityPoses.generated.cpp:5262)
+		S.entityId = EntityId; // :32, read by the project WitchModel
 		S.isHoldingItem = bHoldingItem; // :34
 		S.isHoldingPotion = bHoldingPotion; // :35
 	}

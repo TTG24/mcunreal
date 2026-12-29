@@ -197,7 +197,7 @@ void FMCMobStateG::Extract(const FString& Type, float Partial, float AgeInTicks,
 		{
 			const FVector GuiRP = GuiLook->GetRenderPos(); // getEyePosition (:165) lerps xOld->x per axis; the render position is the project's interpolated stand-in (MCEntityStore.h:140)
 			const float GuiEye = MCEntity_EyeHeight(*GuiLook); // getEyeHeight (Entity.java:3588) of the look-at target, Q485b MCEyeHeight.cpp
-			S.lookAtPosition = { GuiRP.X, GuiRP.Y + GuiEye, GuiRP.Z }; // :165 lookAtEntity.getEyePosition(partialTicks), the eye tracked by GuardianModel.java:106-116 (MCEntityPoses.generated.cpp:3868-3883)
+			S.lookAtPosition = { GuiRP.X, GuiRP.Y + GuiEye, GuiRP.Z }; // :165 lookAtEntity.getEyePosition(partialTicks), the eye tracked by GuardianModel.java:106-116
 		}
 		if (GuiTarget != 0)
 		{

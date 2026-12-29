@@ -58,8 +58,8 @@ namespace
 	float RotateIfNecessary(float Base, float Target, float Max) { return Target - FMath::Clamp(mcm::Mth::wrapDegrees(Target - Base), -Max, Max); } // Mth.rotateIfNecessary
 	void Unwind(float& Old, float New) { while (New - Old < -180.0f) Old -= 360.0f; while (New - Old >= 180.0f) Old += 360.0f; }
 	enum EPoseId { PoseStanding, PoseFlying, PoseSleeping, PoseSwimming, PoseSpin, PoseCrouching }; // Pose ordinals
-	enum EArmPose { ArmEmpty, ArmItem, ArmBlock, ArmBow, ArmTrident, ArmCrossbowCharge, ArmCrossbowHold, ArmSpyglass, ArmTootHorn, ArmBrush, ArmSpear }; // HumanoidModel.ArmPose ordinals (MCEntityPoses.generated.cpp:10-35)
-	bool ArmIsTwoHanded(int32 P) { return P == ArmBow || P == ArmCrossbowCharge || P == ArmCrossbowHold; } // HumanoidModel.isTwoHanded (MCEntityPoses.generated.cpp:35)
+	enum EArmPose { ArmEmpty, ArmItem, ArmBlock, ArmBow, ArmTrident, ArmCrossbowCharge, ArmCrossbowHold, ArmSpyglass, ArmTootHorn, ArmBrush, ArmSpear }; // HumanoidModel.ArmPose ordinals
+	bool ArmIsTwoHanded(int32 P) { return P == ArmBow || P == ArmCrossbowCharge || P == ArmCrossbowHold; } // HumanoidModel.isTwoHanded
 	bool ItemIs(int32 ItemId, const TCHAR* Name) { return ItemId > 0 && MCItemModels::NameOf(ItemId) == Name; }
 	bool PiglinLovedItem(int32 ItemId) // ItemTags.PIGLIN_LOVED (VanillaItemTagsProvider.java:88-113, VanillaBlockItemTagsProvider.java:444)
 	{
@@ -327,13 +327,13 @@ void FMCLivingVisual::Extract(float Pt, mcm::RenderState& S) // EntityRenderer /
 			S.leftArmPose = BaseArmPose(0); S.rightArmPose = BaseArmPose(1); // HumanoidMobRenderer.extractRenderState :53-54; ZombifiedPiglinRenderer.java:48-51 sets only isAggressive
 			S.isBrute = Type == TEXT("piglin_brute"); // :49
 			const bool bMelee = !Rec.Equip[0].IsEmpty() && (FMCGameplayData::Get().Item(Rec.Equip[0].ItemId).Flags & FMCItemInfo::HasTool) != 0; // AbstractPiglin.isHoldingMeleeWeapon (:126-128): main-hand item has the TOOL component
-			int32 Ap; // PiglinArmPose: ATTACKING_WITH_MELEE_WEAPON 0, CROSSBOW_HOLD 1, CROSSBOW_CHARGE 2, ADMIRING_ITEM 3, DANCING 4, DEFAULT 5 (MCEntityPoses.generated.cpp:28)
+			int32 Ap; // PiglinArmPose: ATTACKING_WITH_MELEE_WEAPON 0, CROSSBOW_HOLD 1, CROSSBOW_CHARGE 2, ADMIRING_ITEM 3, DANCING 4, DEFAULT 5
 			if (Type == TEXT("piglin_brute")) Ap = S.isAggressive && bMelee ? 0 : 5; // PiglinBrute.java:101-103
 			else if (Int(MCKey::Piglin::DATA_IS_DANCING) != 0) Ap = 4; // Piglin.java:309-321 isDancing
 			else if (PiglinLovedItem(Rec.Equip[1].ItemId)) Ap = 3; // PiglinAi.isLovedItem(getOffhandItem()) (:478-480)
 			else if (S.isAggressive && bMelee) Ap = 0;
 			else Ap = Int(MCKey::Piglin::DATA_IS_CHARGING_CROSSBOW) != 0 ? 2 : 5; // CROSSBOW_HOLD needs the charged component, which is not synced (Piglin.java:309-321)
-			S.armPose = Ap; S.maxCrossbowChageDuration = 25.0f; // PiglinRenderer.java:50-51: the typo field is what PiglinModel reads (MCEntityPoses.generated.cpp:1346); floor(1.25 * 20) = 25
+			S.armPose = Ap; S.maxCrossbowChageDuration = 25.0f; // PiglinRenderer.java:50-51: the typo field is what PiglinModel reads; floor(1.25 * 20) = 25
 		}
 		else if (Type == TEXT("giant") || Type == TEXT("zombie") || Type == TEXT("husk") || Type == TEXT("frostbite") || Type == TEXT("zombie_villager") || Type == TEXT("zombified_piglin")) { S.leftArmPose = BaseArmPose(0); S.rightArmPose = BaseArmPose(1); } // HumanoidMobRenderer.java:53-54, no getArmPose override (GiantMobRenderer.java:33, ZombieVillagerRenderer.java:51-55, AbstractZombieRenderer.java:24-28); armor_stand keeps the stand_* poses, villagers/vex/allay/copper golem keep EMPTY (their renderers never set the arm poses)
 	}
@@ -345,7 +345,7 @@ void FMCLivingVisual::Extract(float Pt, mcm::RenderState& S) // EntityRenderer /
 		const bool bCasting = (Type == TEXT("evoker") || Type == TEXT("illusioner")) && Int(MCKey::SpellcasterIllager::DATA_SPELL_CASTING_ID) > 0; // SpellcasterIllager entityData > 0; EvokerRenderer.java:45, IllusionerRenderer.java:53
 		const bool bCelebrating = (Type == TEXT("vindicator") || Type == TEXT("evoker")) && Int(MCKey::Raider::IS_CELEBRATING) != 0; // Raider.java IS_CELEBRATING (synced key 16)
 		S.isCastingSpell = bCasting;
-		int32 Ap; // AbstractIllager.IllagerArmPose: CROSSED 0, ATTACKING 1, SPELLCASTING 2, BOW_AND_ARROW 3, CROSSBOW_HOLD 4, CROSSBOW_CHARGE 5, CELEBRATING 6, NEUTRAL 7 (MCEntityPoses.generated.cpp:12)
+		int32 Ap; // AbstractIllager.IllagerArmPose: CROSSED 0, ATTACKING 1, SPELLCASTING 2, BOW_AND_ARROW 3, CROSSBOW_HOLD 4, CROSSBOW_CHARGE 5, CELEBRATING 6, NEUTRAL 7
 		if (Type == TEXT("pillager")) Ap = bCharging ? 5 : ItemIs(Rec.Equip[0].ItemId, TEXT("crossbow")) || ItemIs(Rec.Equip[1].ItemId, TEXT("crossbow")) ? 4 : S.isAggressive ? 1 : 7; // Pillager.java:129-137; isHolding checks main or off hand (LivingEntity.java:2254-2260)
 		else if (Type == TEXT("vindicator")) Ap = S.isAggressive ? 1 : bCelebrating ? 6 : 0; // Vindicator.java:106-112
 		else if (Type == TEXT("evoker")) Ap = bCasting ? 2 : bCelebrating ? 6 : 0; // SpellcasterIllager.java:51-57
@@ -578,7 +578,7 @@ void FMCLivingVisual::EmitParts(const mcm::RenderState& S, const FMCPose& P, FVe
 		if (!S.isInvisible) Draw(M, Skin.Num() > 4 ? TEXT("enderdragon/dragon_dissolve") : TEXT("enderdragon/dragon"), FColor::White, false, false, 255); // the body is submitted only when isBodyVisible (LivingEntityRenderer.java:137-139)
 	}
 	else if (!S.isInvisible || Type == TEXT("illusioner")) Draw(M, BaseTexture(S), Tint, Type == TEXT("sulfur_cube"), false, Overlay); /* SulfurCubeModel.java:16 entityTranslucent */ // LivingEntityRenderer.submit :93-98 (IllusionerRenderer.java:75-77 isBodyVisible is always true); the dragon's overlayCoords is OverlayTexture.pack(0.0F, hasRedOverlay) (EnderDragonRenderer.java:56, :63), the same red row as :470
-	else M->setupAnim(S); // the body model still needs its pose for the gear; of the layers below only the eyes (EyesLayer) are drawn on an invisible mob (RenderLayer.java:31, SlimeOuterLayer.java:30, SheepWoolLayer.java:39)
+	else M->Animate(S); // the body model still needs its pose for the gear; of the layers below only the eyes (EyesLayer) are drawn on an invisible mob (RenderLayer.java:31, SlimeOuterLayer.java:30, SheepWoolLayer.java:39)
 	TArray<FLayerDraw> Ls; Layers(S, Ls); for (const FLayerDraw& L : Ls) if (!S.isInvisible || L.bFullBright) Draw(L.Model, L.Texture, L.Tint, L.bTranslucent, L.bFullBright, Overlay);
 	if (Type == TEXT("ender_dragon")) Draw(M, TEXT("enderdragon/dragon_eyes"), FColor::White, false, true, 255); // EnderDragonRenderer.java:66: the eyes are submitted ALWAYS (dying or not) with RenderTypes.eyes (:34, full bright) and NO_OVERLAY
 
@@ -624,7 +624,7 @@ FVector FMCLivingVisual::Render(UProceduralMeshComponent* Mesh, float Pt, const 
 		EmitParts(S, P, EL, [&](mcm::Model* Md, const FString& Tex, const FColor& Tint, bool bTranslucent, bool bFull, uint8 Overlay)
 		{
 			UMaterialInterface* Mat = Md ? MCMob_Material(Tex, bTranslucent) : nullptr; if (!Mat) return;
-			Md->setupAnim(S); if (bGpu && !bTranslucent) { MCGpuModels::Model(*Md->root, P, Tint, Overlay, Lay++ * 0.0015, bFull ? FVector2D(240, 240) : EL, Mat, WorldAt); return; }
+			Md->Animate(S); if (bGpu && !bTranslucent) { MCGpuModels::Model(*Md->root, P, Tint, Overlay, Lay++ * 0.0015, bFull ? FVector2D(240, 240) : EL, Mat, WorldAt); return; }
 			FMCModelMesh O; MCModel_Emit(*Md->root, P, Tint, Overlay, Lay++ * 0.0015, O); // layers share the skin's faces; equal depth would show their transparent texels
 			if (!O.P.Num()) return;
 			TArray<FVector2D> UV1; UV1.Init(bFull ? FVector2D(240, 240) : EL, O.P.Num()); // EL carries the burning-entity block light 15 (EntityRenderer.java:58-60)
@@ -674,7 +674,7 @@ bool FMCLivingVisual::EmitTo(const FMCPose& Outer, float Partial, const FVector2
 	EmitParts(S, P, EL, [&](mcm::Model* Md, const FString& Tex, const FColor& Tint, bool bTranslucent, bool bFull, uint8 Overlay)
 	{
 		if (!Md) return;
-		Md->setupAnim(S);
+		Md->Animate(S);
 		FMCModelMesh& Dst = Out.FindOrAdd(TEXT("mob/") + Tex + (bTranslucent ? TEXT("|t") : TEXT(""))); // key = png below Textures, "|t" suffix = translucent (MCItemModels.h:12)
 		MCModel_Emit(*Md->root, P, Tint, Overlay, Part++ * 0.0015, Dst); // the mesh may already hold another mob; same small lift per layer as Render
 		while (Dst.L.Num() < Dst.P.Num()) Dst.L.Add(bFull ? FVector2D(240, 240) : EL); // full bright layers get light 240,240; EL carries the burning-entity block light 15 (EntityRenderer.java:58-60)

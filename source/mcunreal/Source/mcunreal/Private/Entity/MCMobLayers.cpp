@@ -52,7 +52,7 @@ namespace
 		if (!M) return;
 		if (C.S.isInvisible && !bAlwaysVisible) return; // :40
 		if (!(Alpha > 1.0E-5f)) return; // :42 !(alpha <= 1.0E-5F)
-		M->setupAnim(C.S); // a C.Model extra needs posing (precedent MCHumanoidGear.cpp:84)
+		M->Animate(C.S); // a C.Model extra needs posing (precedent MCHumanoidGear.cpp:84)
 		// ARGB.white(alpha): alpha byte = Mth.floor(alpha * 255.0F) (ARGB.java:292-294, 341-343), RGB white.
 		const uint8 A = (uint8)FMath::Clamp(FMath::FloorToInt(Alpha * 255.0f), 0, 255);
 		if (A < 255) { MCVis_Part(*M->root, C.Pose, Tex + TEXT("|a"), false, FVector2D(240, 240), Out, FColor::White, A, Lift); return; } // "|a": vertex alpha is opacity
@@ -236,14 +236,14 @@ void MCGear_MobLayers(const FMCGearCtx& C, const FMCEntityRecord& R, FMCItemMesh
 			mcm::Model* EarsModel = C.Model("PlayerEarsModel", "player#ears"); // :20, ModelLayers.PLAYER_EARS
 			if (EarsModel)
 			{
-				EarsModel->setupAnim(C.S); // ModelFeatureRenderer.java:35
+				EarsModel->Animate(C.S); // ModelFeatureRenderer.java:35
 				MCVis_Part(*EarsModel->root, C.Pose, C.Skin ? C.Skin->Body : FString(TEXT("mob/player/wide/steve")), false, C.Light, Out, FColor::White, C.Overlay, 0.0); // :33-35 entitySolid, overlayCoords :32
 			}
 		}
 		if (!C.S.isInvisible && C.S.showCape && C.Skin && !C.Skin->Cape.IsEmpty()) // CapeLayer.java:43-66: not over wings, moved back a little over armor
 		{
 			const FMCEquipItem& Chest = C.Equip[4]; const FString Asset = Chest.IsEmpty() ? FString() : MCPackItem_EquipAsset(Chest); const auto Has = [&Asset](const TCHAR* Layer) { if (Asset.IsEmpty()) return false; TArray<FMCArmorLayer> L; MCArmor_Layers(Asset, Layer, -1, L); return L.Num() > 0; };
-			if (!Has(TEXT("wings"))) if (mcm::Model* Cape = C.Model("PlayerCapeModel", "player#cape")) { FMCPose P = C.Pose; if (Has(TEXT("humanoid"))) P.Translate(0.0, -0.053125, 0.06875); Cape->setupAnim(C.S); MCVis_Part(*Cape->root, P, C.Skin->Cape, false, C.Light, Out, FColor::White, 255 /* CapeLayer.java:61 NO_OVERLAY */, 0.0); }
+			if (!Has(TEXT("wings"))) if (mcm::Model* Cape = C.Model("PlayerCapeModel", "player#cape")) { FMCPose P = C.Pose; if (Has(TEXT("humanoid"))) P.Translate(0.0, -0.053125, 0.06875); Cape->Animate(C.S); MCVis_Part(*Cape->root, P, C.Skin->Cape, false, C.Light, Out, FColor::White, 255 /* CapeLayer.java:61 NO_OVERLAY */, 0.0); }
 		}
 	}
 	else if (T == TEXT("fox"))
@@ -361,7 +361,7 @@ void MCGear_MobLayers(const FMCGearCtx& C, const FMCEntityRecord& R, FMCItemMesh
 		mcm::Model* BreezeEyeModel = C.Model("BreezeModel", "breeze#eyes"); // :21 BREEZE_EYES layer
 		if (BreezeEyeModel)
 		{
-			BreezeEyeModel->setupAnim(C.S); // ModelFeatureRenderer.java:35
+			BreezeEyeModel->Animate(C.S); // ModelFeatureRenderer.java:35
 			MCVis_Part(*BreezeEyeModel->root, C.Pose, TEXT("mob/breeze/breeze_eyes"), true, FVector2D(240, 240), Out, FColor::White, 255, 0.0015); // :16, :32
 		}
 	}
@@ -392,7 +392,7 @@ void MCGear_MobLayers(const FMCGearCtx& C, const FMCEntityRecord& R, FMCItemMesh
 		mcm::Model* FishModel = C.Model(FishLarge ? "TropicalFishLargeModel" : "TropicalFishSmallModel", FishLarge ? "tropical_fish_large#pattern" : "tropical_fish_small#pattern"); // :33-34, :47-51
 		if (FishModel)
 		{
-			FishModel->setupAnim(C.S); // ModelFeatureRenderer.java:35
+			FishModel->Animate(C.S); // ModelFeatureRenderer.java:35
 			ML_Cutout(C, FishModel, FishTexture, C.S.patternColor, Out); // :68 coloredCutoutModelCopyLayerRender(model, texture, ..., state.patternColor, 1)
 		}
 	}
@@ -429,7 +429,7 @@ void MCGear_MobLayers(const FMCGearCtx& C, const FMCEntityRecord& R, FMCItemMesh
 				mcm::Model* SulfurInnerModel = C.Model("SulfurCubeModel", C.S.isBaby ? "sulfur_cube_small#inner" : "sulfur_cube#inner"); // :21-27, :54 both are SulfurCubeModel
 				if (SulfurInnerModel)
 				{
-					SulfurInnerModel->setupAnim(C.S); // ModelFeatureRenderer.java:35
+					SulfurInnerModel->Animate(C.S); // ModelFeatureRenderer.java:35
 					MCVis_Part(*SulfurInnerModel->root, C.Pose, SulfurTexture, true, C.Light, Out, FColor::White, SulfurOverlay, 0.0); // :55-56 entityTranslucent, order(-1), color -1 white
 				}
 			}

@@ -1,5 +1,5 @@
-// The parts of net.minecraft.client.model.geom / .animation and Mth that entity pose code needs, in plain C++ (no Unreal types), so the translated
-// models in MCEntityPoses.generated.cpp read like the Java source and can be checked outside the engine (Tools/dev_tests/pose_check.cpp).
+// Models made of named parts, their recorded animations and the state they are drawn in. The shapes and animations are read from the player's own copy
+// (Data/mcentities.bin); MCMobMotion.cpp moves the parts. Plain C++ without Unreal types, so Tools/check_poses.sh can use it outside the engine.
 #pragma once
 
 #include <algorithm>
@@ -154,12 +154,11 @@ struct KeyframeAnimation
 };
 
 using FMCAnimClock = AnimClock;
-struct RenderState // union of all 26.4 entity render states, vanilla field names; enums are ordinals
+struct RenderState // one creature or thing at the moment it is drawn
 {
 #define MCF(Type, Name, Default) Type Name = Default;
 #include "MCRenderStateFields.inl"
 #undef MCF
-	// Values vanilla keeps in objects.
 	int32 swingHand = -1, swingType = 1;   // currentSwing: hand (0 main, 1 off, -1 none) and SwingAnimationType
 	bool mainHandEmpty = true, leftHandEmpty = true, rightHandEmpty = true, carriedBlockEmpty = true, bodyItemEmpty = true, bodyArmorEmpty = true, hasLookTarget = false;
 	float spearSway[2][3] = {};             // y, z, x turn of the left / right arm while it uses a kinetic weapon (MCSpearAnim::ThirdPersonHandSway)
@@ -172,7 +171,6 @@ struct RenderState // union of all 26.4 entity render states, vanilla field name
 	Vec3 beamOffset; bool hasBeamOffset = false;      // EnderDragonRenderState.beamOffset @Nullable; set EnderDragonRenderer.java:200-206, read :76-80
 	float getHeadPartYOffset(int32 Part, const Sample& Body, const Sample& P) const { return (float)(isLandingOrTakingOff ? Part / Math::max(distanceToEgg / 4.0, 1.0) : isSitting ? (double)Part : Part == 6 ? 0.0 : P.Y - Body.Y); }
 	int32 getArmPose(int32 Arm) const { return Arm == 0 ? leftArmPose : rightArmPose; }
-	float getBodyRollAngle(float Offset) const { const float P = Math::clamp((shakeAnim + Offset) / 1.8f, 0.0f, 1.0f); return Mth::sin(P * (float)Math::PI) * Mth::sin(P * (float)Math::PI * 11.0f) * 0.15f * (float)Math::PI; }
 };
 inline int32 asArm(int32 Hand, int32 MainArm) { return Hand == 0 ? MainArm : 1 - MainArm; } // InteractionHand.asArm; arm 0 = left, 1 = right
 struct SwingAnimationType { enum : int32 { NONE, WHACK, STAB }; };
@@ -183,11 +181,10 @@ struct Model
 	explicit Model(ModelPart* R) : root(R) { R->Collect(allParts); }
 	virtual ~Model() {}
 	void resetPose() { for (ModelPart* P : allParts) P->resetPose(); }
-	virtual void setupAnim(const RenderState&) { resetPose(); }
+	virtual void Animate(const RenderState&) { resetPose(); } // puts every part where it belongs at this moment
 };
-struct EntityModel : Model { using Model::Model; };
-// A posed instance of model class Class ("PigModel") on exported layer Layer ("pig#main"); null if either is unknown.
-std::unique_ptr<Model> MakeModel(const std::string& Class, const std::string& Layer);
+// The shape Layer ("pig#main") with the motion Kind ("PigModel"); null if either is unknown.
+std::unique_ptr<Model> MakeModel(const std::string& Kind, const std::string& Layer);
 }
 #pragma pop_macro("max")
 #pragma pop_macro("min")

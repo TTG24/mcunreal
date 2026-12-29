@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 namespace MCUnrealLauncher;
 
 record Piece(string File, long Size, string Sha256);
-record Release(string Version, string Tag, Piece Game, Piece Launcher, string Files, string[] News);         // Files: the version of the file builder; another one = Minecraft's files have to be made anew
+record Release(string Version, string Tag, Piece Game, Piece Launcher, string Files, string[] News) { public string Name => Version.Trim(); public string Build => Game.Sha256[..16]; }         // Files: the version of the file builder; another one = Minecraft's files have to be made anew
 
 static class Pack
 {
@@ -20,8 +20,10 @@ static class Pack
     static readonly string[] Hosts = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
     static string HomeFile => Path.Combine(Paths.Project, Paths.Mark);
     static JsonObject Mark() { try { return JsonNode.Parse(File.ReadAllText(HomeFile)) as JsonObject ?? []; } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return []; } }
-    public static string Have => (string)Mark()["version"]; public static string HaveFiles => (string)Mark()["files"];
+    public static string Have => ((string)Mark()["version"])?.Trim(); public static string HaveFiles => (string)Mark()["files"];
     static void Note(string key, string value) { var o = Mark(); o[key] = value; Paths.Write(HomeFile, JsonSerializer.SerializeToUtf8Bytes(o, new JsonSerializerOptions { WriteIndented = true })); }
+    /// The same version can come out again with other files: then the build differs. A folder made by a launcher that did not note the build yet is told by the version text as it stands in mcunreal.json.
+    public static bool IsNew(Release r) { var m = Mark(); if ((string)m["build"] is { } b) return b != r.Build; if ((string)m["version"] != r.Version) return true; Note("build", r.Build); return false; }
     public static void FilesMade(string files) => Note("files", files);
 
     /// GitHub sends a download on to its file servers; only those are followed.
@@ -97,7 +99,7 @@ static class Pack
             var made = Path.Combine(game, "MCUnreal", "Content", "MCUnreal"); if (Directory.Exists(made)) { var keep = Path.Combine(fresh, "MCUnreal", "Content", "MCUnreal"); if (Directory.Exists(keep)) Directory.Delete(keep, true); Directory.CreateDirectory(Path.GetDirectoryName(keep)); Directory.Move(made, keep); }
             if (Directory.Exists(game)) Directory.Delete(game, true); Directory.Move(fresh, game); if (Directory.Exists(tools)) Directory.Delete(tools, true); Directory.Move(toolsNew, tools);
         }
-        Note("version", r.Version); try { File.Delete(zip); } catch (IOException) { }
+        Note("version", r.Version); Note("build", r.Build); try { File.Delete(zip); } catch (IOException) { }
     }
     /// A newer launcher takes the place of this one; it runs from the next start on. False = this one is the newest.
     public static async Task<bool> NewLauncher(Release r, Action<Step> tell, CancellationToken stop)

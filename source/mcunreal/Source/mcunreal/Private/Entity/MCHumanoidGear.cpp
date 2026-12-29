@@ -83,7 +83,7 @@ namespace
 		if (!Gear_ArmorSetOf(C.Type, C.S.isBaby, Set, Cls)) return; // the type adds no HumanoidArmorLayer
 		mcm::Model* M = C.Model(Cls, TCHAR_TO_UTF8(*(Set + TEXT("#") + Piece))); // exported layer "<set>#<piece>" (ModelLayers.registerArmorSet)
 		if (!M) return;
-		M->setupAnim(C.S); // ModelFeatureRenderer.java:35 prepareModel poses every submitted model
+		M->Animate(C.S); // ModelFeatureRenderer.java:35 prepareModel poses every submitted model
 		// layerType (:65-67): baby unless the armor stand; leggings use the inner model (:87-89 usesInnerModel = slot == LEGS).
 		const TCHAR* LayerType = (C.S.isBaby && C.Type != TEXT("armor_stand")) ? TEXT("humanoid_baby")
 			: (MCArmor_UsesInnerModel(Slot) ? TEXT("humanoid_leggings") : TEXT("humanoid"));
@@ -138,7 +138,7 @@ namespace
 		P.Translate(0, 0, 0.125); // :43
 		mcm::Model* M = C.Model("ElytraModel", C.S.isBaby ? "elytra_baby#main" : "elytra#main"); // :29-30,41
 		if (!M) return;
-		M->setupAnim(C.S); // ModelFeatureRenderer.java:35
+		M->Animate(C.S); // ModelFeatureRenderer.java:35
 		const FString Own = !C.Skin || (C.Type != TEXT("player") && C.Type != TEXT("mannequin")) ? FString() : !C.Skin->Elytra.IsEmpty() ? C.Skin->Elytra : C.S.showCape ? C.Skin->Cape : FString(); // getPlayerElytraTexture (:62-75)
 		TArray<FMCArmorLayer> Layers;
 		// elytra is not dyeable -> color -1 (EquipmentLayerRenderer.java:112); the trailing 0 in WingsLayer.java:44-57 is order, not dye.
@@ -239,7 +239,7 @@ namespace
 			if (!SkullModel) return;
 			mcm::RenderState SkullState;
 			SkullState.animationPos = C.S.wornHeadAnimationPos; // SkullBlockRenderer.java:123-125; LivingEntityRenderer.java:261-265
-			SkullModel->setupAnim(SkullState);
+			SkullModel->Animate(SkullState);
 			// resolveSkullRenderType (:72-81) -> SKIN_BY_TYPE texture (SkullBlockRenderer.java:46-54,142-144); no profile data in the project.
 			MCVis_Part(*SkullModel->root, P, FString(TEXT("mob/")) + Worn->Tex, false, C.Light, Out, FColor::White, C.Overlay, 0.0);
 		}
@@ -277,7 +277,7 @@ namespace
 			Gear_Part(P, *GolemBody); // :271
 			const mcm::ModelPart* GolemArm = GolemBody->getChild(Arm == 1 ? "right_arm" : "left_arm"); // :272 activeArm
 			Gear_Part(P, *GolemArm); // :273
-			if (C.S.copperGolemState == 0) // IDLE (CopperGolemState, MCEntityPoses.generated.cpp:14)
+			if (C.S.copperGolemState == 0) // IDLE (CopperGolemState, MCMobMotion.cpp)
 			{
 				P.Deg(YP, Arm == 1 ? -90 : 90); // :275
 				P.Translate(0, 0, 0.125); // :276
@@ -314,7 +314,7 @@ namespace
 		else if (T == TEXT("player") || T == TEXT("mannequin"))
 		{
 			// PlayerModel.java:121-132: root, then the arm; the slim x-offset branch (:125-128) is dead —
-			// the project player is built wide (explicit 1-arg ctor, MCEntityPoses.generated.cpp:4449).
+			// the project player is built wide (explicit 1-arg ctor, MCMobMotion.cpp).
 			Gear_Part(P, *Root); // :122
 			Gear_Part(P, *ArmPart); // :130
 		}

@@ -70,7 +70,7 @@ void FMCEnchantScreen::Tick(bool bHasItem, int32 ItemHash)
 
 // Q226: the enchanting-table book picture; one portrait texture + one BookModel instance, file-static (unity-unique names).
 static FMCPortrait GMCEnchantBookPortrait;
-static std::unique_ptr<mcm::Model> GMCEnchantBookModel; // BookModel on the exported "book#main" layer (MCEntityPoses.generated.cpp:3084-3106, 5442)
+static std::unique_ptr<mcm::Model> GMCEnchantBookModel; // BookModel on the exported "book#main" layer (MCMobMotion.cpp, 5442)
 static uint32 GMCEnchantBookTick = 0;
 
 UTexture2D* FMCEnchantScreen::DrawBook(int32 Left, int32 Top, int32 GuiScale, float Partial) const

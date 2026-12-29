@@ -63,7 +63,7 @@ namespace
 		}
 		else M = C.Model(AdultClass, AdultLayer);
 		if (!M) return; // layer not exported by MakeModel (MCModelRuntime.h:188)
-		M->setupAnim(C.S);
+		M->Animate(C.S);
 		MCGearLayers(C, *M, Asset, LayerType, MCDye(E), Out);
 	}
 
@@ -92,7 +92,7 @@ namespace
 				mcm::Model* M = C.Model("AdultWolfModel", "wolf_armor#main"); // :41 WOLF_ARMOR (ModelLayers.java:286)
 				if (M)
 				{
-					M->setupAnim(C.S);
+					M->Animate(C.S);
 					MCGearLayers(C, *M, Asset, TEXT("wolf_body"), MCDye(E), Out); // :58 WOLF_BODY
 					// :68, :81-85 crackiness overlay: Crackiness.WOLF_ARMOR level (Crackiness.java:7,36-40 ordinals
 					// NONE 0, LOW 1, MEDIUM 2, HIGH 3); the item's damage is not on the wire, C.S.crackiness carries the level.
@@ -131,7 +131,7 @@ namespace
 				mcm::Model* M = C.Model("LlamaModel", "llama#decor"); // :29 LLAMA_DECOR (ModelLayers.java:154)
 				if (M)
 				{
-					M->setupAnim(S);
+					M->Animate(S);
 					MCGearLayers(C, *M, Asset, TEXT("llama_body"), MCDye(E), Out); // :63 LLAMA_BODY
 				}
 				return; // :44 item branch drawn, the trader decor below is the else-if
@@ -143,7 +143,7 @@ namespace
 			mcm::Model* M = C.Model(bBaby ? "BabyLlamaModel" : "LlamaModel", bBaby ? "llama_baby#decor" : "llama#decor"); // :29-30, :60
 			if (M)
 			{
-				M->setupAnim(S);
+				M->Animate(S);
 				MCGearLayers(C, *M, bBaby ? TEXT("trader_llama_baby") : TEXT("trader_llama"), TEXT("llama_body"), -1, Out); // :47 ItemStack.EMPTY -> no dye
 			}
 		}
@@ -159,7 +159,7 @@ namespace
 		if (!MCItemModels::NameOf(E.ItemId).EndsWith(TEXT("_harness"))) return; // :34 ItemTags.HARNESSES (ItemTags.java:107)
 		mcm::Model* M = C.Model("HappyGhastModel", C.S.isBaby ? "happy_ghast_baby_ropes#main" : "happy_ghast_ropes#main"); // :22-23, :35 baby model (ModelLayers.java:133-134)
 		if (!M) return;
-		M->setupAnim(C.S); // :36 submitModel poses the model with the state
+		M->Animate(C.S); // :36 submitModel poses the model with the state
 		MCVis_Part(*M->root, C.Pose, TEXT("mob/ghast/happy_ghast_ropes"), false, C.Light, Out, FColor::White, C.Overlay); // HappyGhastRenderer.java:18 GHAST_ROPES; cutout
 	}
 

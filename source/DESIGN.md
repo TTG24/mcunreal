@@ -128,6 +128,7 @@ All paths are below `mcunreal/Source/mcunreal/Private`.
 | Too dark or too bright | `World/MCLightEngine.cpp`, `World/MCEnvironment.cpp` | `light1`, `sky1`, `env1` |
 | Sky, clouds, rain | `Render/MCSkyRenderer.cpp`, `Render/MCWeather.cpp` | `clouds1`, `env1` |
 | Mob looks | `Entity/MCEntityRender.cpp`, `Entity/MCMobState*.cpp`, `Entity/MCMobLayers.cpp` | `mobs`, `layers`, `variants`, `gear` |
+| How a mob holds and moves its parts | `Entity/MCMobMotion.cpp` (written by hand: small motions put together per mob, table at its end), `Entity/MCModelRuntime.h` | `mcunreal/Tools/check_poses.sh` (compares with Minecraft's own answers, outside the engine; `SRC=` for the work copy), `dev/wip/newmoves/run.sh` |
 | Mob or item movement | `Entity/MCEntityMotion.cpp`, `Entity/MCProjectileMotion.cpp` | `move`, `things` |
 | Item pictures | `World/MCItemModels.cpp`, `Gui/MCItemIcon.cpp` | `items`, `decor1`, `glint1` |
 | Tooltips | `Gui/MCItemTooltip.cpp`, `Gui/MCItemValues.cpp` | `tip2`, `trim1` |
@@ -155,9 +156,10 @@ The first comment line in most test files says what the test checks.
 
 | File | Made by |
 |---|---|
-| `Entity/MCEntityPoses.generated.cpp` | `tools/port_entity_poses.py`; check with `tools/check_poses.sh` |
 | `Public/Generated/*.generated.h` | `tools/build_*.py` |
 | `Content/MCUnreal/Data/*.bin` | `tools/java/run_dump_*.sh` and `tools/build_*.py` |
+
+Shapes are never built in: mobs come from `Data/mcentities.bin`, blocks from `Data/mcmodels.bin`, both made on the player's computer. `MCBlockModels.generated.h` holds only facts per block state and the names of the pictures.
 
 `MCBlockModels.generated.h`, `MCAtlas.generated.h` and `mcatlas.png` belong together: after `build_block_models.py` always run `build_atlas.py`, or most blocks get the wrong picture.
 
@@ -288,6 +290,7 @@ Useful console commands:
 - **Another program may hold the card or end all Java programs.** `dev/room.sh` waits for 6 GB of graphics memory; look at it first when a queue stands still.
 - **An empty result is no result.** `check_convert.py` crashed and the test still said PASS; a check that found nothing to compare must fail.
 - `MCUnreal.uproject` loads only the plugins it lists (`DisableEnginePluginsByDefault`). For a tool that needs Python in the editor add `-EnablePlugins=PythonScriptPlugin`.
+- Nobody plays without an account that owns Minecraft: `MCOwner_*` in `Net/MCAccount.cpp`. Whatever starts a world or a connection asks `MCOwner_Ok` first. No way around it may be built, not for tests either: those go through `Net/MCTestDoor.h`, which stays on the maker's computer.
 - What is hidden behind blocks: `Render/MCHidden`. One bit a block for the sections within 6 of the eye, rays on a thread of its own, four misses in a row until a thing counts as hidden, one hit and it is there again. A new kind of thing must say its box, and must not be hidden when it shows something outside of it (`AMCEntityActor::HideBox`, `AMCChunkActor::SpecialsHidden`).
 - A mesh that stands still for Performance Mode: call `MCPlain_Built` after every change, else the old corners stay on the screen.
 - A changed material or its HLSL reaches the build without the editor only through `dev/pack/bake.py`. `dev/release/build.sh` runs it by itself when a file with `MCMat::Keep` is newer.
