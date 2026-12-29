@@ -48,7 +48,7 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 ## Your account
 
 - **No password here.** You sign in on Microsoft's own page or in the official Minecraft Launcher.
-- **You must own Minecraft: Java Edition.** The launcher checks it before it gets any game files, and it gets them only from Mojang's servers or your own Minecraft folder.
+- **You must own Minecraft: Java Edition.** Mojang is asked before every start, by the launcher and again by the game. Without a yes nobody plays, not even singleplayer. Game files come only from Mojang's servers or your own Minecraft folder.
 - **Your sign-in stays with you.** It is kept encrypted on your computer and goes only to Microsoft, Xbox and Minecraft services. No ads, no payments, no tracking.
 
 [All of it in plain English][privacy]
@@ -57,9 +57,9 @@ All three are in the game. The pictures were taken in it on 28 December 2026, at
 
 | Here | Not here |
 |:---|:---|
-| The website, in [`site`](site) | The source code of the game and the launcher, which is not public |
-| Pictures of the game, and the finished program under [Releases](https://github.com/TTG24/mcunreal/releases) | Any file of Mojang's |
-| The state of the project | Any game file of Mojang's |
+| The source code of the game and the launcher, in [`source`](source) | Any file of Mojang's, and the tables made out of them that our program is built with |
+| The website, in [`site`](site) | |
+| The finished program, under [Releases](https://github.com/TTG24/mcunreal/releases) | |
 
 ---
 

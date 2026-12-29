@@ -1,0 +1,15 @@
+// MCUltraInstances.usf: descriptions of the instances of ULTRA's acceleration structure as DirectX wants them (MCUltraScene.cpp).
+#include "/Engine/Private/Common.ush"
+
+struct FMCInstanceDesc { float4 X, Y, Z; uint IdMask, HitFlags; uint2 Address; }; // D3D12_RAYTRACING_INSTANCE_DESC
+StructuredBuffer<uint4> Inst; // two a column, see MCUltraRT.usf
+StructuredBuffer<uint2> InstAddresses;
+RWStructuredBuffer<FMCInstanceDesc> RWDescs;
+uint NumInstances;
+
+[numthreads(64, 1, 1)]
+void InstancesCS(uint I : SV_DispatchThreadID)
+{
+	if (I >= NumInstances) return; const uint4 A = Inst[I * 2]; const int4 B = asint(Inst[I * 2 + 1]); FMCInstanceDesc D; D.X = float4(1, 0, 0, B.x); D.Y = float4(0, 1, 0, B.y); D.Z = float4(0, 0, 1, B.z);
+	D.IdMask = I | ((A.x >> 8) & 0xff) << 24; D.HitFlags = 0; D.Address = InstAddresses[I]; RWDescs[I] = D;
+}

@@ -1,0 +1,686 @@
+// MCUltraRT.usf: the rays of ULTRA (MCUltra.cpp). What the camera sees is drawn as ever; from the GBuffer on all light is worked out here with inline ray tracing against MCUltraScene's structure: sun and moon with
+// shadows, lamps with shadows, light by way of other blocks, reflections, water, light shafts. Units: blocks from Origin (the "ray space"), Unreal's axes.
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/SceneTexturesCommon.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+#include "/Engine/Private/MonteCarlo.ush"
+#include "/Engine/Private/SkyAtmosphereCommon.ush"
+#include "/MCTerrain/MCTerrain.ush"
+#include "/MCTerrain/MCLitSky.ush"
+#include "/MCTerrain/MCUltra.ush"
+
+#if MC_RAYS
+RaytracingAccelerationStructure Tlas;
+StructuredBuffer<uint4> Inst;      // two a column: memory block | role << 8, first vertex, first entry in Order of geometry 0, of geometry 1 | corner
+StructuredBuffer<uint> OrderList;  // quad of the column | way it sways << 24
+StructuredBuffer<uint4> Verts_0; StructuredBuffer<uint4> Verts_1; StructuredBuffer<uint4> Verts_2; StructuredBuffer<uint4> Verts_3; StructuredBuffer<uint4> Verts_4; StructuredBuffer<uint4> Verts_5; StructuredBuffer<uint4> Verts_6; StructuredBuffer<uint4> Verts_7; StructuredBuffer<uint4> Verts_8; StructuredBuffer<uint4> Verts_9; StructuredBuffer<uint4> Verts_10; StructuredBuffer<uint4> Verts_11; StructuredBuffer<uint4> Verts_12; StructuredBuffer<uint4> Verts_13; StructuredBuffer<uint4> Verts_14; StructuredBuffer<uint4> Verts_15; StructuredBuffer<uint4> Verts_16; StructuredBuffer<uint4> Verts_17; StructuredBuffer<uint4> Verts_18; StructuredBuffer<uint4> Verts_19; StructuredBuffer<uint4> Verts_20; StructuredBuffer<uint4> Verts_21; StructuredBuffer<uint4> Verts_22; StructuredBuffer<uint4> Verts_23; StructuredBuffer<uint4> Verts_24; StructuredBuffer<uint4> Verts_25; StructuredBuffer<uint4> Verts_26; StructuredBuffer<uint4> Verts_27; StructuredBuffer<uint4> Verts_28; StructuredBuffer<uint4> Verts_29; StructuredBuffer<uint4> Verts_30; StructuredBuffer<uint4> Verts_31; // MCUltraScene.h MaxPools
+RWStructuredBuffer<uint> LampSeen; /* 64 a cell, in the order of LightList: how often a ray to this lamp got through (low half) of how many (high half) */ StructuredBuffer<uint> LightCells; StructuredBuffer<uint> LightList; StructuredBuffer<float4> Lights;
+#endif
+int3 LightCorner; int3 LightDim; // cells of 8 blocks; the corner in blocks of the ray space
+Texture2D<float4> Atlas; SamplerState AtlasSampler; Texture2D<float4> Classes;
+float3 Eye;          // in ray space
+float  RtRange;      // blocks round the eye that are in the structure
+float4 Sun;          // way to it, its size as a radius in radians
+float3 SunColor; float3 Zenith; float3 Horizon; float3 Around;
+float4 Set0;         // brightness of block light, of glowing blocks, gate of the sky light (0 in the Nether), frame
+float4 Set1;         // storm, rain, strength of bounced light, bounces
+float4 Set2;         // 1 path traced (no help from Java's light), strength of the lamps, wind, dimension
+float4 Set3;         // light shafts: thickness, reach in blocks, thickness of the glow round lamps, the camera is in water
+float4 Set4;         // water: waves, caustics, foam, clearness
+float4 Set5;         // reflections: 0 none 1 water 2 and solid blocks, heat over lava, stained glass colours light, lava
+float4 Set6;         // darkness of corners, 1: light is traced for every second pixel in turn (a chessboard)
+float4 SkyS[8];
+float4 Set7;         // swell of the open sea in blocks, ground fog, dust in the light, height of the ground fog's base (ray space)
+float4 Set8;         // glare of the sun, 1: Ray Reconstruction smooths (no filter of our own), light through leaves, water in the way of the feet: ripples
+float4 Push[16]; float4 Calm[4]; float4 Stir[16]; int4 Num; // who bends plants (as MCBlocks, radius); boats and swimmers, round them the swell lies down; what stirs the water now (place, radius, strength); how many: Push, Calm, Stir, puffs
+float4 Flash[2]; float4 FlashCol[2]; // a light for a moment: place (ray space), size; colour, how far it goes in blocks (0: a bolt, everywhere)
+Texture2D<float4> LandMap; Texture2D<float4> Ripple; // MCUltra.ush MCLand; the simulated surface, 8 cells a block, 64 blocks round and round: r height
+float4 Set10; /* ores that glow */ float4 Set9; /* swinging things 0..1, sandstorm, heat over the land, cold biomes */ float4 Bio[2]; float4 BioStyle; /* the little things of the biome: colour and how many; styles, birds, butterflies (Render/MCBiomeFx.h) */ float4 Held[4]; float4 HeldCol[4]; /* torches in hands: place, level; colour. How many: MoteNum.w */ Texture2D<float4> OpenTex; /* MCUltra.ush MCOpenSky */ StructuredBuffer<float4> Puffs; RWStructuredBuffer<float4> MoteOut; StructuredBuffer<float4> Motes; int4 MoteNum; /* y: 1 = the rays draw ice and glass */ // puffs from the game, dust, embers, fireflies: three a piece
+Texture2D<float4> VelocityTex; // of the engine: how every pixel moved
+float2 Size;         // of the picture that is worked out
+float  Scale;        // pixels of the full picture a pixel of it
+float4 ViewRect;     // left, top, width, height
+float4x4 PrevToClip; float HistoryOk; float HistoryMost;
+Texture2D<float4> Input; Texture2D<float4> Input2; Texture2D<float4> Input3; Texture2D<float4> Input4; Texture2D<float4> History; Texture2D<float4> InputDepth; Texture2D<float4> HistoryDepth;
+RWTexture2D<float4> Out; RWTexture2D<float4> Out2;
+int FilterStep;
+
+FGBufferData GBuf(uint2 Px) { return GetGBufferDataUint(Px); }
+uint2  FullPx(int2 P) { return uint2(ViewRect.xy + min((P + 0.5) * Scale, ViewRect.zw - 1.0)); }
+float3 RelAt(uint2 Px, float Depth) { const float2 S = ((float2(Px) + 0.5 - ViewRect.xy) / ViewRect.zw - 0.5) * float2(2, -2); return (mul(float4(S * Depth, Depth, 1), View.ScreenToTranslatedWorld).xyz - View.TranslatedWorldCameraOrigin) * 0.01; } // blocks from the eye
+float3 WorldBlocks(float3 P) { return DFFmodDemote(ResolvedView.WorldCameraOrigin, 409600.0) * 0.01 + P - Eye; } // as MCBlocks
+bool   IsSky(FGBufferData G) { return G.ShadingModelID == SHADINGMODELID_UNLIT || G.Depth > 2e6; }
+// Which way the face really looks, from the depth of the pixels beside it. G.WorldNormal has the relief of the texture in it: rays that start along that one begin inside of the next block at every edge and joint, and see the lava, the bolt or the sky behind it
+float DepthPx(int2 P) { return ConvertFromDeviceZ(SceneTexturesStruct.SceneDepthTexture.Load(int3(clamp(P, int2(ViewRect.xy), int2(ViewRect.xy + ViewRect.zw) - 1), 0)).r); }
+float3 FaceOf(uint2 Px, float Depth, float3 Rel, float3 N, bool bLeaf)
+{
+	if (bLeaf) return N; const int2 P = int2(Px); const float L = DepthPx(P - int2(1, 0)), R = DepthPx(P + int2(1, 0)), U = DepthPx(P - int2(0, 1)), D = DepthPx(P + int2(0, 1)); const bool bL = abs(L - Depth) < abs(R - Depth), bU = abs(U - Depth) < abs(D - Depth);
+	const float3 X = bL ? Rel - RelAt(uint2(P - int2(1, 0)), L) : RelAt(uint2(P + int2(1, 0)), R) - Rel, Y = bU ? Rel - RelAt(uint2(P - int2(0, 1)), U) : RelAt(uint2(P + int2(0, 1)), D) - Rel; float3 F = cross(X, Y); const float Ln = length(F); F = Ln > 1e-12 ? F / Ln : N; if (dot(F, Rel) > 0) F = -F;
+	const float3 A = abs(F); const float M = max(A.x, max(A.y, A.z)); const float3 Ax = A.x == M ? float3(sign(F.x), 0, 0) : A.y == M ? float3(0, sign(F.y), 0) : float3(0, 0, sign(F.z)); if (M > 0.94) return Ax; // blocks: exactly
+	if (max(min(abs(L - Depth), abs(R - Depth)), min(abs(U - Depth), abs(D - Depth))) > Depth * 0.02 + 3.0) return N; return F;
+}
+static uint Seed; void StartRandom(uint2 P, uint Salt) { Seed = Rand3DPCG16(int3(P, (int)Set0.w * 7 + Salt)).x * 65536u + Rand3DPCG16(int3(P.yx, (int)Set0.w * 7 + Salt + 3)).y; }
+float  Rnd() { Seed = Seed * 747796405u + 2891336453u; uint W = ((Seed >> ((Seed >> 28) + 4)) ^ Seed) * 277803737u; W = (W >> 22) ^ W; return (W >> 8) / 16777216.0; }
+float3 Around3(float3 N, float2 E) { const float4 H = CosineSampleHemisphere(E); return normalize(mul(H.xyz, GetTangentBasis(N))); }
+float3 ToSunSoft() { const float R = sqrt(Rnd()) * Sun.w, A = Rnd() * 6.2831853; return normalize(mul(float3(R * cos(A), R * sin(A), 1.0), GetTangentBasis(Sun.xyz))); }
+
+float3 ToSunEven(uint2 P, float K) { const float F = (float)((int)Set0.w & 63), R = sqrt(frac(InterleavedGradientNoise(P + 5.588238 * (F % 8.0), 0) + K)) * Sun.w, A = 6.2831853 * frac(InterleavedGradientNoise(P.yx + 71.0 + 5.588238 * (F % 8.0), 0) + K * 1.3 + F * 0.618034); return normalize(mul(float3(R * cos(A), R * sin(A), 1.0), GetTangentBasis(Sun.xyz))); } // evenly spread, so that the picture settles without grain
+float3 AroundAt(float Curve) { return Around * lerp(1.0, lerp(1.0 - Set6.w, 1.0, saturate(Curve * 7.0)), Set0.z); } // the little light everywhere hardly reaches where no sky light does: caves are dark. Curve: MCCurve of the sky light
+float3 SkyIn(float3 D) { return lerp(Horizon, Zenith, saturate(D.z * 1.4)) * saturate(D.z * 4.0 + 1.0); } // smooth, for diffuse light
+#if MC_RAYS
+float3 SkyClear(float3 D) // the engine's atmosphere, as the sky dome shows it
+{
+	const float H = View.SkyPlanetTranslatedWorldCenterAndViewHeight.w * CM_TO_SKY_UNIT; const float3x3 Ref = GetSkyViewLutReferential(View.SkyViewLutReferential); const float3 L = mul(Ref, D); const float2 Sol = RayIntersectSphere(float3(0, 0, H), L, float4(0, 0, 0, View.SkyAtmosphereBottomRadiusKm)); float2 UV;
+	SkyViewLutParamsToUv(any(Sol > 0.0), L.z, L, H, View.SkyAtmosphereBottomRadiusKm, View.SkyViewLutSizeAndInvSize, UV); return View.SkyViewLutTexture.SampleLevel(View.SkyViewLutTextureSampler, UV, 0).rgb * View.SkyAtmosphereSkyLuminanceFactor.rgb * View.OneOverPreExposure;
+}
+float3 SkySeen(float3 D) { D.z = max(D.z, 0.005); D = normalize(D); const float3 A = Set2.w < 0.5 ? lerp((Zenith * 0.4 + Horizon * 0.5), SkyClear(D), smoothstep(0.0, 0.22, D.z)) : 0; /* low over the horizon lies haze, as the engine draws it over the real sky */ return MCSky(D, A, 0, SunColor * (SkyS[0].z > -0.05 ? 1.0 : 0.0), SunColor * (SkyS[0].z > -0.05 ? 0.0 : 1.0), (Zenith + Horizon) * 0.25, SkyS[0], SkyS[1], SkyS[2], SkyS[3], SkyS[4], SkyS[5], SkyS[6], SkyS[7]); }
+
+// ---- what was hit ----
+// Seats 0..26: memory blocks of the terrain, two faces of 8 bytes an entry (MCTerrain.ush). 27..31: mobs, the own body and what moves near, whole vertices; FQuad.Pool has 0x80 then
+uint4 EntryAt(uint Pool, uint I) { switch (Pool) { case 0: return Verts_0[I]; case 1: return Verts_1[I]; case 2: return Verts_2[I]; case 3: return Verts_3[I]; case 4: return Verts_4[I]; case 5: return Verts_5[I]; case 6: return Verts_6[I]; case 7: return Verts_7[I]; case 8: return Verts_8[I]; case 9: return Verts_9[I]; case 10: return Verts_10[I]; case 11: return Verts_11[I]; case 12: return Verts_12[I]; case 13: return Verts_13[I]; case 14: return Verts_14[I]; case 15: return Verts_15[I]; case 16: return Verts_16[I]; case 17: return Verts_17[I]; case 18: return Verts_18[I]; case 19: return Verts_19[I]; case 20: return Verts_20[I]; case 21: return Verts_21[I]; case 22: return Verts_22[I]; case 23: return Verts_23[I]; case 24: return Verts_24[I]; case 25: return Verts_25[I]; default: return Verts_26[I]; } }
+uint4 LooseAt(uint Pool, uint I) { switch (Pool) { case 27: return Verts_27[I]; case 28: return Verts_28[I]; case 29: return Verts_29[I]; case 30: return Verts_30[I]; default: return Verts_31[I]; } }
+struct FQuad { uint Pool, First, Role; int Way; uint3 C; float3 W; };
+FQuad QuadAt(uint Id, uint Geo, uint Prim, float2 Bary)
+{
+	FQuad Q; const uint4 I = Inst[Id * 2]; if (I.x >> 31) { Q.Pool = (I.x & 0xff) | 0x80; Q.Role = (I.x >> (Geo || !I.z ? 20 : 16)) & 15; Q.First = ((Geo ? I.w : I.y) + (Prim >> 1)) * 4; Q.Way = 0; Q.C = Prim & 1 ? uint3(0, 2, 3) : uint3(0, 1, 2); Q.W = float3(1.0 - Bary.x - Bary.y, Bary.x, Bary.y); return Q; } const uint Word = OrderList[(Geo ? I.w : I.z) + (Prim >> 1)]; Q.Pool = I.x & 0xff; Q.Role = (I.x >> 8) & 0xff; Q.First = (I.y + (Word & 0xffffff)) * 4; Q.Way = Word >> 24; Q.C = Prim & 1 ? uint3(0, 2, 3) : uint3(0, 1, 2); Q.W = float3(1.0 - Bary.x - Bary.y, Bary.x, Bary.y); return Q;
+}
+struct FFour { uint4 V[4]; }; // all four corners. A face is looked up once: each look costs a choice among 32 buffers, and the shader has this in every loop over what a ray meets
+FFour FourAt(FQuad Q)
+{
+	FFour R; [branch] if (Q.Pool & 0x80) { [unroll] for (uint k = 0; k < 4; ++k) R.V[k] = LooseAt(Q.Pool & 0x7f, Q.First + k); }
+	else { const uint F = Q.First >> 2; const uint4 E = EntryAt(Q.Pool, F >> 1); const uint2 Face = F & 1 ? E.zw : E.xy; [unroll] for (uint k = 0; k < 4; ++k) R.V[k] = MCFaceVertex(Face, k); } return R;
+}
+float2 UvOf(uint4 V) { uint W, H; Atlas.GetDimensions(W, H); const float2 T = float2(V.z & 0xffff, V.z >> 16) / 16.0; return float2(T.x, H - T.y); } // texels, rows as the atlas keeps them
+float2 QuadUv(FQuad Q, FFour V, out float2 A, out float2 B, out float2 D) { A = UvOf(V.V[0]); B = UvOf(V.V[1]); D = UvOf(V.V[3]); const float2 C = UvOf(V.V[2]); const float2 T = Q.C.y == 1 ? A * Q.W.x + B * Q.W.y + C * Q.W.z : A * Q.W.x + C * Q.W.y + D * Q.W.z; return lerp(T, (A + C) * 0.5, 0.002); }
+float3 PosOf(uint4 V) { return float3(V.x & 0xffff, V.y & 0xffff, V.x >> 16) / 2048.0; } // only differences of these are used
+// The structure holds the plants at rest. A ray that meets one asks the texture where the wind has moved it to: the picture on the quad is shifted back by the sway of this place, so the holes, and with them shadow and reflection, move like the plant on the screen
+float3 BendAt(float3 B, int Way, float Up) { float3 S = 0; for (int i = 0; i < min(Num.x, 4); ++i) S += MCUltraBend(B, Way, Up, Push[i]); return S; } // the nearest four
+float4 CutTexel(FQuad Q, float3 P)
+{
+	const FFour V4 = FourAt(Q); float2 A, B, D; float2 T = QuadUv(Q, V4, A, B, D); [branch] if (Q.Way > 0 && Set2.z > 0)
+	{
+		const float3 E0 = PosOf(V4.V[0]), E1 = PosOf(V4.V[1]) - E0, E2 = PosOf(V4.V[3]) - E0; const float Up = frac(T.y / 16.0); const float3 S = MCUltraSway(WorldBlocks(P), Q.Way, Up, normalize(cross(E1, E2)), View.GameTime, float2(Set2.z, Set1.x)) * 0.01 + BendAt(WorldBlocks(P), Q.Way, Up) * 0.01;
+		const float2 T2 = T - (B - A) * dot(S, E1) / max(dot(E1, E1), 1e-6) - (D - A) * dot(S, E2) / max(dot(E2, E2), 1e-6); const float2 Tile = floor(T / 16.0) * 16.0; if (Q.Way == 1) T = Tile + frac((T2 - Tile) / 16.0) * 16.0; else { if (any(T2 < Tile) || any(T2 >= Tile + 16.0)) return 0; T = T2; }
+	}
+	return Atlas.Load(int3(int2(T), 0));
+}
+static bool NoMe = false;
+#if MC_LAMPS
+static bool Coarse = false;
+#else
+static const bool Coarse = false; // only the light uses it: a flag that can change makes the graphics driver build every ray twice
+#endif
+// Coarse: plants, leaves and crystals let this ray pass. Each of them is a question back to the shader, and in kelp or a geode a ray asked dozens of times
+float3 Back(float3 Rel) { const float L = length(Rel); return Rel * (-(0.008 + 0.0009 * L) / max(L, 1e-3)); } // from what is seen a little back to the eye: there it is open for certain. A place in a corner could lie a hair inside of the next block; rays ran on inside the rock, where there are no faces, and came out at the lava: thin bright lines along the edges
+bool AtFeet(float3 Rel) { return dot(Rel.xy, Rel.xy) < 0.40 && Rel.z < -1.0; } // the ground right below the player lies inside the own body, which only the rays see: it was a black box there. It goes without the body; the shadow of its upper half stays (SunCS)
+struct FHit { float T; uint Id, Geo, Prim; float2 Bary; float3 Tint; };
+
+// Nearest hit. Mask: 1 solid blocks, 2 water, 4 glass (never stops a ray: it colours it)
+FHit Trace(float3 P, float3 D, float TMin, float TMax, uint Mask, bool bAny)
+{
+	if ((Mask & 17) == 1) Mask |= NoMe ? 8 : 40; /* 32: the own body, not for the own hand, which is inside of it. Mobs and items lie in a layer of their own; 16: without them */ RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> Q; RayDesc R; R.Origin = P; R.Direction = D; R.TMin = TMin; R.TMax = TMax; Q.TraceRayInline(Tlas, (bAny ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : 0) | (Coarse ? RAY_FLAG_CULL_NON_OPAQUE : 0), Mask & 47, R); FHit H = (FHit)0; H.T = -1; H.Tint = 1;
+	while (Q.Proceed()) if (Q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+	{
+		const FQuad C = QuadAt(Q.CandidateInstanceID(), Q.CandidateGeometryIndex(), Q.CandidatePrimitiveIndex(), Q.CandidateTriangleBarycentrics()); const float4 X = CutTexel(C, P + D * Q.CandidateTriangleRayT());
+		if (C.Role == 4) { const float3 K = pow(X.rgb, 2.2); H.Tint *= Set5.z > 0.5 ? lerp(1.0, saturate(K / max(max(K.r, max(K.g, K.b)), 0.05) * 1.05), saturate(X.a * 1.2)) * (1.0 - 0.15 * X.a) : 1.0; } else if (X.a > 0.5) Q.CommitNonOpaqueTriangleHit();
+	}
+	if (Q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { H.T = Q.CommittedRayT(); H.Id = Q.CommittedInstanceID(); H.Geo = Q.CommittedGeometryIndex(); H.Prim = Q.CommittedPrimitiveIndex(); H.Bary = Q.CommittedTriangleBarycentrics(); } return H;
+}
+bool OfHand(float Depth, float3 Rel) // the first person hand is always nearer than 0.95 blocks, but the next stair is too when one sneaks, and lost the shadow of the own body in a straight line. Where the rays meet a block or a mob it is not the hand
+{
+	[branch] if (Depth >= 95.0) return false; const float L = max(length(Rel), 1e-3); const bool Was = NoMe; NoMe = true; const FHit H = Trace(Eye, Rel / L, 0.01, L + 0.1, 5, false); NoMe = Was; return H.T < 0 || H.T < L - 0.05;
+}
+float Solid(float3 P, float3 D, float TMax) // how near the next solid block is, 1 = none; plants and leaves do not count
+{
+	RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> Q; RayDesc R; R.Origin = P; R.Direction = D; R.TMin = 0.0; R.TMax = TMax; Q.TraceRayInline(Tlas, 0, 1, R); Q.Proceed(); return Q.CommittedStatus() == COMMITTED_TRIANGLE_HIT && !(Inst[Q.CommittedInstanceID() * 2].x >> 31) ? Q.CommittedRayT() / TMax : 1.0; // nor do fish and other mobs: white lines swam on the water
+}
+bool IsMob(FHit H) { const uint X = Inst[H.Id * 2].x; return (X >> 31) && ((X >> 8) & 47) != 5 && ((X >> 8) & 40) != 0; }
+float3 Free(float3 P, float3 D, float TMin, float TMax) { const FHit H = Trace(P, D, TMin, TMax, 5, true); return H.T < 0 ? H.Tint : 0; } // how much light comes through, coloured by stained glass
+
+// How much of a pane stands in the way at this point. Far away a pixel covers many points of the picture: one of them alone was now the frame, now the clear middle, and distant glass was full of grain when one moved. There the mean of what the pixel covers counts, as for the colour (Look)
+float PaneAlpha(FQuad Q, float3 P, float3 D, float Dist)
+{
+	const float Point = CutTexel(Q, P).a; const float Wide = 0.0012 * Dist * 16.0; [branch] if (Wide < 0.12) return Point; // near: never more than one point, however flat one looks at it
+	const FFour V4 = FourAt(Q); const float3 E0 = PosOf(V4.V[0]), N = normalize(cross(PosOf(V4.V[1]) - E0, PosOf(V4.V[3]) - E0) + 1e-9); const float Foot = Wide / max(abs(dot(N, D)), 0.15); [branch] if (Foot < 0.6) return Point;
+	uint W, H; Atlas.GetDimensions(W, H); float2 A, B, C; const float2 T = QuadUv(Q, V4, A, B, C); return lerp(Point, Atlas.SampleLevel(AtlasSampler, T / float2(W, H), min(log2(max(Foot, 1.0)) + 0.5, 4.0)).a, smoothstep(0.6, 1.2, Foot));
+}
+FHit TraceGlass(float3 P, float3 D, float TMin, float TMax) // the nearest face of what one sees through: ice, glass, slime, honey
+{
+	RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_CULL_OPAQUE> Q; RayDesc R; R.Origin = P; R.Direction = D; R.TMin = TMin; R.TMax = TMax; Q.TraceRayInline(Tlas, 0, 4, R); FHit H = (FHit)0; H.T = -1; H.Tint = 1;
+	while (Q.Proceed()) if (Q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) { const FQuad C = QuadAt(Q.CandidateInstanceID(), Q.CandidateGeometryIndex(), Q.CandidatePrimitiveIndex(), Q.CandidateTriangleBarycentrics()); if (C.Role == 4 && PaneAlpha(C, P + D * Q.CandidateTriangleRayT(), D, Q.CandidateTriangleRayT()) > 0.02) Q.CommitNonOpaqueTriangleHit(); }
+	if (Q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { H.T = Q.CommittedRayT(); H.Id = Q.CommittedInstanceID(); H.Geo = Q.CommittedGeometryIndex(); H.Prim = Q.CommittedPrimitiveIndex(); H.Bary = Q.CommittedTriangleBarycentrics(); } return H;
+}
+
+struct FFace { float3 P, N, Base, Glow; float Sky, Blk; float3 Hue; float Rough, Metal; bool bLamp; };
+FFace Look(FHit H, float3 P, float3 D, float Cone) // Cone: how wide the ray has become, for the size of the texture
+{
+	const FQuad Q = QuadAt(H.Id, H.Geo, H.Prim, H.Bary); const FFour V4 = FourAt(Q); const uint4 A = V4.V[0], B = V4.V[Q.C.y], C = V4.V[Q.C.z]; FFace F; F.P = P + D * H.T; F.N = normalize(cross(PosOf(B) - PosOf(A), PosOf(C) - PosOf(A)) + 1e-9); if (dot(F.N, D) > 0) F.N = -F.N;
+	uint W, Hh; Atlas.GetDimensions(W, Hh); float2 Ua, Ub, Ud; const float2 T = QuadUv(Q, V4, Ua, Ub, Ud); const float Lod = log2(max(Cone * H.T * 16.0 / max(abs(dot(F.N, D)), 0.15), 1.0)); const float4 X = Lod < 0.5 ? Atlas.Load(int3(int2(T), 0)) : Atlas.SampleLevel(AtlasSampler, T / float2(W, Hh), Lod); const float4 K = Classes.Load(int3(int2(T) >> 4, 0)); const uint Bits = (uint)(K.b * 255.0 + 0.5); const int Kind = Bits & 7;
+	const float3 Lw = Q.W; const float2 La = float2((A.y >> 16) & 0xff, A.y >> 24), Lb = float2((B.y >> 16) & 0xff, B.y >> 24), Lc = float2((C.y >> 16) & 0xff, C.y >> 24), L = saturate((La * Lw.x + Lb * Lw.y + Lc * Lw.z) / 240.0); F.Blk = L.x; F.Sky = L.y; const uint Pk = A.w >> 24; F.Hue = MCLightColor(Pk < 128 ? 0 : 255 - Pk);
+	if (Q.Role == 8) { F.Base = pow(float3(A.w & 0xff, (A.w >> 8) & 0xff, (A.w >> 16) & 0xff) / 255.0, 2.2) * 0.45; F.Glow = 0; F.Rough = 0.8; F.Metal = 0; F.bLamp = false; return F; } // mobs: their colour, not their texture
+	#define VCOL(V) (float3((V).w & 0xff, ((V).w >> 8) & 0xff, ((V).w >> 16) & 0xff) / 255.0)
+	const float Shade = abs(F.N.z) > 0.9 ? (F.N.z > 0 ? 1.0 : 0.5) : abs(F.N.x) > 0.9 ? 0.6 : abs(F.N.y) > 0.9 ? 0.8 : 1.0; const float3 Tint = min((VCOL(A) * Lw.x + VCOL(B) * Lw.y + VCOL(C) * Lw.z) / (Kind == 2 ? 1.0 : Shade), 1.0), Tx = pow(max(X.rgb, 0), 2.2);
+	F.Base = pow(max(X.rgb * Tint, 0), 2.2); const float Lum = max(X.r, max(X.g, X.b)); F.bLamp = K.r > 0.3 || Kind == 4; F.Glow = Tx * K.r * Set0.y * (Kind == 5 ? 1.0 : smoothstep(0.45, 0.85, Lum)); [branch] if (K.r > 0.0 && Kind != 4) F.Glow = MCEmber(F.Glow, Tx * K.r * Set0.y, Lum, K, Kind, WorldBlocks(F.P - F.N * 0.02), F.N, View.GameTime); if (Kind == 4) { F.Glow = Set5.w > 0.5 ? MCUltraLava(X.rgb, MCUltraLavaHeat(WorldBlocks(F.P), View.GameTime)) * Set0.y : F.Glow; F.Base *= 0.1; }
+	[branch] if (Set10.x > 0.0 && (Bits >> 4) == 4 && Kind == 0 && abs(K.g - 0.62) < 0.004) F.Glow += Tx * MCOreGlow(X.rgb) * Set0.y * 0.55 * Set10.x; // and a breath of light round them
+	F.Rough = K.g; F.Metal = Kind == 1 || Kind == 2 || Kind == 7 ? 0 : (Bits >> 4) / 15.0; if (F.Metal < 0.9) F.Metal = 0; return F;
+}
+
+// ---- lamps ----
+// Every lamp gives as much light at a distance as Java's flood fill would in the open, so the brightness stays Minecraft's; what the rays add are its real shadows, its size and its place. One lamp is drawn by lot, the brighter the likelier
+// Light moves as its source does. Sort (Lights[I * 3 + 2].w, MCUltra_Tables): 1 a small flame, 2 a fire, 3 lava and magma, 4 a slow pulse, 5 a flame behind glass, 6 redstone. Every lamp in its own time; Sway: how far a flame wanders, so its shadows dance
+float Flicker(float3 Place, float Sort, out float3 Sway)
+{
+	Sway = 0; if (Sort < 0.5) return 1.0; const int S = (int)(Sort + 0.5); const float3 Wb = floor(WorldBlocks(Place)); const float P = MCHash(Wb.xy + Wb.z * 7.31) * 90.0, T = View.GameTime;
+	if (S == 3) return 1.0 + 0.045 * sin(T * 0.7 + P) + 0.025 * sin(T * 1.9 + P * 2.3); /* a lake of it glows evenly */ if (S == 4) return 1.0 + 0.20 * sin(T * 1.15 + P) + 0.06 * sin(T * 2.7 + P * 1.7); if (S == 6) return 1.0 + 0.05 * sin(T * 3.1 + P) + 0.04 * sin(T * 11.0 + P * 1.3);
+	const float A = sin(T * 6.1 + P) * sin(T * 2.3 + P * 1.7), B = sin(T * 12.7 + P * 2.3 + 2.0 * A), C = sin(T * 21.0 + P * 3.1), K = S == 2 ? 0.62 : S == 1 ? 0.30 : 0.17; Sway = float3(sin(T * 5.3 + P) + 0.5 * B, sin(T * 4.1 + P * 2.0) + 0.5 * C, 0.6 * A) * (S == 2 ? 0.10 : 0.022); return 1.0 + K * (0.20 * A + 0.14 * B + 0.08 * C - 0.05 * saturate(sin(T * 1.1 + P * 5.0) * 8.0 - 7.0) * 4.0);
+}
+// A lamp that hangs swings with its lantern (MCUltraScene.cpp MCUltra_Decode: 16 * (how it hangs + 128 * the sky there) lie over the sort of the lamp)
+float3 HangOf(float3 At, float W)
+{
+	const int Code = (int)(W / 16.0); if (Code <= 0 || Set9.x <= 0.0) return 0; int Lt = 1, Ld = (Code & 127) - 1; [loop] for (int i = 0; i < 14 && Ld >= Lt; ++i) { Ld -= Lt; ++Lt; } return MCUltraHang(WorldBlocks(At), Ld + 0.75, Lt, View.GameTime, float3(Set9.x, Set1.x, (Code >> 7) / 15.0)) * 0.01;
+}
+float3 LampPower(uint I, float3 P, float3 N, out float3 At, out float Away)
+{
+	const float4 A = Lights[I * 3], C = Lights[I * 3 + 1], H = Lights[I * 3 + 2]; At = A.xyz; const float3 V = A.xyz - P; Away = length(max(abs(V) - H.xyz, 0)); const float L = saturate(A.w - Away / 15.0); const float3 To = V / max(length(V), 1e-3); const float F = all(abs(V) < H.xyz - 0.001) ? 0.75 /* the lamp itself, a chest or a table that gives light: its own faces look away from its middle */ : any(N != 0) ? saturate(dot(N, To) * 4.0 + 0.35) * lerp(0.38, 1.10, saturate(dot(N, To))) : 1.0; return MCBlockLight(L, C.rgb) * F * (C.w > 0.5 ? 1.25 : 1.0) * lerp(2.6, 1.0, saturate((A.w - 0.35) * 2.6)); /* a redstone torch has level 7 only: by Java's curve one saw nothing of its red */
+}
+int LampSpot(float3 P) { const int3 C = int3(floor((P - LightCorner) / 8.0)); return any(C < 0) || any(C >= LightDim) ? -1 : (C.z * LightDim.y + C.y) * LightDim.x + C.x; }
+uint2 LampCell(float3 P) { const int I = LampSpot(P); if (I < 0) return 0; const uint W = LightCells[I]; return uint2(W >> 8, W & 0xff); }
+// How much brighter or darker the light E at P is right now because its lamps are alive
+float AliveAt(float3 P, float3 N, float3 E)
+{
+	const uint2 R = LampCell(P); float Sum = 0, Moved = 0; bool bAny = false; [loop] for (uint i = 0; i < min(R.y, 20u); ++i) { const uint I = LightList[R.x + i]; float3 At, Sw; float Away; const float3 L = LampPower(I, P, N, At, Away); const float W = max(L.r, max(L.g, L.b)); if (W < 0.002) continue; const float Sort = fmod(Lights[I * 3 + 2].w, 16.0); Sum += W; if (Sort > 0.5) { Moved += W * (Flicker(At, Sort, Sw) - 1.0); bAny = true; } }
+	if (!bAny) return 1.0; const float All = max(E.r, max(E.g, E.b)) / max(Set0.x * max(Set2.y, 0.01), 0.01); return 1.0 + Moved / Sum * saturate(Sum * 1.3 / max(All, 1e-4)); // only the share that comes from lamps
+}
+#if MC_LAMPS
+// One lamp is drawn by lot. Its chance grows with its light and with how often rays from this part of the world have reached it before. Lamps behind walls (lava!) do not count for the brightness either: they made the light of the one that is seen darker.
+// Of a long list the 8 strongest are always looked at and 16 of the others, spread over all of them
+// Where the count of a lamp lies: by the cell of the world and the place of the lamp. By its turn in the list all counts were worthless whenever a chunk with a light changed, and the light of whole regions jumped
+uint SeenAt(float3 P, float3 At)
+{
+	const int3 C = int3(floor(WorldBlocks(P) / 8.0)), M = ((C % LightDim) + LightDim) % LightDim; const int3 L = int3(floor(WorldBlocks(At) * 2.0 + 0.5)); uint H = (uint)L.x * 73856093u ^ (uint)L.y * 19349663u ^ (uint)L.z * 83492791u; H ^= H >> 13; return (uint)((M.z * LightDim.y + M.y) * LightDim.x + M.x) * 64u + (H & 63u);
+}
+// Lava comes as one box for four blocks of the world each way, with the rock between it: what lies in the box says a ray
+bool LavaAhead(float3 P, float3 D, float Far) { const FHit H = Trace(P, D, 0.01, Far, 1, false); if (H.T < 0) return true; const FQuad Q = QuadAt(H.Id, H.Geo, H.Prim, H.Bary); if (Q.Role == 8) return false; float2 A, B, C; const float2 T = QuadUv(Q, FourAt(Q), A, B, C); return ((uint)(Classes.Load(int3(int2(T) >> 4, 0)).b * 255.0 + 0.5) & 7) == 4; }
+float3 LampLight(float3 P, float3 N, float3 Face, bool bLearn)
+{
+	float3 Pc = P + (float3(Rnd(), Rnd(), Rnd()) - 0.5) * 6.0; /* now this cell, now the next: no steps between the regions */ if (LampSpot(Pc) < 0) Pc = P; const int Spot = LampSpot(Pc); if (Spot < 0) return 0; const uint2 R = LampCell(Pc); float Sum = 0, Clear = 0; float3 Got = 0; uint Mine = 0, Slot = 0; float Most = 0, Known = 1; const bool bUse = Set6.z > 0.5; const uint First = bLearn ? 8 : 4, Look2 = bLearn ? (MoteNum.z >= 64 ? 16u : 24u) : 10u, Num = min(R.y, Look2); const bool bLong = R.y > Look2; const float Rest = bLong ? (R.y - First) / (float)(Look2 - First) : 1.0, Off = Rnd(); // with four rays and more a pixel each looks at fewer: together they see them all
+	for (uint j = 0; j < Num; ++j)
+	{
+		const bool bRest = bLong && j >= First; const uint i = bRest ? min(First + (uint)((j - First + Off) * Rest), R.y - 1) : j, I = LightList[R.x + i]; float3 At; float Away; const float3 E = LampPower(I, P, N, At, Away); const float W = max(E.r, max(E.g, E.b)); if (W <= 0.0005) continue;
+		float K = 1.0, V = 1.0; if (bUse) { const uint S = LampSeen[SeenAt(Pc, Lights[I * 3].xyz)]; V = ((S & 0xffff) + 1.5) / ((S >> 16) + 2.0); K = lerp(0.12, 1.0, V); } const float C = bRest ? Rest : 1.0, Wk = W * K * C; Sum += Wk; Clear += W * V * C; Most = max(Most, W * V); if (Rnd() * Sum < Wk) { Got = E; Mine = I; Slot = i; Known = K; }
+	}
+	if (Sum <= 0) return 0; float4 A = Lights[Mine * 3]; const float4 H = Lights[Mine * 3 + 2]; float3 Sway; Flicker(A.xyz, fmod(H.w, 16.0), Sway); A.xyz += HangOf(A.xyz, H.w); /* how bright it is now comes after the smoothing (AliveAt): in here it was smoothed away */ const float3 To = A.xyz + Sway + (float3(Rnd(), Rnd(), Rnd()) * 2.0 - 1.0) * H.xyz * 0.9 - P; const float Len = length(To); const float3 D = To / max(Len, 1e-3); const float Even = min(Sum / max(Clear * Known, 1e-5), 5.0), Full = min(sqrt(Clear / max(Most, 1e-4)), 1.8);
+	const float3 Box = H.xyz + 0.03, Inv = 1.0 / select(abs(D) < 1e-5, 1e-5, D), T0 = (A.xyz - Box - P) * Inv, T1 = (A.xyz + Box - P) * Inv; const float In = max(max(min(T0.x, T1.x), min(T0.y, T1.y)), min(T0.z, T1.z)); // the way ends where the lamp itself begins
+	if (Lights[Mine * 3 + 1].w > 0.5) { const float3 Tl = A.xyz + (float3(Rnd(), Rnd(), Rnd()) * 2.0 - 1.0) * float3(H.xy, max(H.z - 0.55, 0.0)) * 0.96 - float3(0, 0, 0.55) - P; const float Ll = length(Tl); return Ll < 0.3 ? Got * Full * Even : any(Face != 0) && dot(Tl / Ll, Face) < 0.004 ? 0 : LavaAhead(P, Tl / Ll, max(Ll - 0.05, 0.02)) ? Got * Full * Even : 0; }
+	if (In < 0.05) return Got * Full * Even; if (any(Face != 0) && dot(D, Face) < 0.004) return 0; /* behind the face */ const float3 Way = Free(P, D, 0.01, In - 0.01); const uint Sa = SeenAt(Pc, Lights[Mine * 3].xyz); if (bUse && bLearn && Rnd() < 0.08 && (LampSeen[Sa] >> 16) < 6000u) /* never too many: a region that fills the picture ran over the counter, and its light jumped */ { uint Old; InterlockedAdd(LampSeen[Sa], (1u << 16) | (max(Way.r, max(Way.g, Way.b)) > 0.05 ? 1u : 0u), Old); } return Got * Way * Full * Even;
+}
+#else
+float3 LampLight(float3 P, float3 N, float3 Face, bool bLearn) { return 0; }
+#endif
+
+// Torches and lanterns in hands, on the ground as items: they move, so they are no lamps of the list. By Java's curve, with shadows. N 0: something small in the air
+float3 HeldAt(float3 P, float3 N, float3 Face, bool bFree)
+{
+	float3 Sum = 0; for (int i = 0; i < MoteNum.w; ++i)
+	{
+		const float3 V = Held[i].xyz + (bFree ? 0 : (float3(Rnd(), Rnd(), Rnd()) - 0.5) * 0.10) - P; const float Ln = max(length(V), 1e-3), L = saturate(Held[i].w - Ln / 15.0); if (L <= 0.0) continue; const float3 D = V / Ln; if (any(Face != 0) && dot(D, Face) < 0.004) continue;
+		float3 Sw; const float F = (any(N != 0) ? saturate(dot(N, D) * 4.0 + 0.35) * lerp(0.38, 1.10, saturate(dot(N, D))) : 1.0) * Flicker(float3(i, 0, 0), HeldCol[i].w, Sw); const float3 E = MCBlockLight(L, HeldCol[i].rgb) * F; if (max(E.r, max(E.g, E.b)) < 0.002) continue; Sum += bFree || Ln < 0.35 ? E : E * Free(P, D, 0.01, Ln - 0.30);
+	}
+	return Sum * Set0.x * (Set2.y > 0 ? Set2.y : 1.0);
+}
+
+float3 HeldFree(float3 P, float3 N) // the same without shadows, for reflections: every ray more in there makes the driver compile for minutes
+{
+	float3 Sum = 0; for (int i = 0; i < MoteNum.w; ++i) { const float3 V = Held[i].xyz - P; const float Ln = max(length(V), 1e-3), L = saturate(Held[i].w - Ln / 15.0); Sum += MCBlockLight(L, HeldCol[i].rgb) * saturate(dot(N, V / Ln)) * 0.8; } return Sum * Set0.x;
+}
+float3 SunAt(float3 P, float3 N, float Sky) { const float C = dot(N, Sun.xyz); if (C <= 0 || max(SunColor.r, SunColor.b) <= 0 || (Set0.z > 0.5 && Sky < 0.01)) return 0; return SunColor * C / PI * Free(P + N * 0.004, ToSunSoft(), 0.004, 400.0); }
+float3 JavaLight(FFace F) { return MCBlockLight(F.Blk, F.Hue) * Set0.x + lerp(float3(1, 1, 1), MCCurve(F.Sky).xxx, Set0.z) * SkyIn(F.N) * 0.8 + AroundAt(MCCurve(F.Sky)); } // what is left after the last bounce
+float3 HazeOf(float3 C, float T) { const float K = Set2.w > 0.5 && Set2.w < 1.5 ? 0.006 : 0.0011 + 0.004 * Set1.y; return lerp(Set2.w > 0.5 && Set2.w < 1.5 ? Horizon : (Zenith + Horizon) * 0.45, C, exp(-T * K)); }
+float3 Shaded(FHit H, float3 P, float3 D, float Cone) { const FFace F = Look(H, P, D, Cone); return HazeOf((F.Base * (SunAt(F.P, F.N, F.Sky) + JavaLight(F) + (MoteNum.w > 0 ? HeldFree(F.P, F.N) : 0)) + F.Glow) * H.Tint, H.T); } // for reflections
+
+float3 WaterEats() { return float3(0.34, 0.085, 0.055) / max(Set4.w, 0.05); } // a block of water takes so much
+// Ice, glass, slime, honey between P and what lies behind: from the front to the back. rgb: their own light, a: how much one still sees of what is behind. The engine drew them before, with its own sun: dark below, and bright in caves where no sun comes
+// The nether portal of ULTRA: Minecraft's violet in its big pixels, but in it one looks into the depth: four sheets, the farther the darker, that turn slowly round each other and move against one another when one walks past
+float4 PortalLook(float3 Wb, float3 N, float3 D, float Time)
+{
+	const bool bX = abs(N.x) > abs(N.y); const float2 Q = bX ? Wb.yz : Wb.xz, V = (bX ? D.yz : D.xz) / max(abs(bX ? D.x : D.y), 0.25); float3 C = float3(0.030, 0.004, 0.105); float Spark = 0, Thick = 0;
+	[loop] for (int k = 3; k >= 0; --k)
+	{
+		const float Dp = 0.06 + 0.42 * k; const float2 X = (floor((Q + V * Dp) * 16.0) + 0.5) / 16.0; const float Tk = Time * (0.16 + 0.05 * k) * (k & 1 ? -1.0 : 1.0); const float A = MCNoise(X * 0.55 + k * 9.1 + Tk * 0.35) * 9.0 + Tk; const float2 W = X + float2(cos(A), sin(A)) * 0.55; const float F = MCNoise(W * 1.7 + float2(0, Tk) + k * 4.7) * 0.62 + MCNoise(W * 4.6 - float2(Tk, 0) * 1.4) * 0.38, B = smoothstep(0.40, 0.86, F);
+		const float3 Hue = lerp(float3(0.16, 0.030, 0.62), float3(0.72, 0.24, 1.0), saturate(B * 1.5 - 0.35)); C = lerp(C, Hue, B * (0.80 - 0.14 * k)); Thick = max(Thick, B * (1.0 - 0.22 * k)); const float H = MCHash(floor(X * 16.0) + k * 31.7); if (H > 0.988) Spark += (1.0 - 0.2 * k) * pow(saturate(sin(Time * (1.2 + 2.0 * frac(H * 517.0)) + H * 900.0)), 10.0);
+	}
+	return float4(C * 1.25 + float3(1.0, 0.72, 1.0) * Spark * 0.9, saturate(lerp(0.62, 0.90, Thick) + Spark * 0.3)); // one sees through it, least where it swirls
+}
+float4 Through(float3 P, float3 D, float TMax, bool bWet)
+{
+	float3 Sum = 0; float Open = 1.0, At = 0.0008, Gate = -9.0; [loop] for (int i = 0; i < 5; ++i)
+	{
+		const FHit H = TraceGlass(P, D, At, TMax); if (H.T < 0) break; At = H.T + 0.002; const FQuad Q = QuadAt(H.Id, H.Geo, H.Prim, H.Bary); FFace F = Look(H, P, D, 0.0012); float A = PaneAlpha(Q, F.P, D, H.T); float2 Ua, Ub, Ud; const float2 T = QuadUv(Q, FourAt(Q), Ua, Ub, Ud);
+		[branch] if (Set9.w > 0.3 && A < 0.5 && Set2.w < 0.5) // frost creeps over the panes from their frames where it is cold; ice itself is thicker (A)
+		{
+			const float2 Tq = frac(T / 16.0), Ed = min(Tq, 1.0 - Tq); const float3 Wf = WorldBlocks(F.P); const float2 Xf = (abs(F.N.z) > 0.7 ? Wf.xy : abs(F.N.x) > 0.7 ? Wf.yz : Wf.xz); const float Nf = MCFbm(Xf * 4.3, 3) * 0.7 + MCNoise(Xf * 23.0) * 0.3, Fr0 = smoothstep(0.02, 0.24, 0.30 - min(Ed.x, Ed.y) * 1.25 + (Nf - 0.5) * 0.75) * saturate((Set9.w - 0.3) * 2.5), Needle = 0.65 + 0.35 * MCNoise(float2(Xf.x + Xf.y, Xf.x - Xf.y) * 31.0); F.Base = lerp(F.Base, float3(0.80, 0.88, 0.96), Fr0); F.Rough = lerp(F.Rough, 0.6, Fr0); A = max(A, Fr0 * Needle * 0.72);
+		}
+		{ const float4 Kp = Classes.Load(int3(int2(T) >> 4, 0)); [branch] if (((uint)(Kp.b * 255.0 + 0.5) & 7) == 5 && abs(Kp.g - 0.30) < 0.004) { if (H.T - Gate < 1.0) continue; /* its other side */ Gate = H.T; const float4 Pl = PortalLook(WorldBlocks(F.P), F.N, D, View.GameTime); Sum += Open * Pl.rgb * Pl.a * (bWet ? exp(-WaterEats() * H.T * 0.55) : 1.0); Open *= 1.0 - Pl.a; if (Open < 0.02) break; continue; } }
+		float3 N = F.N; float G = 0.5; const float Near = saturate(1.4 - H.T * 0.09); [branch] if (Near > 0) { const float3 Ab = abs(N), Wb = WorldBlocks(F.P); const float2 X = (Ab.z > 0.7 ? Wb.xy : Ab.x > 0.7 ? Wb.yz : Wb.xz) * 16.0; const float E = 0.05; G = MCNoise(X * 0.9) * 0.4 + MCNoise(X * 3.3 + 3.0) * 0.35 + MCNoise(X * 9.0 + 9.0) * 0.25; const float2 S = float2(MCNoise((X + float2(E, 0)) * 3.3 + 3.0), MCNoise((X + float2(0, E)) * 3.3 + 3.0)) - MCNoise(X * 3.3 + 3.0); const float3 B = Ab.z > 0.7 ? float3(S, 0) : Ab.x > 0.7 ? float3(0, S) : float3(S.x, 0, S.y); N = normalize(N - B / E * 0.035 * Near); G = lerp(0.5, G, Near); }
+		float Vs = 0; if (max(SunColor.r, SunColor.b) > 0 && (Set0.z < 0.5 || F.Sky > 0.01)) Vs = Trace(F.P, ToSunSoft(), 0.004, 400.0, 1, true).T < 0 ? 1.0 : 0.0; const float Sk = lerp(1.0, MCCurve(F.Sky), Set0.z);
+		const float3 L = SunColor * Vs * (0.40 + 0.60 * abs(dot(F.N, Sun.xyz))) / PI + MCBlockLight(F.Blk, F.Hue) * Set0.x + SkyIn(float3(0, 0, 1)) * Sk * lerp(0.42, 0.75, saturate(F.N.z * 0.5 + 0.5)) + AroundAt(MCCurve(F.Sky)); /* light goes through: a lower side is not black */
+		const float Fr = bWet ? 0.0 : (0.035 + 0.965 * Pow5(1.0 - saturate(-dot(D, N)))) * (F.Rough < 0.3 ? 1.0 : 0.4); float3 Rc = 0; if (Fr > 0.004) { float3 Rd = reflect(D, N); if (dot(Rd, F.N) < 0.02) Rd = normalize(Rd + F.N * (0.02 - dot(Rd, F.N))); if (i == 0 && Set5.x > 0.5) { const FHit R = Trace(F.P + F.N * 0.004, Rd, 0.004, 300.0, 1, false); Rc = R.T >= 0 ? Shaded(R, F.P, Rd, 0.02) : SkySeen(Rd) * (Set0.z > 0.5 ? saturate(MCCurve(F.Sky) * 4.0) : 1.0); } else Rc = SkyIn(Rd) * Sk; }
+		{ const float3 Hv = normalize(Sun.xyz - D); const float Nh = saturate(dot(N, Hv)); Rc += SunColor * Vs * pow(Nh, 500.0) * (bWet ? 0.0 : 9.0); } const float3 Eat = bWet ? exp(-WaterEats() * H.T * 0.55) : 1.0;
+		Sum += Open * ((F.Base * (0.86 + 0.28 * G) * L * A + F.Glow) * (1.0 - Fr) + min(Rc, 20.0) * Fr) * Eat; Open *= (1.0 - A) * (1.0 - Fr); if (Open < 0.02) break;
+	}
+	return float4(Sum, Open);
+}
+
+// ---- sun and moon on what the camera sees: how much of them arrives, and how much water lies above ----
+[numthreads(8, 8, 1)]
+void SunCS(uint2 P : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; const uint2 Px = FullPx(P); const FGBufferData G = GBuf(Px); if (IsSky(G)) { Out[P] = 0; return; } StartRandom(P, 11); const float3 Rel = RelAt(Px, G.Depth), R = Eye + Rel, N = G.WorldNormal; const bool bLeaf = G.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE, bSways = abs(G.Metallic * 255.0 - 3.0) < 0.5; const bool bHand = OfHand(G.Depth, Rel); NoMe = bHand || AtFeet(Rel); const float3 Fn = FaceOf(Px, G.Depth, Rel, N, bLeaf);
+	const float Dist = length(Rel.xy), Edge = smoothstep(RtRange * 0.72, RtRange * 0.98, Dist), Java = smoothstep(0.30, 0.75, G.GBufferAO); float3 V = Java; const float C = dot(N, Sun.xyz);
+	// how much water stands over this place, 0 = it lies in the air. Whether it lies in water at all says the way from the eye to it: every surface on it changes water to air and back. (Water somewhere above says nothing: caves lie below the sea, and an overhang in the sea has rock above it)
+	float Deep = 0, Under = 0; bool bSea = false; /* in water whose surface lies under the open sky: also below a ledge or in a cave of the sea. What comes in there say the rays. Under: how deep */ if (Set4.w > 0 && Edge < 1.0)
+	{
+		const float3 To = normalize(Rel); const float Way = length(Rel) * 0.9998 - 0.0015; bool bWet = Set3.w > 0.5; float At = 0.02; [loop] for (int i = 0; i < 3; ++i) { const FHit F1 = Trace(Eye, To, At, Way, 2, false); if (F1.T < 0) break; const float3 Wp = Eye + To * F1.T; if (!(bWet && To.z > 0 && Solid(Wp + float3(0, 0, 0.002), float3(0, 0, 1), 0.14) < 1.0)) bWet = !bWet; At = F1.T + 0.01; }
+		if (bWet) { const float3 R1 = R + N * 0.03; /* a little off the wall: along its face a ray hits by chance, and the wall flickered */ float Up = 0.01; Deep = Set3.w > 0.5 ? 14.0 : 0.05; /* an edge between two blocks: the ray up began in rock and found nothing. Taken for the surface, all edges shone */ [loop] for (int k = 0; k < 3; ++k) { const FHit W = Trace(R1, float3(0, 0, 1), Up, 64.0, 2, false); if (W.T < 0) break; Deep = W.T; Up = W.T + 0.2; } const float Roof = Solid(R1, float3(0, 0, 1), 24.0); bSea = Deep > 0.06 && Deep < 63.0; Under = Deep; /* whether sky lies over the surface asks every ray in LightCS: a lake in a cave stays dark, a cliff over the sea takes only its share */ Deep = min(Deep, 24.0 * Roof + (Roof < 1.0 ? 7.0 : 64.0)); } // a surface right below a block is none; in a flooded cave the sea above the rock does not count
+	}
+	if (max(SunColor.r, SunColor.b) <= 0 || (C <= 0 && !bLeaf) || (Set0.z > 0.5 && G.GBufferAO < 0.004 && !bSea)) V = 0; else if (Edge < 1.0) { const float3 O = R + Fn * (0.004 + 0.0004 * length(Rel)) + Back(Rel); const float Tm = bLeaf || bSways ? 0.16 : 0.002; /* what sways stands elsewhere for the rays */ if (dot(Fn, Sun.xyz) <= 0.0 && !bLeaf) { Out[P] = float4(0, 0, 0, 0); if (Set4.w <= 0) return; } float3 F = Free(O, ToSunEven(P, 0.0), Tm, 600.0); if (Sun.w > 0) F = (F + Free(O, ToSunEven(P, 0.5), Tm, 600.0)) * 0.5; if (AtFeet(Rel) && !bHand) F *= Trace(O, ToSunEven(P, 0.25), 0.72, 4.0, 32, true).T < 0 ? 1.0 : 0.0; V = lerp(F, V, Edge); if (dot(Fn, Sun.xyz) <= 0.0 && !bLeaf) V = 0; } if (bLeaf) V *= lerp(1.0, 0.42, Edge); /* far away nothing says how deep in the crown a leaf sits: all of them shone */
+	Out[P] = float4(V, Deep + (bSea ? 1000.0 * (1.0 + floor(Under * 8.0)) : 0.0)); // thousands: how deep, in eighths of a block. Java's sky light ends fifteen blocks down in water, and with it ended all light, in a line one saw. Under the open sea the depth itself says how dark it is (LightCS)
+}
+
+#if MC_LAMPS
+[numthreads(64, 1, 1)]
+void ForgetCS(uint I : SV_DispatchThreadID) { const uint S = LampSeen[I]; const uint Nn = S >> 16; if (Nn > 2000u) LampSeen[I] = (Nn * 15u / 16u) << 16 | (S & 0xffff) * 15u / 16u; } // a little of it: what has changed counts soon, and nothing runs over
+#endif
+
+// ---- lamps, sky and light by way of other blocks ----
+[numthreads(8, 8, 1)]
+void LightCS(uint2 P : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; const uint2 Px = FullPx(P); const FGBufferData G = GBuf(Px); if (IsSky(G)) { Out[P] = float4(0, 0, 0, 60000); return; } if (Set6.y > 0.5 && ((P.x + P.y + (uint)Set0.w) & 1)) { Out[P] = float4(-1, 0, 0, G.Depth); return; } /* not its turn: TemporalCS keeps what it has */ StartRandom(P, 1); const float3 Rel = RelAt(Px, G.Depth); const bool bLeaf = G.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE, bSways = abs(G.Metallic * 255.0 - 3.0) < 0.5; const bool bHand = OfHand(G.Depth, Rel); NoMe = bHand || AtFeet(Rel); const float3 N = G.WorldNormal, Fn = FaceOf(Px, G.Depth, Rel, N, bLeaf), R = Eye + Rel + Fn * ((bSways ? 0.07 : 0.006) + 0.0006 * length(Rel)) + Back(Rel); const float Dist = length(Rel.xy), Edge = smoothstep(RtRange * 0.72, RtRange * 0.98, Dist), Near = Set2.y > 0 ? 1.0 - MCUltraFar(Rel) : 0.0;
+	float Ao = G.GBufferAO; const float SeaD = floor(Input2.Load(int3(Px - uint2(ViewRect.xy), 0)).a / 1000.0) / 8.0; if (SeaD > 0.0) Ao = max(Ao, 0.07 + 0.93 * exp(-SeaD * 0.05)); const float Sea = Ao > G.GBufferAO + 0.001 ? Ao : 0.0; // the open sea: how much sky there is says the depth
+	float3 All = 0; const int Spp = clamp((int)(MoteNum.z / 16.0 + (MoteNum.z & 15 ? Rnd() : 0.0)), 1, 8); const bool bSame = Edge >= 1.0 || Set1.z <= 0; const float3 Leafy = bLeaf ? SkyIn(float3(0, 0, 1)) * lerp(1.0, Ao, Set0.z) * 0.22 : 0; // light that trickles through a crown: rays that start between the leaves hardly find it
+	float Seen0 = 0; [loop] for (int s = 0; s < Spp; ++s)
+	{
+		float3 Sum = Leafy, Lamp = 0; float Free1 = 1.0; if (Near > 0) Lamp = LampLight(R, bLeaf ? float3(0, 0, 0) : N, bLeaf ? float3(0, 0, 0) : Fn, true) * Near * Set0.x * Set2.y; float3 D0 = Around3(N, float2(Rnd(), Rnd())); if (!bLeaf && dot(D0, Fn) < 0.01) D0 = normalize(D0 + Fn * (0.02 - 2.0 * dot(D0, Fn))); const float3 Simple = SkyIn(D0) * lerp(1.0, Ao, Set0.z);
+		if (bSame) Sum += Simple; else
+		{
+			float3 Thr = 1, Pos = R, D = D0, Got = 0; float SkyHere = Ao; const int Most = (int)Set1.w; const bool bPath = Set2.x > 0.5;
+			for (int b = 0; b < Most; ++b)
+			{
+				const float Rise = SeaD > 0.0 ? max(SeaD - (Pos.z - R.z), 0.1) : 0.0; Coarse = b > 0 || (SeaD > 0.0 && s > 0); const FHit H = Trace(Pos, D, (bLeaf || bSways) && !b ? 0.16 : 0.002, SeaD > 0.0 ? min(Rise / max(D.z, 0.02), 64.0) : 512.0, 5, false); /* in the sea a ray is through at the surface, and water lets none come from far */ if (!b && H.T >= 0) Free1 = saturate(H.T / 1.8); Thr *= H.Tint; if (H.T < 0 && SeaD > 0.0) { const bool bUp = D.z > 0.02 && Rise <= D.z * 64.0; const float3 Dw = bUp ? D : normalize(float3(Rnd() - 0.5, Rnd() - 0.5, 1.0)); Coarse = true; if (Trace(Pos + Dw * (Rise / Dw.z + 0.02), Dw, 0.0, 256.0, 5, true).T < 0) { Got += Thr * SkyIn(float3(D.xy, abs(D.z))) * lerp(0.35, 1.0, smoothstep(-0.10, 0.45, D.z)); /* how much the depth takes comes in SumCS; along the sea there is a glow, not black */ if (!b) Seen0 += 1.0; } break; } if (H.T < 0) { Got += Thr * SkyIn(D) * (Set0.z > 0.5 ? saturate(SkyHere * 40.0) : 1.0); break; } // what sees the sky has Java's sky light too: without it the ray slipped out where the world is not there (yet), and caves shone
+				const FFace F = Look(H, Pos, D, 0.06); SkyHere = max(max(MCCurve(F.Sky), F.Sky * 0.05), Sea * 0.8); const float Fl = MCUltraFar(F.P - Eye); if (!F.bLamp || Set2.y <= 0 || Fl > 0.5) Got += Thr * F.Glow; const float3 Sn = SunAt(F.P, F.N, max(F.Sky, Sea)); // lamps were counted by LampLight
+				if (!bPath && b == Most - 1) { Got += Thr * F.Base * (Sn + JavaLight(F)); break; } const float3 Q = F.P + F.N * 0.004 - D * 0.005; Got += Thr * F.Base * (Sn + (Set2.y > 0 && Fl < 0.5 ? LampLight(Q, F.N, F.N, false) * Set0.x * Set2.y : MCBlockLight(F.Blk, F.Hue) * Set0.x) + (MoteNum.w > 0 ? HeldAt(Q, F.N, F.N, false) : 0) + AroundAt(MCCurve(F.Sky)) * (bPath ? 0.25 : 1.0)); Thr *= F.Base; { const float Go = max(Thr.r, max(Thr.g, Thr.b)) * 1.6; if (Go < 0.03) break; if (Go < 1.0 && b > 0) { if (Rnd() > Go) break; Thr /= Go; } } Pos = Q; D = Around3(F.N, float2(Rnd(), Rnd()));
+			}
+			Coarse = false; Sum += lerp(Got * Set1.z, Simple, Edge);
+		}
+		{ const float Dark = Set2.x > 0.5 ? 0.0 : Set6.x; Sum += Lamp * lerp(1.0, Free1, Dark) + AroundAt(SeaD > 0.0 ? lerp(G.GBufferAO, Ao, saturate(Seen0 / (s + 1.0) * 1.5)) : Ao) * lerp(1.0, Free1, Dark * 0.55); } // corners: how near the next block is where the bounced ray went
+		if (Set8.y > 0.5) Sum *= min(1.0, 9.0 / max(max(Sum.r, max(Sum.g, Sum.b)), 1e-3)); // no single glaring dots for Ray Reconstruction
+		All += Sum;
+	}
+	Out[P] = float4(min(All / Spp, 30.0), G.Depth);
+}
+
+// ---- mirrors: shiny blocks, metal, wet ground, puddles ----
+[numthreads(8, 8, 1)]
+void MirrorCS(uint2 P : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; const uint2 Px = FullPx(P); const FGBufferData G = GBuf(Px); const float F0 = max(G.SpecularColor.r, max(G.SpecularColor.g, G.SpecularColor.b)); if (IsSky(G) || G.Roughness > 0.46 || F0 < 0.012 || G.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE) { Out[P] = float4(0, 0, 0, 60000); return; }
+	StartRandom(P, 21); const float3 Rel = RelAt(Px, G.Depth), V = -normalize(Rel); const float3x3 B = GetTangentBasis(G.WorldNormal); const float A2 = Pow4(G.Roughness); const float3 Hl = ImportanceSampleVisibleGGX(float2(Rnd(), Rnd()) * float2(1.0, 0.9), G.Roughness * G.Roughness, mul(B, V)).xyz, Hw = mul(Hl, B); float3 D = reflect(-V, Hw); if (dot(D, G.WorldNormal) < 0.01) D = reflect(-V, G.WorldNormal);
+	const bool bHand = OfHand(G.Depth, Rel); NoMe = bHand || AtFeet(Rel); const float3 Fn = FaceOf(Px, G.Depth, Rel, G.WorldNormal, false); if (dot(D, Fn) < 0.004) D = normalize(D + Fn * (0.01 - dot(D, Fn))); const float3 O = Eye + Rel + Fn * (0.01 + 0.0008 * length(Rel)) + Back(Rel); const FHit H = Trace(O, D, 0.002, 400.0, 5, false); float3 C; if (H.T >= 0) C = Shaded(H, O, D, 0.004 + G.Roughness * 0.35); else C = SkySeen(D) * H.Tint * (Set0.z > 0.5 ? saturate(G.GBufferAO * 6.0) : 1.0); Out[P] = float4(min(C, 40.0), G.Depth);
+}
+
+float MistAt(float3 Q, float2 Qw) // how thick the mist on low ground is here
+{
+	const float Z = Q.z - Set7.w; if (Z < -5.0 || Z > 11.0) return 0; const float2 Wn = View.GameTime * float2(0.55, 0.22); const float Bank = MCNoise(Qw * 0.034 + Wn * 0.034) * 0.65 + MCNoise(Qw * 0.13 + Wn * 0.17 + Z * 0.2) * 0.35; return exp(-max(Z, 0.0) * 0.42) * smoothstep(0.28, 0.72, Bank - max(Z, 0) * 0.02) * saturate((11.0 - Z) * 0.4) * 0.055 * Set7.y;
+}
+// ---- light shafts, glow round lamps, hot air: some places on the way of the eye ----
+[numthreads(8, 8, 1)]
+void AirCS(uint2 P : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; StartRandom(P, 31); const uint2 Px = FullPx(P); const FGBufferData G = GBuf(Px); const float Depth = min(G.Depth, 1e6); const float3 Rel = RelAt(Px, Depth), D = normalize(Rel); const float Len = min(length(Rel), Set3.y); const int N = 6; float3 Sum = 0; float Heat = 0, Fogged = 0; const float2 Mv = WorldBlocks(Eye).xy; const float Off = Rnd(), Cs = dot(D, Sun.xyz), Gg = 0.6, Phase = lerp(1.0, (1 - Gg * Gg) / pow(max(1 + Gg * Gg - 2 * Gg * Cs, 1e-3), 1.5), 0.45) / (4 * PI);
+	for (int i = 0; i < N; ++i)
+	{
+		const float U = (i + Off) / N, T = Len * U * U, W = 2.0 * U * Len / N; const float3 Q = Eye + D * T; const float3 Low = Set3.w > 0.5 ? 3.0 * float3(0.20, 0.75, 1.0) * exp(-float3(0.34, 0.085, 0.055) * T) : float3(1, 1, 1); /* in water: blue, and the farther the less */
+		if (Set3.x > 0 && max(SunColor.r, SunColor.b) > 0) { const float Ms = Set7.y > 0.001 && Set3.w < 0.5 ? MistAt(Q, Q.xy - Eye.xy + Mv) * smoothstep(2.0, 14.0, T) : 0.0; const float3 V = Free(Q, ToSunSoft(), 0.0, 300.0) * SunColor; Fogged += Ms * W; Sum += V * Phase * Set3.x * Low * W; if (Ms > 0) Sum += V * min(Ms * W, 1.0) * exp(-Fogged) * (0.045 + 0.30 * pow(saturate(Cs), 8.0) + 0.05 * saturate(Cs)); }
+		if (Set3.z > 0 || Set5.y > 0) { const uint2 R = LampCell(Q); for (uint k = 0; k < min(R.y, 12u); ++k) { float3 At; float Away; const uint I = LightList[R.x + k]; float3 Sw; const float3 E = LampPower(I, Q, 0, At, Away) * Flicker(At, fmod(Lights[I * 3 + 2].w, 16.0), Sw); Sum += E * Set3.z * W * exp(-Away * 0.35); if (Lights[I * 3 + 1].w > 0.5) { const float3 H = Lights[I * 3 + 2].xyz; const float Over = Q.z - (At.z + H.z - 1.1); if (all(abs(Q.xy - At.xy) < H.xy) && Over > 0.0 && Over < 2.0) Heat += W * Pow2(1.0 - Over * 0.5) * Set5.y; } /* only straight above the lava, gone after two blocks */ } }
+	}
+	Heat += Set9.z * saturate((Len - 26.0) / 85.0) * saturate(1.0 - abs(D.z) * 6.0) * 0.8; // hot land: the air trembles far away, near the horizon
+	Out[P] = float4(min(Sum, 20.0), min(Heat, 4.0)); Out2[P] = float4(0, 0, 0, Depth);
+}
+#endif
+
+// ---- smoothing over time: where this place was in the last picture ----
+[numthreads(8, 8, 1)]
+void TemporalCS(int2 P : SV_DispatchThreadID)
+{
+	if (any(P >= int2(Size))) return; float4 Now = Input.Load(int3(P, 0)); const float Depth = InputDepth.Load(int3(P, 0)).a; const bool bSkipped = Now.r < 0; [branch] if (bSkipped) { float4 Nb = 0; for (int k = 0; k < 4; ++k) { const int3 S = int3(clamp(P + int2(k == 0 ? 1 : k == 1 ? -1 : 0, k == 2 ? 1 : k == 3 ? -1 : 0), 0, int2(Size) - 1), 0); const float4 V = Input.Load(S); const float B = V.r < 0 ? 0.0 : exp(-abs(InputDepth.Load(S).a - Depth) / Depth * 40.0) + 1e-4; Nb += float4(V.rgb, 1) * B; } Now = float4(Nb.rgb / max(Nb.a, 1e-5), 1); } const uint2 Px = FullPx(P); float4 C = mul(float4(RelAt(Px, min(Depth, 1e6)) * 100.0, 1), PrevToClip); float2 Was = C.xy / C.w * float2(0.5, -0.5) + 0.5; float4 O = float4(Now.rgb, 1);
+	#if !MC_KEEP_A
+	const float4 Ev = VelocityTex.Load(int3(Px, 0)); if (Ev.x > 0.0 && Depth < 50000.0) { const float3 V = DecodeVelocityFromTexture(Ev); Was = (float2(Px) + 0.5 - ViewRect.xy) / ViewRect.zw - V.xy * float2(0.5, -0.5); C.w = ConvertFromDeviceZ(ConvertToDeviceZ(Depth) - V.z); } // plants in the wind, mobs, falling blocks, the hand
+	#endif
+	#if MC_KEEP_A
+	// air: heat in A. Only what lies as far away counts, in this picture as in the last one: glow behind an edge never trails over what stands in front of it
+	float4 M = 0, M2 = 0; float Mw = 1e-5; for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) { const int3 S = int3(clamp(P + int2(x, y), 0, int2(Size) - 1), 0); const float B = exp(-abs(min(InputDepth.Load(S).a, 2e5) - min(Depth, 2e5)) / min(Depth, 2e5) * 10.0); const float4 V = Input.Load(S); M += V * B; M2 += V * V * B; Mw += B; }
+	M /= Mw; const float4 Sd = sqrt(max(M2 / Mw - M * M, 0)) * 1.2 + M * 0.05; O = M;
+	if (HistoryOk > 0 && C.w > 0 && all(Was > 0) && all(Was < 1))
+	{
+		const float2 Q = Was * Size - 0.5; const int2 I = int2(floor(Q)); const float2 F = frac(Q); float4 Sum = 0; float W = 0; const float Dc = min(C.w, 2e5);
+		for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1); const int3 S = int3(clamp(I + O2, 0, int2(Size) - 1), 0); const float B = (O2.x ? F.x : 1 - F.x) * (O2.y ? F.y : 1 - F.y) * (abs(min(HistoryDepth.Load(S).a, 2e5) - Dc) < Dc * 0.06 + 8.0 ? 1.0 : 0.0); Sum += History.Load(S) * B; W += B; }
+		if (W > 0.05) O = lerp(clamp(Sum / W, M - Sd, M + Sd), M, 0.10);
+	}
+	#else
+	float3 Fast = O.rgb; // the light of the last 6 pictures or so: what tells whether the light has really changed
+	if (HistoryOk > 0 && C.w > 0 && all(Was > 0) && all(Was < 1))
+	{
+		const float2 Q = Was * Size - 0.5; const int2 I = int2(floor(Q)); const float2 F = frac(Q); float4 Sum = 0; float3 Sf = 0; float W = 0;
+		for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1); const int2 S = clamp(I + O2, 0, int2(Size) - 1); const float4 Hd = HistoryDepth.Load(int3(S, 0)); const float Dw = Hd.a; const float B = (O2.x ? F.x : 1 - F.x) * (O2.y ? F.y : 1 - F.y) * (abs(Dw - C.w) < C.w * 0.03 + 4.0 ? 1.0 : 0.0); Sum += History.Load(int3(S, 0)) * B; Sf += Hd.rgb * B; W += B; }
+		if (W > 0.05)
+		{
+			Sum /= W; Sf /= W; float N = min(Sum.a + (bSkipped ? 0.0 : 1.0), HistoryMost); float3 Old = Sum.rgb;
+			if (HistoryMost < 200.0)
+			{
+				[branch] if (Ev.x <= 0.0 && Depth < 6000.0) { bool bNear = false; for (int m = 0; m < 8; ++m) { const int2 Of = int2(m & 1 ? 5 : -5, m & 2 ? 5 : -5) * (m & 4 ? 1 : 3); const float4 E2 = VelocityTex.Load(int3(clamp(int2(Px) + Of, int2(ViewRect.xy), int2(ViewRect.xy + ViewRect.zw) - 1), 0)); if (E2.x > 0.0) { const float3 V2 = DecodeVelocityFromTexture(E2); const float2 Cam = (float2(Px) + 0.5 - ViewRect.xy) / ViewRect.zw - Was; if (length((V2.xy * float2(0.5, -0.5) - Cam) * ViewRect.zw) > 2.5) bNear = true; } } if (bNear) { N = min(N, 4.0); Old = Sf; } } // beside something that moves: a mob left its light behind on the wall
+				float Mn = 0; float3 M = 0, M2 = 0; for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) { const float4 V = HistoryDepth.Load(int3(clamp(I + int2(x, y), 0, int2(Size) - 1), 0)); if (abs(V.a - C.w) > C.w * 0.10 + 8.0) continue; M += V.rgb; M2 += V.rgb * V.rgb; Mn += 1.0; }
+				if (Mn > 0.5) { M /= Mn; const float3 Sd = sqrt(max(M2 / Mn - M * M, 0)) * 2.0 + M * 0.35 + 0.002; Old = clamp(Old, M - Sd, M + Sd); } // light that has changed is forgotten: a lamp taken away, a door opened. Measured against the last few pictures and not against one: in caves, where few rays find light, that made the picture darker and darker, and what came into view on turning was too bright beside it
+			}
+			Fast = bSkipped ? Sf : lerp(Sf, Now.rgb, 1.0 / min(N, 6.0));
+			O = float4(bSkipped ? Old : lerp(Old, Now.rgb, 1.0 / N), N);
+		}
+	}
+	Out2[P] = float4(Fast, Depth);
+	#endif
+	Out[P] = O;
+}
+
+[numthreads(8, 8, 1)]
+void FilterCS(int2 P : SV_DispatchThreadID) // neighbours on the same plane, ever farther apart; where many pictures are already in, light and dark are kept apart
+{
+	if (any(P >= int2(Size))) return; const float D0 = InputDepth.Load(int3(P, 0)).a; float4 Sum = Input.Load(int3(P, 0)); if (D0 > 50000.0) { Out[P] = Sum; return; } const uint2 Px0 = FullPx(P); const float3 N0 = GBuf(Px0).WorldNormal, R0 = RelAt(Px0, D0) * 100.0; const float Num = Sum.a, L0 = Luminance(Sum.rgb), Keep = saturate((Num - 6.0) / 20.0) / (0.35 * L0 + 0.01); float W = 1; float2 Turn; sincos(InterleavedGradientNoise(P + 5.588238 * (float)((int)Set0.w & 7) + FilterStep * 3.7, 0) * 6.2831853, Turn.y, Turn.x); /* the net of neighbours lies turned otherwise at every pixel and in every picture: straight on it drew lines on snow round a torch, and they went along with the eye */
+	for (int k = 0; k < 8; ++k)
+	{
+		const int2 Of[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) }; const float2 Od = float2(Of[k]) * FilterStep; const int2 S = P + (FilterStep < 2 ? Of[k] : int2(round(float2(Od.x * Turn.x - Od.y * Turn.y, Od.x * Turn.y + Od.y * Turn.x)))); if (any(S < 0) || any(S >= int2(Size))) continue; const float D1 = InputDepth.Load(int3(S, 0)).a; const uint2 Px1 = FullPx(S); const float3 R1 = RelAt(Px1, D1) * 100.0, N1 = GBuf(Px1).WorldNormal; const float3 V = Input.Load(int3(S, 0)).rgb;
+		const float B = exp(-abs(dot(R1 - R0, N0)) * 0.12 / (0.5 + D0 * 0.001) - abs(Luminance(V) - L0) * Keep) * pow(saturate(dot(N0, N1)), 8.0) * (k < 4 ? 0.75 : 0.55); Sum.rgb += V * B; W += B;
+	}
+	Out[P] = float4(Sum.rgb / W, Num);
+}
+
+// ---- all light together on what the camera sees ----
+#if !MC_RAYS
+float3 WaterEats() { return float3(0.34, 0.085, 0.055) / max(Set4.w, 0.05); }
+#endif
+[numthreads(8, 8, 1)]
+void SumCS(uint2 P : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; const uint2 Px = FullPx(P); const FGBufferData G = GBuf(Px); const float3 Has = Input4.Load(int3(Px, 0)).rgb * View.OneOverPreExposure; if (IsSky(G)) { Out[P] = float4(Has, G.Depth); return; } const float3 Rel = RelAt(Px, G.Depth), V = -normalize(Rel), N = G.WorldNormal, L = Sun.xyz; const bool bLeaf = G.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE;
+	// the lamps and the sky from the smaller picture: only from pixels on the same face
+	float3 E = 0; { const float2 HSize = float2(FilterStep >> 16, FilterStep & 0xffff); const float2 Q = (float2(P) + 0.5) / Size * HSize - 0.5; const int2 I = int2(floor(Q)); const float2 F = frac(Q); float W = 1e-5; for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1), S = clamp(I + O2, 0, int2(HSize) - 1); const float D1 = InputDepth.Load(int3(S, 0)).a; const float3 R1 = RelAt(uint2(ViewRect.xy + (S + 0.5) / HSize * ViewRect.zw), D1); const float B = ((O2.x ? F.x : 1 - F.x) * (O2.y ? F.y : 1 - F.y) + 0.02) * exp(-abs(dot(R1 - Rel, N)) * 30.0 / (1.0 + G.Depth * 0.0005) - abs(D1 - G.Depth) / G.Depth * 6.0) + 1e-5; E += Input.Load(int3(S, 0)).rgb * B; W += B; } E /= W; } if (Set2.y > 0 && LightDim.x > 0) E *= AliveAt(Eye + Rel + N * 0.01, N, E);
+	float4 Sv = Input2.Load(int3(P, 0)); const float SeaD = floor(Sv.a / 1000.0) / 8.0; Sv.a = SeaD > 0.0 ? SeaD : Sv.a; /* the whole depth, under a ledge as beside it: a sunbeam into a cave of the sea was as bright as at the surface */ float3 Vis = Sv.rgb; const float Deep = Set3.w > 0.5 && Sv.a <= 0 ? 0 : 30.0 * (1.0 - exp(-Sv.a / 30.0)); /* every block of depth takes a little more, but never all: the bottom of the deepest sea stays a dim blue */ if (Deep > 0) { const float3 K = exp(-WaterEats() * Deep / max(L.z, 0.55)); Vis *= K; if (Set4.y > 0) Vis *= lerp(1.0, MCUltraCaustics(WorldBlocks(Eye + Rel).xy + L.xy / max(L.z, 0.3) * Deep, View.GameTime, Deep) * 1.15, Set4.y); E *= exp(-WaterEats() * Deep * 0.8); }
+	const float NoL = saturate(dot(N, L)), NoV = saturate(dot(N, V)) + 1e-3; const float3 Diff = G.DiffuseColor; float3 C = Has + Diff * (E + SunColor * Vis * NoL / PI);
+	if (bLeaf) { const float3 Sub = ExtractSubsurfaceColor(G); const float Back = saturate(dot(-V, L)); C += Sub * (SunColor * Vis * (0.30 * saturate(-dot(N, L) * 0.8 + 0.4) + 0.7 * pow(Back, 6.0)) / PI + E * 0.18) + Set8.z * (1.0 - 0.8 * saturate((length(Rel.xy) - RtRange * 0.88) / (RtRange * 0.10))) * pow(max(Sub, 0), 0.8) * lerp(1.0, float3(1.05, 1.0, 0.34), saturate((Sub.g - max(Sub.r, Sub.b)) / max(Sub.g, 1e-3) * 2.5)) * SunColor * Vis * (0.55 * pow(Back, 2.0) + 1.3 * pow(Back, 10.0)) / PI; } // with the sun behind it a leaf glows yellow green
+	const float3 H = normalize(V + L); const float A2 = Pow4(max(G.Roughness, 0.06)), NoH = saturate(dot(N, H)), Dg = A2 / (PI * Pow2((NoH * A2 - NoH) * NoH + 1)), Vg = 0.25 / max(lerp(NoL * NoV, 0.5 * (NoL + NoV), 0.5 * G.Roughness + 0.25), 1e-3); const float3 Fr = G.SpecularColor + (1.0 - G.SpecularColor) * Pow5(1.0 - saturate(dot(V, H))) * saturate(50.0 * G.SpecularColor.g); if (NoL > 0 && !bLeaf) C += SunColor * Vis * NoL * min(Dg * Vg, 60.0) * Fr;
+	const float4 M = Input3.Load(int3(P, 0)); const float Gloss = saturate((0.46 - G.Roughness) * 8.0); const float3 Fm = G.SpecularColor + max(1.0 - G.Roughness, G.SpecularColor) * Pow5(1.0 - NoV) * (1.0 - G.SpecularColor); if (bLeaf) { C += E * 0.018 + SunColor * Vis * 0.004; const float3 Lit = C - Has; const float K = max(Lit.r, max(Lit.g, Lit.b)) * View.PreExposure; C = Has + Lit * (K > 0.32 ? (0.32 + (K - 0.32) / (1.0 + (K - 0.32) / (0.38 + 0.30 * Set8.z * pow(saturate(dot(-V, L)), 3.0)))) / K : 1.0); } // a blade has no mirror shine (at low sun it turned white), and what gets bright keeps its colour
+	else C += (Set5.x > 1.5 ? lerp(E * G.SpecularColor * 0.8, M.rgb * Fm, Gloss) : E * G.SpecularColor * 0.8);
+	Out[P] = float4(C, G.Depth);
+}
+
+// ---- water over it, the air in front of it ----
+#if MC_RAYS
+float3 WaterGlow() { return (Zenith * 0.10 + Horizon * 0.05) * float3(0.10, 0.62, 0.80) + SunColor * saturate(Sun.z) * float3(0.0022, 0.0130, 0.0165); } // light that the water itself scatters back
+float4 Seen(float3 To, out float Same) // To: from the eye, blocks. What the picture shows there; Same: 1 = it is that place, 0 = something else stands before it
+{
+	const float4 Cp = mul(float4(To * 100.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); const float2 At = (Cp.xy / Cp.w * float2(0.5, -0.5) + 0.5) * Size; const float Far = dot(To, View.ViewForward) * 100.0, Tol = 5.0 + Far * 0.006; Same = 0; float4 Pic = 0;
+	if (Cp.w > 0 && all(At >= 0.5) && all(At <= Size - 0.5)) { Pic = Input.Load(int3(int2(At), 0)); Same = saturate(2.0 - abs(Pic.a - Far) / Tol); } return Pic;
+}
+// How what is seen there moves on the screen (as the engine stores it). A mob or the own body behind water moved with the water before: DLSS then fetched it from the wrong place, and it stood there twice
+void MovesThere(float3 To, float Same, inout float4 Moves)
+{
+	if (Same < 0.6) return; const float4 Cp = mul(float4(To * 100.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); const float2 At = (Cp.xy / max(Cp.w, 1e-3) * float2(0.5, -0.5) + 0.5) * Size; const float4 Ev = VelocityTex.Load(int3(int2(At) + int2(ViewRect.xy), 0)); if (Ev.x > 0.0) Moves = Ev;
+}
+// The picture does not show this place (the hand, an edge, the rim of a pool stands before it). Its light is taken from what the picture shows of the same face close by: with light worked out otherwise a bright rim stood in the water round everything
+bool Beside(float3 To, float3 N, uint2 P, out float3 Light)
+{
+	const float4 Cp = mul(float4(To * 100.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); Light = 0; if (Cp.w <= 0) return false; const float2 At = clamp((Cp.xy / Cp.w * float2(0.5, -0.5) + 0.5) * Size, 1.0, Size - 2.0); float W = 0; const float Tol = 0.04 + 0.002 * length(To), Off = 0.7; float Rr = 7.0 * Size.y / 1080.0;
+	[loop] for (int i = 0; i < 20; ++i) { float2 Sc; sincos(Off + i * 2.399963, Sc.y, Sc.x); const float2 S = At + Sc * Rr; Rr *= 1.23; if (any(S < 1.0) || any(S > Size - 2.0)) continue; const float4 Pic = Input.Load(int3(int2(S), 0)); const uint2 Fp = FullPx(int2(S)); const float3 Rp = RelAt(Fp, Pic.a); if (Pic.a > 1e6 || abs(dot(Rp - To, N)) > Tol) continue; const FGBufferData G = GBuf(Fp); if (IsSky(G)) continue; const float3 V = Rp - To; const float K = 1.0 / (0.05 + dot(V, V)); Light += min(Pic.rgb / max(G.DiffuseColor, 0.03), 60.0) * K; W += K; }
+	if (W <= 0) return false; Light /= W; return true;
+}
+float3 SkyThere(float3 P, float3 N, float Java) // sky and bounced light at a place no other pass has worked out: three rays
+{
+	float3 E = 0; for (int i = 0; i < 3; ++i) { const float3 D = Around3(N, float2(Rnd(), Rnd())); const FHit H = Trace(P, D, 0.002, 64.0, 1, false); if (H.T < 0) E += SkyIn(D) * (Set0.z > 0.5 ? saturate(MCCurve(Java) * 6.0) : 1.0); else { const FFace F = Look(H, P, D, 0.1); E += F.Base * JavaLight(F) * 0.6; } } return E / 3.0 + AroundAt(MCCurve(Java));
+}
+#endif
+// what lies under water at the end of a bent ray, by our own sums (where the picture does not show it)
+float3 UnderAt(FHit R, float3 In, float3 Rf, bool bLeaves, float Time, out float3 N)
+{
+	const FFace F = Look(R, In, Rf, 0.003); N = F.N; const float Dp = bLeaves ? 0.0 : R.T * abs(Rf.z); const float3 Ks = exp(-WaterEats() * Dp / max(Sun.z, 0.55)) * (Dp > 0 ? lerp(1.0, MCUltraCaustics(WorldBlocks(F.P).xy + Sun.xy / max(Sun.z, 0.3) * Dp, Time, Dp) * 1.15, Set4.y) : 1.0);
+	const float Sk = Dp > 0 ? max(F.Sky, 0.6 * exp(-Dp * 0.06)) : F.Sky; return F.Base * (SunAt(F.P, F.N, Sk) * Ks + (SkyThere(F.P + F.N * 0.004, F.N, Sk) + MCBlockLight(F.Blk, F.Hue) * Set0.x) * exp(-WaterEats() * Dp * 0.8)) + F.Glow;
+}
+
+#if MC_RAYS
+// Sand in the air: sheets that run with the wind, thicker near the ground, only where nothing lies over the place
+bool OpenAbove(float3 Wb) { const int G = (int)(OpenTex.Load(int3(int2(floor(Wb.xy)) & 127, 0)).g * 255.0 + 0.5); return ((((int)floor(Wb.z + 0.01) - G + 128) & 255) - 128) >= 0; }
+float SandAt(float3 Wb, float Time)
+{
+	const float2 W = float2(0.92, 0.39), Q = float2(dot(Wb.xy, W), dot(Wb.xy, float2(-W.y, W.x))); const float A = MCNoise(float2(Q.x * 0.030 - Time * 0.42, Q.y * 0.055 + Wb.z * 0.05)), B = MCNoise(float2(Q.x * 0.11 - Time * 1.9, Q.y * 0.24 + Wb.z * 0.21 + 7.0)), D = MCNoise(float2(Q.x * 0.34 - Time * 6.1, Q.y * 0.9 + Wb.z * 0.8 + 19.0)); return (0.010 + 0.075 * A * A * (0.35 + 0.9 * B) + 0.035 * A * D * D);
+}
+#endif
+[numthreads(8, 8, 1)]
+void FinalCS(uint2 P : SV_DispatchThreadID)
+{
+	bool bVeil = false; /* something thick before the open sky, a portal: the engine paints its clouds over all that is as far as the sky, also over the portal */ float4 Moves = float4(2, 0, 0, 0); // 2: moves as the surface of the water does
+	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; const uint2 Px = FullPx(P); float4 C = Input.Load(int3(P, 0)); float Wet = 0; const float Time = View.GameTime; const float3 Dir = normalize(RelAt(Px, 10000.0)); const float2 HSize = float2(FilterStep >> 16, FilterStep & 0xffff); const float2 Ha = (float2(P) + 0.5) / Size * HSize - 0.5; const int2 Hi = int2(floor(Ha)); const float2 Hf = frac(Ha); float4 Air = 0; { float Aw = 1e-5; for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1); const int3 S2 = int3(clamp(Hi + O2, 0, int2(HSize) - 1), 0); const float Ad = InputDepth.Load(S2).a, B = ((O2.x ? Hf.x : 1 - Hf.x) * (O2.y ? Hf.y : 1 - Hf.y) + 0.01) * (Ad > 0 ? exp(-abs(min(Ad, 1e6) - min(C.a, 1e6)) / min(C.a, 1e6) * 12.0) : 1.0) + 1e-5; Air += Input2.Load(S2) * B; Aw += B; } Air /= Aw; } // only from places as far away: the air behind a block does not spill over its edge
+	if (Air.a > 0.01) { const float2 Sh0 = (float2(MCNoise(float2(P.x * 0.035, P.y * 0.022 + Time * 3.1)), MCNoise(float2(P.x * 0.031 + 9.0, P.y * 0.025 + Time * 2.7))) - 0.5) * saturate(Air.a) * 1.8 * ViewRect.w / 1080.0; const float4 C2 = Input.Load(int3(clamp(int2(P) + int2(round(Sh0)), 0, int2(Size) - 1), 0)); if (C2.a > 150.0 && abs(C2.a - C.a) < C.a * 0.08) C.rgb = C2.rgb; } // never across an edge // hot air over lava
+#if MC_RAYS
+	StartRandom(P, 41); [branch] if ((Flash[0].w > 0 || Flash[1].w > 0) && C.a < 1.9e6) // explosions and bolts light the land for a moment, with shadows
+	{
+		const FGBufferData Gf = GBuf(Px); if (!IsSky(Gf)) { const float3 Rl = RelAt(Px, Gf.Depth), Rp = Eye + Rl, Ff = FaceOf(Px, Gf.Depth, Rl, Gf.WorldNormal, Gf.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE); NoMe = OfHand(Gf.Depth, Rl) || AtFeet(Rl); for (int f = 0; f < 2; ++f) if (Flash[f].w > 0) { const float3 To = Flash[f].xyz + (float3(Rnd(), Rnd(), Rnd()) - 0.5) * Flash[f].w - Rp; const float Ln = length(To), Rg = FlashCol[f].w, At = Rg > 0 ? Pow2(saturate(1.0 - Ln / Rg)) / (1.0 + Ln * Ln * 0.05) : 1.0; const float3 Lf = To / max(Ln, 1e-3); const float Nl = Gf.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE ? 0.6 : saturate(dot(Gf.WorldNormal, Lf)); if (At * Nl > 0.002) C.rgb += Gf.DiffuseColor * FlashCol[f].rgb * At * Nl * (Rg > 0 || Set0.z < 0.5 ? 1.0 : saturate(Gf.GBufferAO * 12.0)) * (Gf.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE || dot(Ff, Lf) > 0.004 ? 1.0 : 0.0) * Free(Rp + Ff * (0.01 + 0.0006 * length(Rl)), Lf, 0.004, max(Ln - 0.7, 0.1)); } }
+	}
+	[branch] if (MoteNum.w > 0 && C.a < 1.9e6) // torches in hands. Not with the lamps of LightCS: smoothed over many pictures their light would trail behind the hand
+	{
+		const FGBufferData Gh = GBuf(Px); if (!IsSky(Gh)) { const float3 Rl = RelAt(Px, Gh.Depth); const bool bGreen = Gh.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE; const float3 Fh = bGreen ? 0 : FaceOf(Px, Gh.Depth, Rl, Gh.WorldNormal, false); NoMe = true; C.rgb += (Gh.DiffuseColor + Gh.SpecularColor * 0.35) * (OfHand(Gh.Depth, Rl) ? HeldAt(Eye + Rl, 0, 0, true) * 0.55 : HeldAt(Eye + Rl + Fh * (0.01 + 0.0006 * length(Rl)) + Back(Rl), bGreen ? 0 : Gh.WorldNormal, Fh, false) * (bGreen ? 0.6 : 1.0)) / PI * 3.0; }
+	}
+	const float Along = length(RelAt(Px, min(C.a, 1e6)));
+	if (Set4.w > 0)
+	{
+		const bool bIn = Set3.w > 0.5; FHit H = Trace(Eye, Dir, 0.02, min(Along * 0.9998 - 0.0015, bIn ? RtRange * 1.6 + 200.0 : (MCGoes(RtRange, Px) + 0.4) / max(length(Dir.xy), 0.01)), 2, false); // not the faces that lie on the block that is seen
+		if (H.T > 0)
+		{
+			const FQuad Q = QuadAt(H.Id, H.Geo, H.Prim, H.Bary); float3 W = Eye + Dir * H.T, Wb = WorldBlocks(W), Heave = 0; const float Flat0 = W.z; const FFour V4 = FourAt(Q); const uint4 Va = V4.V[0], Vb = V4.V[Q.C.y], Vc = V4.V[Q.C.z]; float3 N = normalize(cross(PosOf(Vb) - PosOf(Va), PosOf(Vc) - PosOf(Va)) + 1e-9); if (dot(N, Dir) > 0) N = -N; const float Top = saturate(abs(N.z) * 4.0 - 2.0), Java = (Va.y >> 24) / 240.0, Bl = ((Va.y >> 16) & 0xff) / 240.0; const uint Pk = Va.w >> 24;
+			// the open sea heaves: the ray looks for the wave above or below the flat water it has met
+			[branch] if (Set7.x > 0.0 && !bIn && Top > 0.9 && H.T < 170.0)
+			{
+				float A = Set7.x * smoothstep(0.35, 0.95, MCLand(LandMap, Wb.xy).b) * saturate((170.0 - H.T) / 60.0) * saturate(Java * 4.0 - 3.0); for (int c = 0; c < Num.y; ++c) A *= lerp(0.15, 1.0, smoothstep(1.4, 7.0, length(MCNearest(float3(Wb.xy - Calm[c].xy, 0))))); A = min(A, 0.75 * max(Eye.z - W.z, 0.0));
+				[branch] if (A > 0.01)
+				{
+					const float Dz = max(-Dir.z, 0.02), Go = min(A / Dz, 9.0), T0 = max(H.T - Go, 0.05), T1 = min(H.T + Go, Along); const float2 Mv = Wb.xy - W.xy; float Ta = T0, Tb = T1, Ha = Eye.z + Dir.z * T0 - W.z - A * MCSwell((Eye + Dir * T0).xy + Mv, Time).x, Hb = 0; bool bHit = false;
+					[loop] for (int i = 1; i <= 7; ++i) { const float Tn = lerp(T0, T1, i / 7.0), Hn = Eye.z + Dir.z * Tn - W.z - A * MCSwell((Eye + Dir * Tn).xy + Mv, Time).x; if (Hn <= 0.0) { Tb = Tn; Hb = Hn; bHit = true; break; } Ta = Tn; Ha = Hn; }
+					if (bHit) { [loop] for (int k = 0; k < 2; ++k) { const float Tm = lerp(Ta, Tb, saturate(Ha / max(Ha - Hb, 1e-4))), Hm = Eye.z + Dir.z * Tm - W.z - A * MCSwell((Eye + Dir * Tm).xy + Mv, Time).x; if (Hm > 0) { Ta = Tm; Ha = Hm; } else { Tb = Tm; Hb = Hm; } } H.T = lerp(Ta, Tb, saturate(Ha / max(Ha - Hb, 1e-4))); W = Eye + Dir * H.T; Wb = WorldBlocks(W); }
+					Heave = MCSwell(Wb.xy, Time) * A;
+				}
+			}
+			float2 S = (MCUltraWaves(Wb.xy, Time, H.T, Set1.x) * (0.25 + 0.75 * Java) + MCRipples(Wb.xy, Time, 0.85 * Set1.y) * 0.22 * saturate(1.3 - H.T * 0.07) * saturate(Java * 4.0 - 3.0)) * Set4.x / (1.0 + H.T * 0.010) + Heave.yz; float Wake = 0, Trail = 0; [branch] if (Set8.w > 0.5 && Top > 0.5 && H.T < 32.0) { const float2 Ru = Wb.xy / 64.0; const float Re = 1.0 / 512.0, Rc = Ripple.SampleLevel(View.SharedBilinearWrappedSampler, Ru, 0).r, Rx = Ripple.SampleLevel(View.SharedBilinearWrappedSampler, Ru + float2(Re, 0), 0).r - Ripple.SampleLevel(View.SharedBilinearWrappedSampler, Ru - float2(Re, 0), 0).r, Ry = Ripple.SampleLevel(View.SharedBilinearWrappedSampler, Ru + float2(0, Re), 0).r - Ripple.SampleLevel(View.SharedBilinearWrappedSampler, Ru - float2(0, Re), 0).r; const float Rn = saturate((29.0 - length(Wb.xy - WorldBlocks(Eye).xy)) / 6.0); S += float2(Rx, Ry) * 4.0 * Rn; Wake = saturate(abs(Rc) * 9.0 - 0.55) * Rn; Trail = Ripple.SampleLevel(View.SharedBilinearWrappedSampler, Ru, 0).b * Rn; } const float3 Nw = normalize(lerp(N, float3(-S, 1) * (N.z < 0 ? -1.0 : 1.0), Top)); const float Ci = saturate(-dot(Dir, Nw)); float3 Rd = reflect(Dir, Nw); if (dot(Rd, N) < 0.02) Rd = normalize(Rd + N * (0.02 - dot(Rd, N)));
+			float F; if (!bIn) F = 0.02 + 0.98 * Pow5(1.0 - Ci); else { const float S2 = 1.7689 * (1.0 - Ci * Ci); if (S2 >= 1.0) F = 1.0; else { const float Ct = sqrt(1.0 - S2), A = (1.33 * Ci - Ct) / (1.33 * Ci + Ct), B = (Ci - 1.33 * Ct) / (Ci + 1.33 * Ct); F = 0.5 * (A * A + B * B); } }
+			float3 Refl = 0; if (Set5.x > 0.5) { const FHit R = Trace(W + N * 0.01, Rd, 0.004, 400.0, 5, false); Refl = R.T >= 0 ? Shaded(R, W, Rd, 0.003) : (bIn ? WaterGlow() : SkySeen(Rd) * R.Tint * (Set0.z > 0.5 ? saturate(MCCurve(Java) * 4.0) : 1.0)); if (bIn) { const float3 K = exp(-WaterEats() * min(R.T >= 0 ? R.T : 60.0, 60.0)); Refl = Refl * K + WaterGlow() * (1 - K); } } else Refl = SkyIn(Rd) * MCCurve(Java);
+			if (!bIn)
+			{
+				// the ground below, bent: a real ray finds it (looked up in the picture, the shore in front of it got in the way and tore pieces out). Where the picture shows the same place, its light is taken from there. Far away the ray goes straight on
+				const float Dw = H.T * dot(Dir, View.ViewForward) * 100.0; const float3 Bent = refract(Dir, normalize(lerp(N, Nw, 0.30)), 0.752), In = W; const float Much = Top * saturate((96.0 - H.T) / 48.0); float3 Rf = normalize(lerp(Dir, Bent, Much)); FHit R = Trace(In, Rf, 0.0004, 160.0, 1, false), Hq = (FHit)0; Hq.T = -1; float3 Rq = Dir; [branch] if (R.T >= 0 && Much > 0.0) { float Sm; Seen(Rf * R.T + W - Eye, Sm); if (Sm < 0.995) { float Lo = 0.0, Hi = Much; [loop] for (int q = 0; q < 4; ++q) { const float Md = (Lo + Hi) * 0.5; const float3 Rm = normalize(lerp(Dir, Bent, Md)); const FHit Ht = Trace(In, Rm, 0.0004, 160.0, 1, false); float Sq = 1.0; if (Ht.T >= 0) Seen(Rm * Ht.T + W - Eye, Sq); if (Sq > 0.95) Lo = Md; else Hi = Md; } Rq = normalize(lerp(Dir, Bent, Lo)); Hq = Trace(In, Rq, 0.0004, 160.0, 1, false); } } /* where the hand, an edge or a rim hides the bent place, its light is worked out, and set right by the nearest place on the same ground that the picture does show (Hq): the same sum there says how far it is off. Bending less instead smeared the ground into stripes */ if (R.T >= 0 && IsMob(R)) { float Sm; Seen(Rf * R.T + W - Eye, Sm); if (Sm < 0.6) R = Trace(In, Rf, 0.0004, 160.0, 17, false); } /* a mob is a box of one colour for the rays: where the picture does not show it (bent light), better what is behind it */ /* from the surface itself: a block can stand right behind it, and a ray that began inside of it slipped out at its edges (bright lines) */ const float Lift = 0.03 + (any(Heave != 0) ? max(In.z - Flat0, 0.0) / max(-Rf.z, 0.05) + 0.02 : 0.0); /* on a crest: past the flat water that lies in the rays structure */ FHit Out0 = Trace(In, Rf, Lift, max(R.T >= 0 ? R.T : 160.0, Lift), 2, false); [branch] if (Out0.T < 0 && Top < 0.5) { const float3 Side = cross(N, float3(0, 0, 1)) * 0.2; Out0 = Trace(In + Side, Rf, 0.03, R.T >= 0 ? R.T : 160.0, 2, false); if (Out0.T < 0) Out0 = Trace(In - Side, Rf, 0.03, R.T >= 0 ? R.T : 160.0, 2, false); } /* again on both sides of it: the faces of a waterfall leave thin seams, light lines stood there */ [branch] if (Out0.T < 0 && Top < 0.5 && R.T >= 0) { const float3 Gp = In + Rf * max(R.T - 0.03, 0.0); const FHit Ug = Trace(Gp, float3(0, 0, 1), 0.01, 64.0, 2, false); const float Rz = Solid(Gp, float3(0, 0, 1), 24.0); if (Ug.T < 0 || (Rz < 1.0 && Rz * 24.0 < Ug.T)) Out0.T = min(R.T, 0.8); } /* still none, but what lies behind is dry: a thin sheet. Else it counted as many blocks of water, dark blue patches on the ground */ // Out0: here the water ends again (a waterfall, a thin sheet), behind it is air
+				float3 Bk = C.rgb; float Gap = max(Along - H.T, 0.0); [branch] if (R.T >= 0)
+				{
+					float Same; const float4 Pic = Seen(Rf * R.T + W - Eye, Same); MovesThere(Rf * R.T + W - Eye, Same, Moves);
+					float3 Own = 0; [branch] if (Same < 1.0) { float3 Ng = float3(0, 0, 1); // the place itself first, then five round the nearest one of the same ground that is seen: how far our sum is off there. By chance other ones for every pixel: one place alone stood for a whole line of pixels, its glitter and its grains of sand were drawn out into blurry streaks
+						const float3 Xq = In + Rq * Hq.T, Xh = In + Rf * R.T; float3 Aw = Xq - Xh; Aw = dot(Aw, Aw) > 1e-6 ? normalize(Aw) : float3(1, 0, 0); float3 Sp = 0, So = 0; float Nm = 0; const int Tries = Hq.T >= 0 && exp(-WaterEats().b * R.T * 0.8) > 0.10 ? 3 : 1; // two places by chance, others in every picture: DLSS puts them together. In deep water one would not see what they change
+						[loop] for (int k = 0; k < Tries; ++k)
+						{
+							FHit Hk = R; float3 Dk = Rf, X = Xh; if (k > 0) { const float3 Of = Aw * (0.05 + 0.85 * (k - 1 + Rnd()) / 5.0) + float3(Rnd() - 0.5, Rnd() - 0.5, Rnd() - 0.5) * 1.1; X = Xq + Of - Ng * dot(Of, Ng); Dk = X - In; const float Lk = length(Dk); Dk /= Lk; float Sk0; Seen(X - Eye, Sk0); if (Sk0 < 0.9) continue; Hk = Trace(In, Dk, 0.0004, Lk + 0.05, 1, false); if (Hk.T < Lk - 0.03) continue; }
+							float3 Nk; const float3 Ok = UnderAt(Hk, In, Dk, Out0.T > 0, Time, Nk); if (k == 0) { Own = Ok; Ng = Nk; continue; } if (dot(Ng, Nk) < 0.9) continue; float Sk; Sp += Seen(X - Eye, Sk).rgb; So += Ok; Nm += 1.0;
+						}
+						if (Nm > 0) Own *= clamp((Sp + 0.002) / (So + 0.002), 0.4, 2.5); }
+					Bk = lerp(Own, Pic.rgb, Same); Gap = R.T;
+				}
+				[branch] if (MoteNum.y > 0) { const float4 Gl = Through(In, Rf, max(Gap - 0.002, 0.001), true); Bk = Bk * Gl.a + Gl.rgb; } if (Out0.T > 0) Gap = min(Gap, Out0.T); const float3 K = exp(-WaterEats() * min(Gap, 80.0) * 0.8), Lit = lerp(0.15, 1.0, MCCurve(Java)); const float3 Vs = SunColor.r + SunColor.b > 0 ? Free(W + N * 0.01, ToSunSoft(), 0.004, 400.0) : 0;
+				float3 Body = Bk * K + (WaterGlow() * Lit + MCBlockLight(Bl, MCLightColor(Pk < 128 ? 0 : 255 - Pk)) * float3(0.01, 0.05, 0.06) + AroundAt(MCCurve(Java)) * float3(0.10, 0.42, 0.50)) * (1 - K); // Around: a deep lake in a cave is dark blue, not black
+				{ const float3 Hv = normalize(Sun.xyz - Dir); const float Nh = saturate(dot(Nw, Hv)), A2 = 0.00003 + 0.000012 * H.T, Dg = A2 / (PI * Pow2((Nh * A2 - Nh) * Nh + 1)); Refl += SunColor * Vs * min(Dg * 0.25, 160.0) * 0.12 * saturate(dot(N, Sun.xyz) * 8.0); } // the glitter of the sun
+				if (Top < 1.0) { const float2 Fw = abs(N.x) > abs(N.y) ? Wb.yz : Wb.xz; const float Run = (0.55 * MCNoise(float2(Fw.x * 9.0, Fw.y * 1.1 + Time * 6.0)) + 0.45 * MCNoise(float2(Fw.x * 23.0 + 7.0, Fw.y * 2.3 + Time * 8.0))) * MCNoise(float2(Fw.x * 3.0, Fw.y * 0.5 + Time * 4.0)); Body += (MCBlockLight(Bl, MCLightColor(Pk < 128 ? 0 : 255 - Pk)) + AroundAt(MCCurve(Java)) + SkyIn(float3(0, 0, 1)) * MCCurve(Java) * 0.28) * smoothstep(0.20, 0.55, Run) * 0.13 * (1.0 - Top); F *= Top; } // falling water is no mirror (lava beside it stood in it in strips): soft streaks that run down
+				if (Set4.z > 0) { const float Line = MCNoise(Wb.xy * 1.9 + Time * 0.23) * 0.55 + MCNoise(Wb.xy * 6.0 - Time * 0.35) * 0.45; float Shore = 0; [branch] if (H.T < 90.0) { const float3 F0 = W - float3(0, 0, 0.12); Shore = (1.0 - min(min(Solid(F0, float3(1, 0, 0), 0.32), Solid(F0, float3(-1, 0, 0), 0.32)), min(Solid(F0, float3(0, 1, 0), 0.32), Solid(F0, float3(0, -1, 0), 0.32)))) * saturate((90.0 - H.T) / 30.0); }
+					const float Fo = Top * Set4.z * smoothstep(0.0, 0.7, Shore) * smoothstep(0.45, 0.80, Line + 0.25 * Shore) * 0.12 + Top * smoothstep(0.35, 0.75, Line + Wake * 0.5) * Wake * 0.5 + Top * smoothstep(0.42, 0.78, Line * 0.8 + Trail * 0.45) * saturate(Trail * 1.6) * 0.75 /* what a boat leaves behind it */ + smoothstep(0.16, 0.50, Heave.x) * smoothstep(0.42, 0.72, Line) * (0.25 + 0.6 * Set1.x); /* a thin veil along the shore; thick and white it looked like torn paper */ Body = lerp(Body, 0.55 * (SunColor * Vs * saturate(Sun.z) / PI + SkyIn(float3(0, 0, 1)) * MCCurve(Java) + MCBlockLight(Bl, MCLightColor(Pk < 128 ? 0 : 255 - Pk)) + Around), saturate(Fo) * 0.85); F *= 1.0 - saturate(Fo) * 0.8; }
+				C = float4(lerp(Body, Refl, F), max(Dw, 1.0)); Wet = 1;
+			}
+			else if (!(Top > 0.5 && Solid(W + float3(0, 0, 0.002), float3(0, 0, 1), 0.14) < 1.0)) // out of the water. Below a block Minecraft's water ends a ninth of a block too low: one looked into that gap, strips of the ceiling were missing and light came out of it. There the water goes up to the block
+			{
+				// the round window to the sky and the mirror around it only in deep water: in a pool of one block it looked like a fishbowl
+				const FHit Up = Trace(Eye, float3(0, 0, 1), 0.002, 12.0, 2, false); const bool bIce = MoteNum.y > 0 && Top > 0.5 && TraceGlass(W, float3(0, 0, 1), 0.0, 0.15).T >= 0; /* ice right above: it breaks light like water, no mirror there */ const float Big = bIce ? 0.0 : smoothstep(4.0, 11.0, Up.T < 0 ? 12.0 : Up.T) * Top, Eta = lerp(1.0, 1.10, Big); /* real water: 1.33. With a small window the hills beside it stood there twice */ const float3 Flat = N.z < 0 ? float3(0, 0, -1) : float3(0, 0, 1), Nu = normalize(lerp(N, float3(-S, 1) * Flat.z, Top * 0.9)); // flowing water slopes in two halves a block: the edge between them showed
+				const float Cu = saturate(-dot(Dir, Nu)), S2 = Eta * Eta * (1.0 - Cu * Cu); float Fu = 1.0; if (S2 < 1.0) { const float Ct = sqrt(1.0 - S2), A = (Eta * Cu - Ct) / (Eta * Cu + Ct), B = (Cu - Eta * Ct) / (Cu + Eta * Ct); Fu = 0.5 * (A * A + B * B); } Fu *= Big;
+				float3 Rf = refract(Dir, Nu, Eta); if (!any(Rf != 0)) Rf = Dir; Rf = normalize(Rf + float3(S, 0) * 0.12 * (1.0 - Big) * Top); float3 Sky = 0;
+				if (Fu < 0.99) { const uint Mk = MoteNum.y > 0 ? 1 : 5; FHit R = Trace(W, Rf, 0.001, 400.0, Mk, false); if (R.T >= 0 && IsMob(R)) { float Sm; Seen(W + Rf * (R.T + 0.01) - Eye, Sm); if (Sm < 0.6) R = Trace(W, Rf, 0.001, 400.0, Mk | 16, false); } if (R.T >= 0) { float Same; const float4 Pic = Seen(W + Rf * (R.T + 0.01) - Eye, Same); if (Fu < 0.5) MovesThere(W + Rf * (R.T + 0.01) - Eye, Same, Moves); Sky = Same < 1.0 ? lerp(Shaded(R, W, Rf, 0.004), Pic.rgb, Same) : Pic.rgb; } else { Sky = SkySeen(Rf) * R.Tint; const float Nh = saturate(dot(Rf, Sun.xyz)); Sky += SunColor * pow(Nh, 900.0) * 30.0; } if (MoteNum.y > 0) { const float4 Gl = Through(W, Rf, R.T >= 0 ? R.T - 0.002 : 400.0, false); Sky = Sky * Gl.a + Gl.rgb; } } // the sun only where the way to it is free
+				C = float4(lerp(Sky, Refl, Fu), H.T * dot(Dir, View.ViewForward) * 100.0); Wet = 1;
+			}
+		}
+		if (bIn) { const float T = min(H.T > 0 ? H.T : Along, 600.0); const float3 K = exp(-WaterEats() * T * 0.55); const FHit Hu = Trace(Eye, float3(0, 0, 1), 0.002, 90.0, 2, false); const float De = max((Hu.T < 0 ? 0.0 : Hu.T) - Dir.z * min(T, 28.0) * 0.6, 0.0); /* how deep the water is that one looks through */ C.rgb = C.rgb * K + WaterGlow() * (1 - K) * 1.2 * (0.20 + 0.80 * exp(-De * 0.045)); }
+	}
+	[branch] if (MoteNum.y > 0) { const float4 Gl = Through(Eye, Dir, max(min(length(RelAt(Px, min(C.a, 1e6))) * 0.9998 - 0.0015, Set3.w > 0.5 ? 1200.0 : (MCGoes(RtRange, Px) + 0.4) / max(length(Dir.xy), 0.01)), 0.001), Set3.w > 0.5); bVeil = Gl.a < 0.75 && (C.a > 1.9e6 || IsSky(GBuf(Px))); if (bVeil && Set3.w < 0.5) C.rgb = lerp(C.rgb, SkyIn(Dir), exp(-max(Dir.z, 0.0) * 7.0)); /* the haze that the engine lays over the sky does not come here any more */ C.rgb = C.rgb * Gl.a + Gl.rgb; } // ice and glass in front of it all
+#endif
+#if MC_RAYS
+	[branch] if (Set7.y > 0.001 && Set3.w < 0.5) // mist that lies on low ground and on water; drifts with the wind
+	{
+		const float Len = min(C.a > 1.9e6 ? 220.0 : length(RelAt(Px, C.a)), 220.0), Lo = Set7.w - 5.0, Hi = Set7.w + 11.0; float Ta = 0.0, Tb = Len; if (abs(Dir.z) > 1e-4) { const float T0 = (Lo - Eye.z) / Dir.z, T1 = (Hi - Eye.z) / Dir.z; Ta = max(Ta, min(T0, T1)); Tb = min(Tb, max(T0, T1)); } else if (Eye.z < Lo || Eye.z > Hi) Tb = -1.0;
+		[branch] if (Tb > Ta)
+			{
+				float Sum = 0; const float Ro = InterleavedGradientNoise(P + 5.588238 * (float)((int)Set0.w & 7), 0); const float2 Mv = WorldBlocks(Eye).xy; for (int i = 0; i < 12; ++i) { const float T = lerp(Ta, Tb, (i + Ro) / 12.0); const float3 Q = Eye + Dir * T; Sum += MistAt(Q, Q.xy - Eye.xy + Mv) * smoothstep(2.0, 14.0, T); }
+				const float Tau = Sum / 12.0 * (Tb - Ta); C.rgb = lerp((Zenith * 0.55 + Horizon * 0.45) * 0.34, C.rgb, exp(-Tau)); // the sun in it comes with the shafts (AirCS): a ray or two for every pixel here made it grainy
+			}
+		}
+	#endif
+	#if MC_RAYS
+	[branch] if (Set9.y > 0.004 && Set3.w < 0.5)
+	{
+		const float Ln = min(length(RelAt(Px, min(C.a, 1e6))), 110.0), Ro = InterleavedGradientNoise(P + 5.588238 * (float)((int)Set0.w & 7), 0); const float3 Mv = WorldBlocks(Eye) - Eye; float Tau = 0; for (int i = 0; i < 9; ++i) { const float U = (i + Ro) / 9.0, T = Ln * U * U, W = 2.0 * U * Ln / 9.0; const float3 Q = Eye + Dir * T, Wq = Q + Mv; if (max(abs(Q.x - Eye.x), abs(Q.y - Eye.y)) > 60.0 || OpenAbove(Wq)) Tau += SandAt(Wq, Time) * W * smoothstep(0.2, 2.5, T) * lerp(1.0, 0.25, saturate((Wq.z - 78.0) / 45.0)); }
+		Tau *= Set9.y * 1.5; const float3 Lit = (Zenith * 0.45 + Horizon * 0.55) * 0.80 + SunColor * (0.05 + 0.16 * pow(saturate(dot(Dir, Sun.xyz)), 6.0)); C.rgb = lerp(float3(0.92, 0.66, 0.38) * Lit, C.rgb, exp(-Tau));
+	}
+	#endif
+	C.rgb += Air.rgb; if (bVeil) { C.a = 2400.0; Wet = 1; Moves = float4(2, 0, 0, 0); } Out[P] = float4(min(max(C.rgb, 0), 200.0) * View.PreExposure, C.a); Out2[P] = Wet > 0.5 ? Moves : 0;
+}
+
+// ---- the surface of water that is stirred: waves on a grid, a step of 1/60 s ----
+[numthreads(8, 8, 1)]
+void RippleCS(uint2 P : SV_DispatchThreadID) // r height, g the height before, b foam
+{
+	ResolvedView = ResolveView(); if (any(P >= 512u)) return; const int2 I = int2(P), Base = int2(floor(WorldBlocks(Eye).xy * 8.0)); int2 D = (I - Base) & 511; D -= select(D >= 256, 512, 0); if (any(abs(D) > 244)) { Out[P] = 0; return; } const float2 At = float2(Base + D) / 8.0 + 0.0625; const float4 C = Input.Load(int3(I, 0));
+	const float Lap = Input.Load(int3((I + int2(1, 0)) & 511, 0)).r + Input.Load(int3((I + int2(-1, 0)) & 511, 0)).r + Input.Load(int3((I + int2(0, 1)) & 511, 0)).r + Input.Load(int3((I + int2(0, -1)) & 511, 0)).r - 4.0 * C.r; float H = C.r + (C.r - C.g) * 0.986 + Lap * 0.16; H *= 0.997; float Foam = lerp(C.b, (Input.Load(int3((I + int2(1, 0)) & 511, 0)).b + Input.Load(int3((I + int2(-1, 0)) & 511, 0)).b + Input.Load(int3((I + int2(0, 1)) & 511, 0)).b + Input.Load(int3((I + int2(0, -1)) & 511, 0)).b) * 0.25, 0.035) * 0.9972; // half gone after four seconds
+	for (int k = 0; k < Num.z; ++k) { const float2 V = MCNearest(float3(At - Stir[k].xy, 0)).xy; const float Q = dot(V, V) / max(Stir[k].z * Stir[k].z, 1e-3); if (Q < 9.0) { H += Stir[k].w * (1.0 - Q) * exp(-Q); Foam += saturate((Stir[k].w - 0.026) * 22.0) * exp(-Q * 1.4) * 0.30; } } Out[P] = float4(clamp(H, -0.6, 0.6), C.r, min(Foam, 1.0), 0);
+}
+
+// ---- small things in the air: dust in the sun, fireflies, embers and ash, sparks of the End; puffs, sparks and bolts of the game; the glare of the sun ----
+// A piece: 0 place from the eye in blocks, size; 1 light (times its cover), cover; 2 way it is drawn out along, kind + seed. Kinds: 1 soft dot, 2 puff of smoke, 3 streak, 4 flake (a square), 5 ring, 6 glare, 7 its ghosts
+#if MC_RAYS
+float3 AirLight(float3 P, float Fwd) // light on something small and grey
+{
+	float3 L = AroundAt(0.0); if (MoteNum.w > 0) L += HeldAt(P, 0, 0, true) * 0.22; if (Set0.z > 0.5) { const float Up = Free(P, normalize(float3(0.21, 0.13, 1.0)), 0.0, 60.0).g; L += (Zenith * 0.6 + Horizon * 0.4) * 0.55 * Up; } if (max(SunColor.r, SunColor.b) > 0) L += SunColor * Free(P, Sun.xyz, 0.0, 200.0) * (0.16 + 0.30 * Fwd) / PI * 2.0;
+	const uint2 R = LampCell(P); for (uint k = 0; k < min(R.y, 10u); ++k) { float3 At; float Away; L += LampPower(LightList[R.x + k], P, 0, At, Away) * 0.22; } for (int f = 0; f < 2; ++f) if (Flash[f].w > 0) { const float Rg = FlashCol[f].w, Ln = length(Flash[f].xyz - P); L += FlashCol[f].rgb * 0.25 * (Rg > 0 ? Pow2(saturate(1.0 - Ln / Rg)) : 1.0); } return L;
+}
+[numthreads(64, 1, 1)]
+void MoteCS(uint Id : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); const uint Auto = (uint)MoteNum.x, All = Auto + (uint)Num.w + 6u; if (Id >= All) return; float4 A = 0, B = 0, C = 0; const float Time = View.GameTime; const float3 We = WorldBlocks(Eye);
+	if (Id >= Auto + (uint)Num.w) // the sun in the eye
+	{
+		const uint K = Id - Auto - (uint)Num.w; const float4 Cp = mul(float4(Sun.xyz * 100000.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); const float2 Sc = Cp.xy / max(Cp.w, 1e-3);
+		if (Set8.x > 0 && Cp.w > 0 && all(abs(Sc) < 1.25) && SkyS[0].z > -0.02 && Set2.w < 0.5) { Seed = 77u + (uint)Set0.w * 131u; float V = 0; for (int i = 0; i < 12; ++i) { const float R = sqrt(Rnd()) * 0.02, An = Rnd() * 6.283; V += Free(Eye, normalize(mul(float3(R * cos(An), R * sin(An), 1.0), GetTangentBasis(Sun.xyz))), 0.05, 400.0).g; } V *= V / 144.0 * Set8.x * (1.0 - SkyS[2].y) * saturate(1.25 - max(abs(Sc.x), abs(Sc.y))) * saturate(Set3.w > 0.5 ? 0.0 : 1.0); if (V > 0.003) { A = float4(Sc, K, 0); B = float4(SunColor * V, 0); C = float4(0, 0, 0, K ? 7 : 6); } }
+	}
+	else if (Id >= Auto) // from the game
+	{
+		const uint I = (Id - Auto) * 3; A = Puffs[I]; B = Puffs[I + 1]; C = Puffs[I + 2]; const int Kind = (int)C.w; if (Kind == 2) { const float3 P = A.xyz; A.xyz -= Eye; const float3 Lt = AirLight(P, pow(saturate(dot(normalize(A.xyz), Sun.xyz)), 4.0)); B.rgb = (B.rgb * Lt + lerp(float3(1.0, 0.30, 0.05), float3(1.0, 0.62, 0.25), saturate(C.y * 0.08)) * C.y) * B.a; } /* C.y: how hot it is inside */ else A.xyz -= Eye;
+	}
+	else if (Id >= 640u)
+	{
+		const int K = Id < 1440u ? 0 : Id < 2240u ? 1 : Id < 2264u ? 2 : 3; const float4 H = frac(float4(Id * 0.7548777, Id * 0.5698403, Id * 0.3819660, Id * 0.6180340) + 0.5 * MCHash(float2(Id, 9.1))); const float Pick = MCHash(float2(Id * 0.37, 4.4)); const bool bUnder = Set3.w > 0.5, bSky = Set2.w < 0.5;
+		[branch] if (K < 2)
+		{
+			const int St = (int)(BioStyle[K] + 0.5); const float3 Cl = Bio[K].rgb; [branch] if (St > 0 && Pick < Bio[K].a * (St == 8 ? 0.16 : St == 10 ? 0.45 : St == 7 ? 0.5 : 1.0) && (St == 7) == bUnder)
+			{
+				const float Box = St == 4 || St == 7 ? 13.0 : St == 8 ? 44.0 : St == 9 ? 36.0 : St == 3 ? 22.0 : St == 10 ? 16.0 : 20.0, Storm = 1.0 + 1.4 * Set1.x; const float3 Dr = (St == 1 ? float3(0.14, 0.06, 0.03 + 0.06 * H.w) : St == 2 ? float3(0.42, 0.17, -0.45 - 0.30 * H.w) : St == 3 ? float3(4.6 + 4.0 * H.w, 2.0, 0.0) : St == 4 ? float3(0.20, 0.10, -0.14) : St == 5 ? float3(0.06, 0.05, 0.05 * (H.w - 0.3)) : St == 7 ? float3(0.05, 0.03, 0.02) : St == 8 ? float3(0.30, 0.12, 0.0) : float3(0, 0, 0)) * Storm;
+				const float Tw = Time * (0.5 + H.w) + H.x * 40.0, Am = St == 1 ? 0.4 : St == 2 ? 0.7 : St == 3 ? 0.12 : St == 4 ? 0.2 : St == 5 ? 0.6 : St == 6 ? 0.9 : St == 10 ? 0.35 : 0.3; const float3 Curl = St == 10 ? float3(sin(Tw * 9.0) + sin(Tw * 5.3 + 1.0), cos(Tw * 7.7) + sin(Tw * 11.0), 0.7 * sin(Tw * 6.1)) : float3(sin(Tw * 1.3) + 0.5 * sin(Tw * 2.9 + 1.0), cos(Tw * 1.1) + 0.5 * sin(Tw * 3.3), 0.6 * sin(Tw * 0.9 + 2.0));
+				float3 Rel = (frac(H.xyz + (Dr * Time + Curl * Am - We) / Box) - 0.5) * Box; const float Ln = length(Rel), Fade = saturate((Box * 0.5 - Ln) / (Box * 0.15)) * saturate((Ln - (St == 8 ? 5.0 : 0.6)) * (St == 8 ? 0.3 : 1.5)); const float3 P = Eye + Rel; const bool bOpen = !bSky || OpenAbove(WorldBlocks(P)), bNeeds = St == 2 || St == 3 || St == 6 || St == 8 || St == 9 || St == 10;
+				[branch] if (Fade > 0.0 && (bOpen || !bNeeds))
+				{
+					const float SunV = (St == 1 || St == 4 || St == 9) && max(SunColor.r, SunColor.b) > 0 ? Free(P, Sun.xyz, 0.0, 200.0).g : 0.0; A = float4(Rel, 0);
+					if (St == 1) { const float3 Lg = bOpen && bSky ? SunColor * SunV * (0.35 + 0.5 * pow(saturate(dot(Rel / Ln, Sun.xyz)), 3.0)) + (Zenith + Horizon) * 0.10 : AirLight(P, 0) * 0.5; A.w = 0.011 + 0.011 * H.y; B.rgb = Cl * Lg * Fade * 1.6; C.w = 1; }
+					else if (St == 2) { A.w = 0.030 + 0.024 * H.y; B = float4(Cl * Cl * AirLight(P, 0) * (0.75 + 0.35 * sin(Tw * 5.0)) * 1.5, 1.0) * Fade * 0.95; C.w = 4; }
+					else if (St == 3) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 3.0, 1, false); if (G.T > 0.02) { const float Gust = smoothstep(0.35, 0.75, MCNoise(float2(Time * 0.22 + (We.x + Rel.x) * 0.03, (We.y + Rel.y) * 0.03))) + Set1.x; A.xyz.z -= G.T * 0.72; A.w = 0.009 + 0.008 * H.y; B = float4(Cl * AirLight(P, 0) * 1.3, 0.7) * Fade * min(Gust, 1.0) * 0.8; C = float4(normalize(Dr) * (0.10 + 0.14 * H.z), 3); } }
+					else if (St == 4) { const float Sp = pow(saturate(sin(Tw * 5.0 + H.y * 50.0)), 16.0); A.w = 0.013; B.rgb = Cl * (SunColor * SunV * 0.9 + (Zenith + Horizon) * 0.35 + (bSky ? 0.0 : 0.6)) * Sp * Fade * 3.0; C.w = 1; }
+					else if (St == 5) { A.w = 0.020 + 0.028 * H.y * H.y; B.rgb = Cl * Cl * (0.55 + 0.45 * sin(Tw * 1.6)) * Fade * 0.95; C.w = 1; }
+					else if (St == 6) { const float Night = saturate(1.0 - SkyS[0].w * 1.6) * (1.0 - Set1.y); const FHit G = Trace(P, float3(0, 0, -1), 0.0, 6.0, 3, false); if (Night > 0.02 && G.T > 0.15) { A.w = 0.045; B.rgb = Cl * pow(saturate(sin(Time * (0.9 + H.y) + H.z * 6.283)), 3.0) * Night * Fade * 2.2; C.w = 1; } }
+					else if (St == 7) { A.w = 0.006 + 0.007 * H.y; B.rgb = Cl * ((Zenith * 0.4 + SunColor * 0.07) * saturate(SkyS[0].w + 0.05) + 0.03) * (0.6 + 0.4 * sin(Tw)) * Fade; C.w = 1; }
+					else if (St == 8) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 5.0, 3, false); if (G.T > 0.0) { const float Al = 0.055 * Fade * saturate(1.0 - G.T / 5.0); A.xyz.z -= max(G.T - 0.7, 0.0); A.w = 1.1 + 1.3 * H.y; B = float4(Cl * AirLight(P, 0) * 1.1 * Al, Al); C = float4(Tw * 0.05, 0, 0, 2.0 + min(H.z, 0.98)); } }
+					else if (St == 9) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 14.0, 3, false); if (G.T > 0.0 && Trace(P, float3(0, 0, -1), 0.0, G.T + 0.02, 1, true).T < 0) { const float Sp = pow(saturate(sin(Tw * 4.0 + H.y * 50.0)), 10.0); A.xyz.z -= G.T - 0.03 - 0.35 * H.z * H.z * H.z; A.w = 0.016 + 0.012 * H.y; B.rgb = Cl * (SunColor * SunV * 0.8 + (Zenith + Horizon) * 0.35) * Sp * Fade * 2.2; C.w = 1; } }
+					else if (St == 10) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 3.0, 3, false); if (G.T > 0.3) { A.w = 0.011; B = float4(0.010, 0.009, 0.006, 0.85) * Fade; C.w = 4; } }
+					if (A.w > 0 && C.w < 1.5) A.w = max(A.w * 1.7, length(A.xyz) * 0.0055); else if (A.w > 0 && C.w == 4) A.w = max(A.w, length(A.xyz) * 0.0030); // a soft speck is bright only in its middle: smaller than a pixel it went out in DLSS
+				}
+			}
+		}
+		else if (K == 2) // birds: three flocks that circle over the land
+		{
+			const uint Fl = (Id - 2240u) / 8u, In = (Id - 2240u) % 8u; const float2 Cell = floor(We.xy / 220.0), Mid = (Cell + 0.5) * 220.0 + (float2(MCHash(Cell + Fl * 3.7), MCHash(Cell.yx + Fl * 5.1)) - 0.5) * 150.0; const float Dt2 = (Fl & 1) ? -1.0 : 1.0, Ra = 26.0 + 20.0 * MCHash(Cell + Fl * 9.3), An = Time * 0.16 * Dt2 + Fl * 2.1 - In * 0.045 * Dt2, Hi = 108.0 + 16.0 * Fl + 5.0 * sin(Time * 0.11 + Fl) + 1.2 * sin(Time * 0.9 + In * 1.7); const float Side = ((In & 1) ? 1.0 : -1.0) * ((In + 1) / 2) * 1.6;
+			const float3 Rel = float3(Mid + float2(cos(An), sin(An)) * (Ra + Side) - We.xy, Hi - We.z); const float Ln = length(Rel); if (Pick * 0.9 < BioStyle.z && Ln > 14.0 && Ln < 230.0) { A = float4(Rel, 0.42); const float Al = saturate((230.0 - Ln) / 70.0) * saturate((Ln - 14.0) / 12.0); B = float4((Zenith + Horizon) * 0.03 + 0.004, 1.0) * Al; const float Glide = smoothstep(0.35, 0.65, MCNoise(float2(Time * 0.35, Id * 1.7))); C.w = 8.0 + 0.98 * frac(lerp(0.22, frac(Time * 2.3 + H.x), Glide)); }
+		}
+		else // butterflies near the ground
+		{
+			const float Tw = Time * (0.35 + 0.25 * H.w) + H.x * 40.0; const float Box = 18.0; const float3 Rel = (frac(H.xyz + (float3(sin(Tw * 1.7) * 1.6 + sin(Tw * 0.6) * 2.4, cos(Tw * 1.3) * 1.6 + sin(Tw * 0.8 + 2.0) * 2.4, 0.35 * sin(Tw * 6.0)) - We) / Box) - 0.5) * Box; const float Ln = length(Rel), Fade = saturate((9.0 - Ln) / 2.0) * saturate((Ln - 0.8) * 2.0); const float3 P = Eye + Rel;
+			if (Pick < BioStyle.w && Fade > 0) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 2.6, 1, false); if (G.T > 0.35 && (!bSky || OpenAbove(WorldBlocks(P)))) { const float3 Pal[4] = { float3(1.0, 0.55, 0.10), float3(0.30, 0.55, 1.0), float3(1.0, 0.92, 0.45), float3(0.95, 0.95, 0.98) }; A = float4(Rel, 0.055 + 0.02 * H.y); B = float4(Pal[Id & 3u] * Pal[Id & 3u] * AirLight(P, 0) * 1.5, 1.0) * Fade; C.w = 9.0 + 0.98 * frac(Time * (5.0 + 2.0 * H.z) + H.x); } }
+		}
+	}
+	else
+	{
+		const float4 H = frac(float4(Id * 0.7548777, Id * 0.5698403, Id * 0.3819660, Id * 0.6180340) + 0.5 * MCHash(float2(Id, 3.7))); const int Dim = (int)(Set2.w + 0.5); float Box = 16.0; float3 Drift = 0; uint Sort = 0;
+		if (Dim == 0 && Id < 480u && (float)Id < 478.0 * Set9.y) { Sort = 6; Box = 15.0; Drift = float3(11.0 + 8.0 * H.w, 4.7 + 2.0 * H.y, -0.7 + 1.1 * H.x); } else if (Dim == 0) { if (Id < 480u) { Sort = 1; Box = 16.0; Drift = float3(0.10 + 0.08 * H.w, 0.04, -0.03 + 0.05 * H.x); } else if (Id < 640u) { Sort = 2; Box = 64.0; } } else if (Dim == 1) { Box = 32.0; if (Id < 420u) { Sort = 3; Drift = float3(0.25, 0.12, 0.55 + 0.9 * H.w); } else if (Id < 640u) { Sort = 4; Drift = float3(0.18, -0.10, -0.30 - 0.25 * H.w); } } else if (Id < 420u) { Sort = 5; Box = 32.0; Drift = float3(0.05, 0.08, 0.16 + 0.2 * H.w); }
+		if (Sort)
+		{
+			const float Tw = Time * (0.5 + H.w) + H.x * 40.0; const float3 Curl = float3(sin(Tw * 1.3) + 0.5 * sin(Tw * 2.9 + 1.0), cos(Tw * 1.1) + 0.5 * sin(Tw * 3.3), 0.6 * sin(Tw * 0.9 + 2.0)); const float3 Rel = (frac(H.xyz + (Drift * Time + Curl * (Sort == 1 ? 0.12 : Sort == 2 ? 0.9 : 0.35) - We) / Box) - 0.5) * Box; const float Ln = length(Rel), Fade = saturate((Box * 0.5 - Ln) / (Box * 0.15)) * saturate((Ln - 0.5) * 1.5); const float3 P = Eye + Rel;
+			if (Fade > 0)
+			{
+				A = float4(Rel, 0); if (Sort == 1 && Set7.z > 0 && max(SunColor.r, SunColor.b) > 0) { const float V = Free(P, Sun.xyz, 0.0, 200.0).g; if (V > 0.1) { const float Cs = saturate(dot(Rel / Ln, Sun.xyz)); A.w = 0.007 + 0.006 * H.w; B.rgb = SunColor * V * Fade * Set7.z * (0.9 + 1.6 * pow(Cs, 3.0)) * (0.5 + 0.5 * sin(Tw * 2.0)); C.w = 1; } }
+				else if (Sort == 6) { if (Set3.w < 0.5 && OpenAbove(WorldBlocks(P))) { A.w = 0.0045 + 0.0055 * H.y; B = float4(float3(0.90, 0.66, 0.40) * AirLight(P, 0) * 1.6, 1.0) * Fade * 0.75; C = float4(normalize(Drift) * (0.05 + 0.07 * H.z), 3); } }
+				else if (Sort == 2) { const float Night = saturate(1.0 - SkyS[0].w * 1.6) * (1.0 - Set1.y); const float Sw = Night > 0 ? MCLand(LandMap, We.xy + Rel.xy).a : 0; if (Sw * Night > 0.05 && H.w < 0.35 + 0.65 * Sw) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 6.0, 3, false); if (G.T > 0.15) { const float Bl = pow(saturate(sin(Time * (0.9 + H.y) + H.z * 6.283)), 3.0); A.w = 0.045; B.rgb = float3(0.75, 1.0, 0.22) * Bl * Night * Sw * Fade * 2.4; C.w = 1; } } }
+				else if (Sort == 3) { const bool bSoul = Horizon.b > Horizon.r * 1.2; const float Fl = 0.55 + 0.45 * sin(Tw * 7.0); A.w = 0.014 + 0.022 * H.y * H.y; B.rgb = (bSoul ? float3(0.12, 0.75, 1.0) : float3(1.0, 0.34, 0.06)) * Fl * Fade * 14.0 * saturate(H.w * 1.4); C = float4((Drift + 0.6 * Curl.yxz * float3(1, 1, 0.5)) * 0.045, 3); }
+				else if (Sort == 4) { A.w = 0.018 + 0.02 * H.y; B = float4(AirLight(P, 0) * float3(0.30, 0.28, 0.27), 1.0) * Fade * 0.85; C.w = 4; }
+				else { const float Fl = pow(0.5 + 0.5 * sin(Tw * 1.7), 2.0); A.w = 0.018 + 0.03 * H.y * H.y; B.rgb = lerp(float3(0.75, 0.25, 1.0), float3(0.25, 0.9, 0.8), step(0.8, H.w)) * Fl * Fade * 1.3; C.w = 1; }
+			}
+		}
+	}
+	MoteOut[Id * 3] = A; MoteOut[Id * 3 + 1] = B; MoteOut[Id * 3 + 2] = C;
+}
+#endif
+struct FMote { float4 Pos : SV_POSITION; float2 At : TEXCOORD0; nointerpolation float4 Light : TEXCOORD1; nointerpolation float4 More : TEXCOORD2; float Deep : TEXCOORD3; };
+FMote MoteVS(uint V : SV_VertexID, uint I : SV_InstanceID)
+{
+	const float2 Q[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) }; const float2 E = Q[V]; const float4 A = Motes[I * 3], B = Motes[I * 3 + 1], C = Motes[I * 3 + 2]; const int Kind = (int)C.w; FMote O = (FMote)0; O.At = E; O.Light = B; O.More = float4(Kind, frac(C.w), A.w, 0); O.Pos = float4(0, 0, -1, 1); if (Kind == 0) return O; const float Asp = ViewRect.z / ViewRect.w;
+	if (Kind == 6 || Kind == 7) { const float K = A.z; const float2 At = Kind == 6 ? A.xy : A.xy * lerp(0.55, -1.15, (K - 1.0) / 4.0); const float Sz = Kind == 6 ? 0.85 : 0.05 + 0.055 * frac(K * 0.618); O.Pos = float4(At + E * Sz * float2(1.0 / Asp, 1.0), 0.5, 1); O.More.w = K; return O; }
+	const float3 P = A.xyz * 100.0; float3 X = View.ViewRight, Y = View.ViewUp; float Sx = A.w * 100.0, Sy = Sx; if ((Kind == 3 || Kind == 10) && dot(C.xyz, C.xyz) > 1e-8) { const float Ln = length(C.xyz); Y = C.xyz / Ln; X = normalize(cross(Y, normalize(P)) + 1e-5); Sy += Ln * 100.0; } else if (Kind == 2) { const float An = frac(C.w) * 6.283 + C.x; X = View.ViewRight * cos(An) + View.ViewUp * sin(An); Y = View.ViewUp * cos(An) - View.ViewRight * sin(An); }
+	const float Dv = max(dot(P, View.ViewForward), 1.0), Px = Dv * 1.4 / ViewRect.w; float Dim = 1.0; if (Sx < Px && Kind != 2) { Dim = Kind == 3 ? Sx / Px : Pow2(Sx / Px); Sx = Px; Sy = max(Sy, Px); } O.Light *= Dim; /* never smaller than a pixel: fainter instead, or it would flicker */
+	O.Pos = mul(float4(P + View.TranslatedWorldCameraOrigin + X * E.x * Sx + Y * E.y * Sy, 1), View.TranslatedWorldToClip); O.Deep = O.Pos.w; return O;
+}
+void MotePS(FMote I, out float4 Color : SV_Target0)
+{
+	const int Kind = (int)(I.More.x + 0.5); const float R = length(I.At); float4 L = I.Light; float K = 0; if (Kind < 6 || Kind > 7) { const float Behind = Input.Load(int3(I.Pos.xy - ViewRect.xy, 0)).a, Soft = Kind == 2 ? I.More.z * 60.0 + 5.0 : 4.0; K = saturate((Behind - I.Deep) / Soft); if (K <= 0) discard; }
+	if (Kind == 1) K *= Pow2(saturate(1.0 - R)); else if (Kind == 2) { const float N = MCFbm(I.At * 2.1 + I.More.y * 91.0, 4) + 0.35 * MCNoise(I.At * 9.0 + I.More.y * 37.0); K *= smoothstep(0.0, 0.55, (1.0 - R) * 1.25 + N * 0.75 - 0.62) * saturate((I.Deep - 25.0) / 60.0); } else if (Kind == 3) { const float Ax = abs(I.At.x); K *= exp(-Ax * Ax * 14.0) * 0.6 + Pow2(saturate(1.0 - Ax)) * 0.3; K *= saturate((1.0 - abs(I.At.y)) * 6.0); } else if (Kind == 4) K *= all(abs(I.At) < 0.75) ? 1.0 : 0.0; else if (Kind == 5) K *= smoothstep(0.62, 0.93, R) * (1.0 - smoothstep(0.94, 1.0, R));
+	else if (Kind == 6) { const float An = atan2(I.At.y, I.At.x), Ray = pow(0.5 + 0.5 * cos(An * 6.0 + 0.4), 22.0) * 0.8 + pow(0.5 + 0.5 * cos(An * 9.0 + 2.0), 40.0) * 0.4; K = exp(-R * 6.0) * 0.10 + exp(-R * 24.0) * 1.1 + Ray * exp(-R * 6.0) * 0.16; K *= saturate((1.0 - R) * 4.0); }
+	else if (Kind == 7) { const float Rg = (1.0 - smoothstep(0.86, 1.0, R)) * (0.35 + 0.65 * smoothstep(0.45, 0.95, R)); K = Rg * 0.020; const float3 T[4] = { float3(1.0, 0.55, 0.25), float3(0.35, 0.9, 0.5), float3(0.4, 0.55, 1.0), float3(0.9, 0.45, 0.8) }; L.rgb *= T[(uint)I.More.w & 3]; }
+	else if (Kind == 8) { const float Ax = abs(I.At.x), Fy = sin(I.More.y * 6.2831853) * 0.62 * Ax - 0.18 * Ax * Ax; K *= abs(I.At.y - Fy) < 0.05 + 0.13 * (1.0 - Ax) && Ax < 0.98 ? 1.0 : 0.0; } // a bird: two wings that beat
+	else if (Kind == 9) { const float Wd = 0.16 + 0.80 * abs(cos(I.More.y * 6.2831853)); const float2 Q = float2(abs(I.At.x) / Wd, I.At.y); const float Up = length((Q - float2(0.48, 0.28)) * float2(1.0, 1.15)), Lo = length((Q - float2(0.40, -0.38)) * float2(1.15, 1.2)); const bool bBody = abs(I.At.x) < 0.07 && abs(I.At.y) < 0.55; K *= bBody || Up < 0.50 || Lo < 0.38 ? 1.0 : 0.0; L.rgb *= bBody || (Up > 0.40 && Lo > 0.30) ? 0.12 : 1.0; } // a butterfly
+	else if (Kind == 10) { const float Tt = I.At.y * 0.5 + 0.5, Ax = abs(I.At.x) / lerp(0.10, 1.0, Tt); K *= exp(-Ax * Ax * 3.2) * saturate((1.0 - abs(I.At.x)) * 5.0) * pow(saturate(1.0 - Tt), 1.4) * saturate(Tt * 30.0) * (0.35 + 0.65 * exp(-Tt * 3.0)); } // a ray of light: narrow and bright where it comes from
+	Color = float4(L.rgb * K * View.PreExposure, saturate(L.a * K));
+}
+
+// ---- into the picture ----
+void OutPS(float4 Pos : SV_POSITION, out float4 Color : SV_Target0, out float4 Model : SV_Target1)
+{
+	const int3 P = int3(Pos.xy - ViewRect.xy, 0); Color = float4(Input.Load(P).rgb, 0); Model = 0; // shading model 0: the engine's own lights pass over it
+}
+void MovedPS(float4 Pos : SV_POSITION, out float4 Moved : SV_Target0, out float4 Face : SV_Target1, out float4 Stuff : SV_Target2, out float4 Tone : SV_Target3)
+{
+	// what lies here is water now, not its ground: Ray Reconstruction wants to know that. The surface of the water stands still: without this it would move like its ground
+	Moved = 0; Face = float4(0.5, 0.5, 1.0, 0.0); Stuff = float4(0.0, 0.5, 0.10, 0.0); Tone = float4(0.02, 0.06, 0.08, 1.0); const float4 Wm = Input2.Load(int3(Pos.xy - ViewRect.xy, 0)); if (Wm.r <= 0.0) discard; if (Wm.r < 1.5) Moved = Wm;
+}
+// The depth of it, for the fog of the engine and all that comes later. A pass of its own: together with the colours the card never wrote it
+void DepthPS(float4 Pos : SV_POSITION, out float Depth : SV_DEPTH)
+{
+	const int3 P = int3(Pos.xy - ViewRect.xy, 0); if (Input2.Load(P).r <= 0.0) discard; Depth = ConvertToDeviceZ(Input.Load(P).a);
+}

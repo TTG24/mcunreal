@@ -1,0 +1,162 @@
+// MCModelVertexFactory.ush: mobs, dropped items, boats, particles and rain. A model's boxes lie on the card once; a frame only brings one matrix a part (MCModelGpu.h FMCGpuModelPart), and the corners are placed and
+// lit here as MCModel_Emit (Entity/MCModelDraw.cpp) does it on the processor. Quads made fresh every frame (gear, items, particles) come finished in a second buffer. The materials are the game's own.
+#include "/Engine/Private/VertexFactoryCommon.ush"
+#include "/MCTerrain/MCTerrain.ush"
+#define MC_LIT (!MATERIAL_SHADINGMODEL_UNLIT) // the realistic look (MCLit.h): real normals, no light of Java in the colour
+
+struct FMCModelVert { float3 P; uint N; float2 UV; uint Color; uint Light; };
+struct FMCModelPart { float4 X, Y, Z; uint Tint; uint Light; float Lift; uint Pad; };
+StructuredBuffer<FMCModelVert> ModelFixed;   // made once
+StructuredBuffer<FMCModelVert> ModelFresh;   // of this frame
+StructuredBuffer<FMCModelPart> ModelParts;
+#if MC_LIT
+StructuredBuffer<FMCModelPart> ModelBefore;  // the parts as they were in the last frame
+StructuredBuffer<float3> ModelFreshBefore;   // and the fresh vertices
+#endif
+StructuredBuffer<uint2> ModelQuads;          // first vertex (highest bit: fresh), part
+uint ModelFirstQuad;
+float3 ModelLight0; // the two lights of the level, Unreal's axes
+float3 ModelLight1;
+
+struct FVertexFactoryInput { uint VertexId : SV_VertexID; };
+struct FPositionOnlyVertexFactoryInput { uint VertexId : SV_VertexID; };
+struct FVertexFactoryIntermediates { float3 LocalPos; float2 UV, Light; float4 Color; float3 Normal, LightColor; float Mark; FSceneDataIntermediates SceneData; };
+struct FVertexFactoryInterpolantsVSToPS
+{
+#if NUM_TEX_COORD_INTERPOLATORS
+	float4 TexCoords[(NUM_TEX_COORD_INTERPOLATORS + 1) / 2] : TEXCOORD0;
+#endif
+#if INTERPOLATE_VERTEX_COLOR
+	float4 Color : COLOR0;
+#endif
+#if MC_LIT
+	nointerpolation float3 Normal : TANGENTTOWORLD2;
+#endif
+};
+
+FPrimitiveSceneData GetPrimitiveData(FVertexFactoryIntermediates I) { return I.SceneData.Primitive; }
+
+float4 MCBytes(uint C) { return float4(C & 0xff, (C >> 8) & 0xff, (C >> 16) & 0xff, C >> 24) / 255.0; }
+float3 MCPlace(FMCModelPart M, float3 P) { const float4 V = float4(P, 1); return float3(dot(M.X, V), dot(M.Y, V), dot(M.Z, V)); }
+
+FVertexFactoryIntermediates MCModelFetch(uint VertexId)
+{
+	FVertexFactoryIntermediates I = (FVertexFactoryIntermediates)0;
+	const uint2 Q = ModelQuads[ModelFirstQuad + (VertexId >> 2)]; const uint Corner = VertexId & 3, First = Q.x & 0x7fffffff;
+	if (Q.x >> 31) { const FMCModelVert V = ModelFresh[First + Corner]; I.LocalPos = V.P; I.UV = V.UV; I.Color = MCBytes(V.Color); I.Light = float2(V.Light & 0xff, (V.Light >> 8) & 0xff);
+#if MC_LIT
+		const float3 A0 = ModelFresh[First].P; I.Normal = normalize(cross(ModelFresh[First + 2].P - A0, ModelFresh[First + 1].P - A0) + float3(0, 0, 1e-9)); I.LightColor = MCLightColor((V.Light >> 16) & 127); I.Mark = V.Light >> 24 & 1 ? 2.0 : V.Light >> 23 & 1 ? 1.0 : 0.0; if (I.Mark == 1.0) I.Normal = float3(0, 0, 1); /* particles turn to the eye: their light must not turn with them, so they are lit like the ground they fly over */
+#endif
+		return I; }
+	const FMCModelVert V = ModelFixed[First + Corner]; const FMCModelPart M = ModelParts[Q.y];
+	const float3 A = float3(M.X.x, M.Y.x, M.Z.x), B = float3(M.X.y, M.Y.y, M.Z.y), C = float3(M.X.z, M.Y.z, M.Z.z), Nm = float3(int3(V.N << 24, V.N << 16, V.N << 8) >> 24) / 127.0;
+	const float3 N = normalize((cross(B, C) * Nm.x + cross(C, A) * Nm.y + cross(A, B) * Nm.z) * (dot(A, cross(B, C)) < 0 ? -1.0 : 1.0)); // inverse transpose, FMCPose::Normal
+	I.LocalPos = MCPlace(M, V.P);
+	if (M.Lift != 0) // a layer over the skin: the whole box grows, by its corners as well
+	{
+		const float3 P0 = MCPlace(M, ModelFixed[First].P), E1 = normalize(MCPlace(M, ModelFixed[First + 1].P) - P0), E2 = normalize(MCPlace(M, ModelFixed[First + 3].P) - P0);
+		I.LocalPos += (N + (Corner == 1 || Corner == 2 ? E1 : -E1) + (Corner >= 2 ? E2 : -E2)) * M.Lift;
+	}
+	const float4 Tint = MCBytes(M.Tint); const float Li = min(1.0, (max(0.0, dot(ModelLight0, N)) + max(0.0, dot(ModelLight1, N))) * 0.6 + 0.4);
+	I.Color = float4(floor(Tint.rgb * 255.0 * Li + 0.5) / 255.0, Tint.a); I.UV = V.UV; I.Light = float2(M.Light & 0xff, (M.Light >> 8) & 0xff);
+#if MC_LIT
+	I.Color = Tint; I.Normal = N; I.LightColor = MCLightColor(M.Pad & 127); { const uint Fu = M.Pad >> 16 & 255; if (Fu) I.Mark = 8.0 + (Fu & 15) / (float)max(Fu >> 4, 1u); } // a layer of fur (MCGpuModels.cpp Part)
+#endif
+	return I;
+}
+
+float3 MCModelBeforePos(uint VertexId, float3 Now) // for the velocity; layers over the skin (Lift) count as moving along
+{
+#if MC_LIT
+	const uint2 Q = ModelQuads[ModelFirstQuad + (VertexId >> 2)]; if (!(Q.x >> 31)) { const float3 P = ModelFixed[(Q.x & 0x7fffffff) + (VertexId & 3)].P; return Now + MCPlace(ModelBefore[Q.y], P) - MCPlace(ModelParts[Q.y], P); } return ModelFreshBefore[(Q.x & 0x7fffffff) + (VertexId & 3)];
+#else
+	return Now;
+#endif
+}
+FVertexFactoryIntermediates GetVertexFactoryIntermediates(FVertexFactoryInput Input) { FVertexFactoryIntermediates I = MCModelFetch(Input.VertexId); I.SceneData = VF_GPUSCENE_GET_INTERMEDIATES(Input); return I; }
+float3 VertexFactoryGetInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return I.LocalPos; }
+float3 VertexFactoryGetPreviousInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return I.LocalPos; }
+
+float3x3 MCModelBasis(float3 N) { const float3 T = abs(N.z) > 0.7 ? normalize(cross(float3(0, 1, 0), N)) : normalize(cross(float3(0, 0, 1), N)); return float3x3(T, cross(N, T), N); }
+
+FMaterialVertexParameters GetMaterialVertexParameters(FVertexFactoryInput Input, FVertexFactoryIntermediates I, float3 WorldPosition, half3x3 TangentToLocal, bool bIsPreviousFrame = false)
+{
+	FMaterialVertexParameters Result = MakeInitializedMaterialVertexParameters();
+	Result.SceneData = I.SceneData;
+	Result.WorldPosition = WorldPosition;
+	Result.PositionInstanceSpace = Result.PositionPrimitiveSpace = I.LocalPos;
+#if MC_LIT
+	Result.TangentToWorld = MCModelBasis(I.Normal);
+#else
+	Result.TangentToWorld = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+#endif
+	Result.PreSkinnedPosition = I.LocalPos;
+	Result.PreSkinnedNormal = float3(0, 0, 1);
+	Result.VertexColor = I.Color;
+#if NUM_MATERIAL_TEXCOORDS_VERTEX
+	UNROLL for (int c = 0; c < NUM_MATERIAL_TEXCOORDS_VERTEX; c++) Result.TexCoords[c] = c == 0 ? I.UV : c == 1 ? I.Light : c == 2 ? I.LightColor.rg : c == 3 ? float2(I.Mark, I.LightColor.b) : float2(0, 0);
+#endif
+	Result.LWCData = MakeMaterialLWCData(Result);
+	return Result;
+}
+
+uint GetPrimitiveId(FVertexFactoryInterpolantsVSToPS Interpolants) { return 0; }
+uint VertexFactoryGetPrimitiveId(FVertexFactoryInterpolantsVSToPS Interpolants) { return 0; }
+float4 VertexFactoryGetWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return TransformLocalToTranslatedWorld(I.LocalPos, GetPrimitiveData(I).LocalToWorld); }
+float4 VertexFactoryGetWorldPosition(FPositionOnlyVertexFactoryInput Input) { return TransformLocalToTranslatedWorld(MCModelFetch(Input.VertexId).LocalPos, GetPrimitiveDataFromUniformBuffer().LocalToWorld); }
+float4 VertexFactoryGetRasterizedWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I, float4 InWorldPosition) { return InWorldPosition; }
+float3 VertexFactoryGetPositionForVertexLighting(FVertexFactoryInput Input, FVertexFactoryIntermediates I, float3 TranslatedWorldPosition) { return TranslatedWorldPosition; }
+float4 VertexFactoryGetPreviousWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return DFTransformLocalToTranslatedWorld(MCModelBeforePos(Input.VertexId, I.LocalPos), GetPrimitiveData(I).PreviousLocalToWorld, ResolvedView.PrevPreViewTranslation); }
+#if MC_LIT
+float3 VertexFactoryGetWorldNormal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return I.Normal; }
+float3 VertexFactoryGetWorldNormal(FPositionOnlyVertexFactoryInput Input) { return MCModelFetch(Input.VertexId).Normal; }
+half3x3 VertexFactoryGetTangentToLocal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return MCModelBasis(I.Normal); }
+#else
+float3 VertexFactoryGetWorldNormal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return float3(0, 0, 1); } // unlit
+float3 VertexFactoryGetWorldNormal(FPositionOnlyVertexFactoryInput Input) { return float3(0, 0, 1); }
+half3x3 VertexFactoryGetTangentToLocal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return half3x3(1, 0, 0, 0, 1, 0, 0, 0, 1); }
+#endif
+float4 VertexFactoryGetTranslatedPrimitiveVolumeBounds(FVertexFactoryInterpolantsVSToPS Interpolants) { FPrimitiveSceneData P = GetPrimitiveData(0); return float4(DFFastToTranslatedWorld(P.ObjectWorldPosition, ResolvedView.PreViewTranslation), P.ObjectRadius); }
+
+#if NUM_TEX_COORD_INTERPOLATORS
+void SetUV(inout FVertexFactoryInterpolantsVSToPS I, uint Index, float2 V) { FLATTEN if (Index % 2) I.TexCoords[Index / 2].zw = V; else I.TexCoords[Index / 2].xy = V; }
+float2 GetUV(FVertexFactoryInterpolantsVSToPS I, uint Index) { const float4 V = I.TexCoords[Index / 2]; return Index % 2 ? V.zw : V.xy; }
+#endif
+
+FVertexFactoryInterpolantsVSToPS VertexFactoryGetInterpolantsVSToPS(FVertexFactoryInput Input, FVertexFactoryIntermediates I, FMaterialVertexParameters VertexParameters)
+{
+	FVertexFactoryInterpolantsVSToPS Out = (FVertexFactoryInterpolantsVSToPS)0;
+#if NUM_TEX_COORD_INTERPOLATORS
+	float2 Custom[NUM_TEX_COORD_INTERPOLATORS];
+	GetMaterialCustomizedUVs(VertexParameters, Custom);
+	GetCustomInterpolators(VertexParameters, Custom);
+	UNROLL for (int c = 0; c < NUM_TEX_COORD_INTERPOLATORS; c++) SetUV(Out, c, Custom[c]);
+#endif
+#if INTERPOLATE_VERTEX_COLOR
+	Out.Color = I.Color;
+#endif
+#if MC_LIT
+	Out.Normal = I.Normal;
+#endif
+	return Out;
+}
+
+FMaterialPixelParameters GetMaterialPixelParameters(FVertexFactoryInterpolantsVSToPS I, float4 SvPosition)
+{
+	FMaterialPixelParameters Result = MakeInitializedMaterialPixelParameters();
+#if NUM_TEX_COORD_INTERPOLATORS
+	UNROLL for (uint c = 0; c < NUM_TEX_COORD_INTERPOLATORS; c++) Result.TexCoords[c] = GetUV(I, c);
+#endif
+#if INTERPOLATE_VERTEX_COLOR
+	Result.VertexColor = I.Color;
+#endif
+#if MC_LIT
+	Result.TangentToWorld = MCModelBasis(I.Normal);
+	Result.UnMirrored = 1;
+#endif
+	Result.TwoSidedSign = 1;
+	Result.PrimitiveId = 0;
+	return Result;
+}
+
+#include "/Engine/Private/VertexFactoryDefaultInterface.ush"

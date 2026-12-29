@@ -1,0 +1,76 @@
+// MCTerrainCull.usf: which clusters of the terrain are drawn this frame. One thread a cluster; the list and the count go straight into an indirect draw, the processor never sees them.
+#include "/Engine/Private/Common.ush"
+#include "/MCTerrain/MCTerrain.ush"
+
+StructuredBuffer<uint4> Clusters;       // two entries a cluster
+RWStructuredBuffer<uint> RWVisible;
+RWBuffer<uint> RWArgs;                  // indices per instance, instances, first index, base vertex, first instance
+uint NumClusters; // one declaration a line: the engine's parser of shader parameters needs it
+uint MaxVisible;
+uint bOcclusion;
+uint Kinds;                             // 0 everything (solid blocks), 1 water only, 2 glass and ice only, 3 both: for columns of MCTerrainGpu_PackClear
+float3 CameraBlocks;                    // Minecraft axes, from the origin of the terrain
+int3 OriginSection;                     // the terrain is stored from here, so that far coordinates stay exact
+float4 Planes[16];                      // left, right, bottom, top, near (the rest is not looked at), or up to 16 of those of a shadow cascade: xyz the way in, w the distance; blocks from the camera
+uint bShadow;                           // a shadow cascade: faces that look away from the light are left out, not those that look away from the camera
+float3 LightDir;                        // the way the light goes
+float DrawDistance;                     // blocks, seen from above
+Texture2D<float> Hzb;
+float4x4 PrevToClip;
+float2 HzbSize;
+float3 PrevCamera;
+
+[numthreads(1, 1, 1)]
+void InitCS() { RWArgs[0] = MC_QUADS_PER_CLUSTER * 6; RWArgs[1] = 0; RWArgs[2] = 0; RWArgs[3] = 0; RWArgs[4] = 0; }
+
+bool Hidden(float3 Lo, float3 Hi) // against the depth of the last frame: only what lies behind it everywhere is hidden (depth is reversed: far = 0)
+{
+	float2 Mn = 1, Mx = 0; float Near = 0; // Near: the nearest corner
+	for (uint i = 0; i < 8; ++i)
+	{
+		const float3 P = float3(i & 1 ? Hi.x : Lo.x, i & 2 ? Hi.y : Lo.y, i & 4 ? Hi.z : Lo.z) - PrevCamera;
+		const float4 C = mul(float4(P.x, P.z, P.y, 1), PrevToClip); // Unreal's axes
+		if (C.w <= 0.05) return false; // reaches behind the camera
+		const float2 S = float2(C.x, -C.y) / C.w * 0.5 + 0.5; Mn = min(Mn, S); Mx = max(Mx, S); Near = max(Near, C.z / C.w);
+	}
+	if (any(Mx <= 0) || any(Mn >= 1)) return false; // was not in the picture: nothing is known
+	Mn = saturate(Mn); Mx = saturate(Mx); const float2 Px = (Mx - Mn) * HzbSize; const float Lod = ceil(log2(max(max(Px.x, Px.y), 1.0))); // then the box covers at most 2 x 2 texels
+	const int2 Size = max(int2(HzbSize) >> int(Lod), 1); const int2 A = min(int2(Mn * Size), Size - 1), B = min(int2(Mx * Size), Size - 1);
+	const float4 D = float4(Hzb.Load(int3(A, Lod)), Hzb.Load(int3(B.x, A.y, Lod)), Hzb.Load(int3(A.x, B.y, Lod)), Hzb.Load(int3(B, Lod)));
+	return Near < min(min(D.x, D.y), min(D.z, D.w));
+}
+
+bool Seen(FMCCluster C)
+{
+	const float3 Corner = float3((C.Section - OriginSection) * 16), Lo = Corner + C.BoxMin, Hi = Corner + C.BoxMax, Cam = CameraBlocks;
+	// faces that all look away; the box of a cluster that looks one way is flat along that way or spans several layers: the far side decides
+	if (bShadow) { const uint Ax = C.Facing >> 1; if (C.Facing < 6 && (Ax == 0 ? LightDir.x : Ax == 1 ? LightDir.y : LightDir.z) * (C.Facing & 1 ? 1.0 : -1.0) >= 0) return false; }
+	else if (C.Facing == 0 && Cam.x > Hi.x || C.Facing == 1 && Cam.x < Lo.x || C.Facing == 2 && Cam.y > Hi.y || C.Facing == 3 && Cam.y < Lo.y || C.Facing == 4 && Cam.z > Hi.z || C.Facing == 5 && Cam.z < Lo.z) return false;
+	const float2 Away = max(max(Lo.xz - Cam.xz, Cam.xz - Hi.xz), 0); if (dot(Away, Away) > DrawDistance * DrawDistance) return false;
+	const float3 Mid = (Lo + Hi) * 0.5 - Cam, Half = (Hi - Lo) * 0.5;
+	for (uint p = 0; p < 5; ++p) if (dot(Planes[p].xyz, Mid) + Planes[p].w + dot(abs(Planes[p].xyz), Half) < 0) return false;
+	if (bShadow) for (uint q = 5; q < 16; ++q) if (dot(Planes[q].xyz, Mid) + Planes[q].w + dot(abs(Planes[q].xyz), Half) < 0) return false;
+	return !(bOcclusion && Hidden(Lo - 0.5, Hi + 0.5)); // half a block of room for the way the camera made since that picture
+}
+
+#if !MC_SORT
+[numthreads(64, 1, 1)]
+void CullCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumClusters) return; const uint4 A = Clusters[Id * 2]; if ((A.w & 0xff) == 0) return; // a free place
+	if (Kinds && ((A.w >> 16 & 1) || ((A.w >> 21) & 3 & Kinds) == 0)) return; // an order, or not what this component draws
+	if (!Seen(MCUnpackCluster(A, Clusters[Id * 2 + 1]))) return; uint At; InterlockedAdd(RWArgs[1], 1, At); if (At < MaxVisible) RWVisible[At] = Id;
+}
+
+RWStructuredBuffer<uint4> RWClusters; // a column that was copied into another memory block: its clusters point to their vertices there
+uint RebaseFirst;
+uint RebaseCount;
+uint RebaseDelta;
+[numthreads(64, 1, 1)]
+void RebaseCS(uint Id : SV_DispatchThreadID) { if (Id < RebaseCount) RWClusters[(RebaseFirst + Id) * 2].z += RebaseDelta; }
+
+RWBuffer<uint> RWClampArgs;
+[numthreads(1, 1, 1)]
+void ClampCS() { RWClampArgs[1] = min(RWClampArgs[1], MaxVisible); }
+
+#endif

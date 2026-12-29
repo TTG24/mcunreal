@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>MCUnrealLauncher</AssemblyName>
+    <RootNamespace>MCUnrealLauncher</RootNamespace>
+    <StartupObject>MCUnrealLauncher.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>MCUnreal Launcher</Product>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <NuGetAudit>false</NuGetAudit>
+    <DefineConstants Condition="'$(McTest)' == '1'">$(DefineConstants);MCTEST</DefineConstants>
+    <TieredPGO>false</TieredPGO>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../bridge/mcunreal-bridge.jar" LogicalName="bridge.jar"/>
+    <EmbeddedResource Include="../bridge/icon.png" LogicalName="icon.png"/>
+    <EmbeddedResource Include="../setup/needed_files.txt" LogicalName="needed_files.txt"/>
+  </ItemGroup>
+</Project>

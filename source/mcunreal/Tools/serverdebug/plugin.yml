@@ -1,0 +1,5 @@
+name: MCUnrealDebug
+version: "1"
+main: mcunreal.DebugPlugin
+api-version: "26.4"
+description: F3 values for MCUnreal

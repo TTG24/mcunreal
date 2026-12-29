@@ -1,0 +1,6 @@
+#!/bin/bash
+# launcher.sh: the launcher as one file that needs nothing installed (.NET 10 is inside). Result: dev/release/assets/MCUnreal-Setup.exe
+cd /g/minecraftunreal/launcher; export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1; mkdir -p ../dev/release/assets; rm -rf ../dev/release/pubsrc; mkdir -p ../dev/release/pubsrc; cp -r src bridge setup ../dev/release/pubsrc/; rm -rf ../dev/release/pubsrc/src/obj ../dev/release/pubsrc/src/NuGet.config; cd ../dev/release
+"/c/Program Files/dotnet/dotnet.exe" publish pubsrc/src/MCUnrealLauncher.csproj -c Release -r win-x64 --self-contained true --configfile nuget.config -o one -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true ${MCTEST:+-p:McTest=1} -p:DebugType=none -p:PathMap="G:\\minecraftunreal\\dev\\release\\pubsrc=/mcunreal" -v quiet -clp:"ErrorsOnly;Summary" 2>&1 | grep -E "error|Warn|Error" | sort -u | head
+if [ -n "$MCTEST" ]; then mkdir -p testone; cp one/MCUnrealLauncher.exe testone/MCUnreal-Setup.exe; exit; fi # MCTEST=1: the same with the stand-in for Mojang allowed, only for launcher/tests/full_home.py
+cp one/MCUnrealLauncher.exe assets/MCUnreal-Setup.exe; ls -la one assets | awk '{print $5,$9}'

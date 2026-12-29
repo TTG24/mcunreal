@@ -1,0 +1,50 @@
+// MCTerrainSort.usf: what one looks through, from far to near, in one list for all memory blocks. The faces of a section already lie in the right order (MCTerrain.ush, "orders"); here only the sections are put in order, by how
+// many sections they are away along the three axes together. That is a right order for a grid, and a small whole number, so counting is enough: how many clusters have each number, where each number begins, then every cluster to its place.
+#define MC_SORT 1
+#include "/MCTerrain/MCTerrainCull.usf"
+#define MC_SORT_KEYS (768 * 256)
+
+RWStructuredBuffer<uint> RWCount;  // for each key first how many, then the next free place
+RWStructuredBuffer<uint> RWSum;    // for each 256 keys: where they begin; behind that how many
+RWStructuredBuffer<uint2> RWFound; // cluster and memory block, key
+RWBuffer<uint> RWGroups;           // dispatch arguments, then the number found
+uint PoolBits;
+int3 CameraCell;                   // the block the eye is in, from the origin of the terrain
+
+[numthreads(64, 1, 1)]
+void ClearCS(uint Id : SV_DispatchThreadID) { if (Id < MC_SORT_KEYS) RWCount[Id] = 0; if (Id < 4) RWGroups[Id] = 0; }
+
+[numthreads(64, 1, 1)]
+void FindCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= NumClusters) return; const uint4 A = Clusters[Id * 2]; if ((A.w & 0xff) == 0) return; const uint Flags = A.w >> 16; if (((Flags >> 5) & 3 & Kinds) == 0) return; const uint4 B = Clusters[Id * 2 + 1]; const FMCCluster C = MCUnpackCluster(A, B);
+	if (Flags & 1) { const int3 L = CameraCell - (C.Section - OriginSection) * 16; const bool3 Low = bool3(Flags & 2, Flags & 4, Flags & 8); if (any(select(Low, L <= 0, L > 15))) return; } // an order for blocks on the lower (or not lower) side of the eye: are there any here?
+	else if (Flags & 16) return; // its section has orders
+	if (!Seen(C)) return;
+	const int3 Away = abs((C.Section - OriginSection) - (CameraCell >> 4)); const uint D = min(uint(Away.x + Away.y + Away.z), 511); // the farthest first; near sections have room for more clusters in order
+	const uint Key = D >= 32 ? (511 - D) * 256 + min(B.w, 255) : 480 * 256 + (31 - D) * 2048 + min(B.w, 2047);
+	uint At; InterlockedAdd(RWGroups[3], 1, At); if (At >= MaxVisible) return; RWFound[At] = uint2(PoolBits | Id, Key); uint X; InterlockedAdd(RWCount[Key], 1, X);
+}
+
+groupshared uint GSum; groupshared uint GCount[256];
+[numthreads(256, 1, 1)]
+void SumCS(uint3 G : SV_GroupID, uint I : SV_GroupIndex)
+{
+	if (I == 0) GSum = 0; GroupMemoryBarrierWithGroupSync(); const uint N = RWCount[G.x * 256 + I]; uint X; if (N) InterlockedAdd(GSum, N, X); GroupMemoryBarrierWithGroupSync(); if (I == 0) RWSum[768 + G.x] = GSum;
+}
+[numthreads(1, 1, 1)]
+void RunCS()
+{
+	uint S = 0; for (uint i = 0; i < 768; ++i) { RWSum[i] = S; S += RWSum[768 + i]; }
+	const uint N = min(RWGroups[3], MaxVisible); RWGroups[0] = (N + 63) / 64; RWGroups[1] = 1; RWGroups[2] = 1; RWGroups[3] = N; RWArgs[0] = MC_QUADS_PER_CLUSTER * 6; RWArgs[1] = N; RWArgs[2] = 0; RWArgs[3] = 0; RWArgs[4] = 0;
+}
+[numthreads(256, 1, 1)]
+void PlacesCS(uint3 G : SV_GroupID, uint I : SV_GroupIndex)
+{
+	GCount[I] = RWCount[G.x * 256 + I]; GroupMemoryBarrierWithGroupSync(); if (RWSum[768 + G.x] == 0) return; uint S = RWSum[G.x]; for (uint i = 0; i < I; ++i) S += GCount[i]; RWCount[G.x * 256 + I] = S;
+}
+[numthreads(64, 1, 1)]
+void PutCS(uint Id : SV_DispatchThreadID)
+{
+	if (Id >= RWArgs[1]) return; const uint2 F = RWFound[Id]; uint At; InterlockedAdd(RWCount[F.y], 1, At); if (At < MaxVisible) RWVisible[At] = F.x;
+}

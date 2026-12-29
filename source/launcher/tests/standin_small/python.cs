@@ -1,0 +1,4 @@
+// Stands in for python.exe with setup.bin: makes two small files in place of Minecraft's.
+using System; using System.IO;
+static class P { static void Main(string[] a) { Func<string, string> v = n => a[Array.IndexOf(a, n) + 1]; string o = v("--out"), c = Path.Combine(o, "Content", "MCUnreal", "Data"); if (!File.Exists(v("--java")) || !File.Exists(Path.Combine(v("--own"), "mcownserver.jar"))) { Console.Error.WriteLine("no java or no own files"); Environment.Exit(1); }
+ Directory.CreateDirectory(c); Console.WriteLine("{\"step\":\"a\",\"words\":\"Building the blocks\",\"done\":0,\"of\":1}"); System.Threading.Thread.Sleep(600); File.WriteAllText(Path.Combine(c, "made.bin"), DateTime.UtcNow.Ticks.ToString()); File.WriteAllText(Path.Combine(o, "report.json"), "{\"complete\":true,\"missing\":[],\"failed\":[]}"); } }

@@ -1,0 +1,24 @@
+// MCTerrainHzb.usf: the farthest depth of ever larger squares of the picture, for the next frame's test of what is hidden (depth is reversed: the farthest is the smallest).
+#include "/Engine/Private/Common.ush"
+
+Texture2D SceneDepth;     // of the whole target
+int4 SourceRect;          // the view in it: left, top, width, height
+Texture2D<float> Parent;
+RWTexture2D<float> Out;
+int2 OutSize;
+
+[numthreads(8, 8, 1)]
+void FirstCS(int2 P : SV_DispatchThreadID) // level 0: every texel covers at most 3 x 3 pixels, all of them are looked at
+{
+	if (any(P >= OutSize)) return;
+	const int2 Lo = P * SourceRect.zw / OutSize, Hi = min(((P + 1) * SourceRect.zw + OutSize - 1) / OutSize, SourceRect.zw); float D = 1;
+	for (int y = Lo.y; y < Hi.y; ++y) for (int x = Lo.x; x < Hi.x; ++x) D = min(D, SceneDepth.Load(int3(SourceRect.xy + int2(x, y), 0)).r);
+	Out[P] = D;
+}
+
+[numthreads(8, 8, 1)]
+void NextCS(int2 P : SV_DispatchThreadID)
+{
+	if (any(P >= OutSize)) return; const int2 S = P * 2;
+	Out[P] = min(min(Parent.Load(int3(S, 0)), Parent.Load(int3(S + int2(1, 0), 0))), min(Parent.Load(int3(S + int2(0, 1), 0)), Parent.Load(int3(S + 1, 0))));
+}

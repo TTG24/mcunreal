@@ -1,0 +1,12 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+Content/
+Plugins/
+__pycache__/
+bin/
+obj/
+*.jar
+*.dat
+*.log

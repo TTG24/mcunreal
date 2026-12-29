@@ -1,0 +1,187 @@
+// MCLit.ush: what the materials of the realistic look compute (built in MCLit.cpp). Same inputs as the unlit terrain material: UV, light 0..240 (block, sky), vertex colour = tint x face shade x smooth light.
+#pragma once
+
+float  MCHash(float2 P) { P = frac(P * float2(0.1031, 0.1030)); P += dot(P, P.yx + 33.33); return frac((P.x + P.y) * P.x); }
+float  MCNoise(float2 P) { const float2 I = floor(P), F = frac(P), U = F * F * (3 - 2 * F); return lerp(lerp(MCHash(I), MCHash(I + float2(1, 0)), U.x), lerp(MCHash(I + float2(0, 1)), MCHash(I + 1), U.x), U.y); }
+float  MCFbm(float2 P, int N) { float S = 0, A = 0.5; for (int i = 0; i < N; ++i) { S += A * MCNoise(P); P = mul(float2x2(1.6, 1.2, -1.2, 1.6), P) + 17.3; A *= 0.5; } return S; }
+// How much a pixel of an ore is the ore itself, not the rock round it. Colourful pixels are, but netherrack is red too: a red one has to be bright (redstone). And what is nearly white on dark rock is quartz
+float MCOreGlow(float3 C) { const float Hi = max(C.r, max(C.g, C.b)), Lo = min(C.r, min(C.g, C.b)), Red = saturate(1.0 - abs(C.g - C.b) * 9.0) * step(C.g, C.r); return max(smoothstep(0.14, 0.34, Hi - Lo) * lerp(1.0, smoothstep(0.60, 0.74, Hi), Red), smoothstep(0.70, 0.84, Hi) * smoothstep(0.22, 0.12, Hi - Lo) * 0.45); }
+float3 MCBlocks(float3 CameraRelative) { return DFFmodDemote(ResolvedView.WorldCameraOrigin, 409600.0) * 0.01 + CameraRelative * 0.01; } // place in blocks, repeats every 4096
+float  MCCurve(float L) { return L / (4.0 - 3.0 * L); } // LightTexture.getBrightness, L 0..1
+
+// how much light the block light of level L (0..1) gives
+float3 MCBlockLight(float L, float3 Hue) { const float B = MCCurve(L); return Hue * (B * 0.75 + B * B * B * 0.85); }
+
+// rings of falling drops on a wet surface or on water: slope of the surface
+float2 MCRipples(float2 P, float Time, float Amount)
+{
+	float2 Sum = 0;
+	for (int k = 0; k < 2; ++k)
+	{
+		const float2 Q = P * (1.6 + k * 0.7) + k * 7.7, I = floor(Q), F = frac(Q) - 0.5; const float H = MCHash(I + k * 31.0), T = frac(Time * 1.3 + H * 7.0); const float2 D = F - (float2(MCHash(I + 3.1), MCHash(I + 9.7)) - 0.5) * 0.4; const float R = length(D);
+		Sum += D / max(R, 1e-3) * sin(38.0 * (R - T * 0.45)) * exp(-70.0 * (R - T * 0.45) * (R - T * 0.45)) * (1 - T) * step(H, Amount);
+	}
+	return Sum;
+}
+
+// swaying of leaves and plants, centimetres. Kind: 1 leaves, 2 plants (only their upper corners move)
+float3 MCSway(float3 B, float Kind, float VInTile, float Time, float Strength)
+{
+	const float W = Kind > 2.5 || Kind < 0.5 ? 0.0 : Kind > 1.5 ? (VInTile < 0.5 ? 1.0 : 0.0) : 0.35;
+	const float Gust = 0.55 + 0.45 * sin(Time * 0.55 + B.x * 0.05 + B.y * 0.035);
+	return float3(sin(Time * 1.7 + B.x * 0.6 + B.z * 0.5) + 0.5 * sin(Time * 3.9 + B.y * 1.3), 0.7 * sin(Time * 1.45 + B.y * 0.7 + B.z * 0.4) + 0.4 * sin(Time * 3.3 + B.x * 1.1), 0.35 * sin(Time * 2.1 + B.x * 0.9 + B.y * 0.8)) * 5.0 * W * Gust * Strength;
+}
+
+// Where Java's sky light is 0 no sun can come, but the shadow maps leak at the edges of what is far above. The colour goes down to a twentieth there, so the sun finds nearly nothing to light, and AO 0 tells the
+// voxel trace to take it back (MCLitVoxel.usf AddPS). Only with the trace.
+struct FMCLitOut { float3 Base; float3 Normal; float Rough; float Spec; float Metal; float3 Glow; float AO; float Mask; float Leaf; float3 Sub; };
+
+// ULTRA: up to where (blocks, sideways) the rays draw water, ice and glass in this pixel; from there on the engine does. Over the last chunks the two dissolve into each other pixel by pixel, a hard line stood on the sea there
+float MCGoes(float Range, float2 Pixel) { return Range - 44.0 + 36.0 * InterleavedGradientNoise(floor(Pixel) + 5.588238 * (float)View.StateFrameIndexMod8, 0); }
+
+#if PIXELSHADER
+// texture_sampling.glsl sampleNearest(): sharp pixels without flicker, as in the unlit material
+float4 MCAtlasSample(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 du, float2 dv)
+{
+	const float2 W = max(sqrt(du * du + dv * dv), 1e-9), P = UV * Size, C = round(P) - 0.5; return T.SampleGrad(S, (C + saturate((P - C - 0.5) / (Size * W) + 0.5)) / Size, du, dv);
+}
+
+// A plant or a rail seen exactly from its edge: one pixel covers the whole picture, the small levels of the atlas say "half full" and a thin line stood there, also above and below the plant. Java has it too;
+// the user wants it gone (2026-12-28). Then the one texel under the pixel says whether there is anything
+float MCEdgeOn(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 du, float2 dv, float A)
+{
+	const float La = length(du * Size), Lb = length(dv * Size), Mx = max(La, Lb), Mn = min(La, Lb); [branch] if (Mx < 3.0 || Mx < Mn * 6.0) return A; return min(A, T.SampleLevel(S, (floor(UV * Size) + 0.5) / Size, 0).a);
+}
+
+// options.textureFiltering, as the terrain material of Render/MCChunkActor.cpp has it: 0 none, 1 four samples (RGSS) from afar, 2 and more: so many along the long side
+float4 MCAtlasFilter(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 du, float2 dv, float Kind)
+{
+	float4 C = MCAtlasSample(T, S, UV, Size, du, dv);
+	[branch] if (Kind > 1.5) { const float La = length(du * Size), Lb = length(dv * Size), Mx = max(La, Lb); [branch] if (Mx > 1.0) { const float Mn = max(max(min(La, Lb), Mx / Kind), 1.0), N = clamp(ceil(Mx / Mn), 1.0, Kind), Lod = log2(Mn); const float2 Mj = La > Lb ? du : dv; C = 0; for (float i = 0; i < N; i += 1.0) C += T.SampleLevel(S, UV + Mj * ((i + 0.5) / N - 0.5), Lod); C /= N; } }
+	else if (Kind > 0.5) { const float Mp = min(1.0 / Size.x, 1.0 / Size.y); const float2 W = sqrt(du * du + dv * dv); const float Bf = smoothstep(Mp, Mp * 2.0, max(W.x, W.y)); [branch] if (Bf > 0.0) { const float Me = max(0.0, log2(max(sqrt(length(du) * length(dv)), 1e-9) / Mp)); const float2 Of[4] = { float2(0.125, 0.375), float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125) }; float4 Sum = 0; for (int i = 0; i < 4; ++i) Sum += T.SampleLevel(S, UV + Of[i] / Size, Me); C = lerp(C, Sum * 0.25, Bf); } }
+	return C;
+}
+
+// Parallax: the ray goes from pixel to pixel of the texture, every pixel is a little pillar as high as the relief atlas says. Exact, and it ends at the first pillar that is hit: one read where the surface is at the top.
+// T: place in the atlas in pixels. Way: pixels the ray moves on the surface until it reaches the full depth. The ray stays in its sprite (16 pixels) by coming in again on the other side, as the next block has it.
+float2 MCParallax(Texture2D Relief, float2 T, float2 Way, int Steps, out float2 Side)
+{
+	const float2 Tile = floor(T / 16.0) * 16.0; float2 P = T - Tile; int2 Cell = int2(P); const int2 Dir = int2(Way.x > 0 ? 1 : -1, Way.y > 0 ? 1 : -1); const float2 Inv = 1.0 / max(abs(Way), 1e-5); float2 Next = float2(Way.x > 0 ? Cell.x + 1 - P.x : P.x - Cell.x, Way.y > 0 ? Cell.y + 1 - P.y : P.y - Cell.y) * Inv; float At = 0; Side = 0;
+	[loop] for (int i = 0; i < Steps; ++i)
+	{
+		const int2 Rm = min(Cell & 15, 15 - (Cell & 15)); const float Deep = min(Rm.x, Rm.y) == 0 ? 0.0 : 1.0 - Relief.Load(int3(int2(Tile) + (Cell & 15), 0)).b; if (Deep <= At) break; // the side of a pillar
+		Side = 0; const float Exit = min(Next.x, Next.y); if (Deep <= Exit) { At = Deep; break; } // its top
+		At = Exit; if (Next.x < Next.y) { Cell.x += Dir.x; Next.x += Inv.x; Side = float2(-Dir.x, 0); } else { Cell.y += Dir.y; Next.y += Inv.y; Side = float2(0, -Dir.y); }
+	}
+	return Tile + float2(Cell & 15) + clamp(P + Way * At - Cell, 0.02, 0.98);
+}
+
+void MCNoSun(inout FMCLitOut O, float Sky, float Gate) { if (Gate < 0.5) return; if (Sky < 0.033) { O.Base *= 0.05; O.Spec *= 0.1; O.Metal = 0; O.AO = 0; } else O.AO = max(O.AO, 0.009); }
+
+// W0: wetness, how far the sky light gates the sky (0 in the Nether; +2 with the voxel trace), where the sun's shadow ends (cm), strength of the relief. W1: a little light everywhere, W1.w brightness of block light.
+// W2: strength of glowing textures, 1 = mobs and items, (swaying), depth of the parallax in blocks. W3: way to the light, its strength
+FMCLitOut MCLitSolid(float2 UV, float2 Light, float4 VC, float3 Hue, float3 N, float3 Rel, Texture2D Atlas, SamplerState AtlasS, Texture2D Classes, Texture2D Relief, SamplerState ReliefS, float4 W0, float4 W1, float4 W2, float Filter, float Ores)
+{
+	if (Hue.x > 1.5 || Hue.x < 0.0) Hue = float3(1.0, 0.62, 0.32); // a mark of what hangs, not a colour
+	FMCLitOut O; uint AW, AH; Atlas.GetDimensions(AW, AH); const float2 Size = float2(AW, AH), du = ddx(UV), dv = ddy(UV); const float4 K = Classes.Load(int3(int2(UV * Size) >> 4, 0)); const uint Bits = (uint)(K.b * 255.0 + 0.5); const int Kind = Bits & 7; // K: glow, roughness, kind and metal, specular
+	const float Footprint = max(length(du * Size), length(dv * Size)), Dist = length(Rel); const float3 Px = ddx(Rel), Py = ddy(Rel), B = MCBlocks(Rel);
+	const float Det = du.x * dv.y - du.y * dv.x; const bool bFrame = abs(Det) > 1e-14; const float3 U = bFrame ? normalize((Px * dv.y - Py * du.y) / Det) : float3(1, 0, 0), V = bFrame ? normalize((Py * du.x - Px * dv.x) / Det) : float3(0, 1, 0); // the way of the texture on the face
+
+	float2 Side = 0; const float Deep = !(Bits & 8) && (Kind == 0 || Kind == 5 || Kind == 7) ? W2.w * saturate(2.5 - Dist * 0.0025) : 0.0; // parallax: whole up to 6 blocks, gone at 10
+	[branch] if (Deep > 0 && bFrame && W2.y < 0.5) { const float3 R = Rel / max(Dist, 1.0); const float Rn = max(-dot(R, N), 0.12); const float2 Way = float2(dot(R, U), dot(R, V)) / Rn * Deep * 16.0; UV = MCParallax(Relief, UV * Size, Way, 3 + (int)min(length(Way) * 1.5, 9.0), Side) / Size; }
+
+	float4 C = MCAtlasFilter(Atlas, AtlasS, UV, Size, du, dv, Filter); C.a = MCEdgeOn(Atlas, AtlasS, UV, Size, du, dv, C.a);
+	const float Shade = abs(N.z) > 0.9 ? (N.z > 0 ? 1.0 : 0.5) : abs(N.x) > 0.9 ? 0.6 : abs(N.y) > 0.9 ? 0.8 : 1.0; // Java's light from the side is baked into the vertex colour: taken out again; what stays is tint x smooth-light corners
+	const float3 Tint = min(VC.rgb / (Kind == 2 || W2.y > 0.5 ? 1.0 : Shade), 1.0); const float Lum = max(C.r, max(C.g, C.b));
+	O.Base = pow(max(C.rgb * Tint, 0.0), 2.2); O.Mask = VC.a < 0.5 ? 1.0 : C.a / max(0.35, 1.0 - 0.12 * log2(max(Footprint, 1.0))); // a far leaf keeps its size although its small pictures are mostly holes
+	const float Sky = saturate(Light.y / 240.0), Blk = saturate(Light.x / 240.0); const float Gate = W0.y > 1.5 ? W0.y - 2.0 : W0.y; O.AO = lerp(1.0, MCCurve(Sky), Gate); const float Mirror = saturate(O.AO * 3.0); // in a cave nothing reflects the sky
+	O.Base *= lerp(1.0, lerp(1.0, smoothstep(0.5, 0.95, Sky), Gate), saturate((Dist - W0.z * 0.8) / (W0.z * 0.2))); // behind the last shadow cascade the sky light says where no sun is
+	O.Metal = Kind == 7 ? 0.0 : (Bits >> 4) / 15.0; if (O.Metal > 0 && O.Metal < 0.9) O.Metal = O.Metal * 3.0 * smoothstep(0.12, 0.35, Lum - min(C.r, min(C.g, C.b))); // ores: only the coloured pixels are metal
+	O.Metal *= Mirror; O.Rough = K.g; O.Spec = K.a * lerp(0.2, 1.0, Mirror); float3 Nb = N;
+
+	[branch] if (W0.w > 0 && (Kind == 0 || Kind == 5 || Kind == 3 || Kind == 7))
+	{
+		const float4 H = MCAtlasSample(Relief, ReliefS, UV, Size, du, dv); const float2 Slope = (H.rg * 255.0 / 127.5 - 1.004) * 1.35 * W0.w; if (bFrame) Nb = normalize(N - U * Slope.x - V * Slope.y); const float Cavity = lerp(1.0, H.a, W0.w); O.AO *= Cavity; O.Base *= lerp(1.0, Cavity, 0.5);
+		O.Rough = saturate(O.Rough + (0.75 - H.b) * 0.25 * (1.0 - O.Metal));
+	}
+	if (any(Side != 0)) Nb = normalize(U * Side.x + V * Side.y + N * 0.9); // the side of a pillar
+
+	// rain: what lies open under the sky gets dark and smooth, flat ground gets puddles
+	const float Open = saturate((Light.y - 205.0) / 30.0) * W0.x; const bool bGreen = Kind == 1 || Kind == 2;
+	[branch] if (Open > 0)
+	{
+		const float Flat = saturate(N.z * 4.0 - 3.0), Pud = bGreen ? 0.0 : Flat * smoothstep(0.50, 0.62, MCFbm(B.xy * 0.13, 3)) * Open, Wet = Open * (0.45 + 0.55 * saturate(N.z));
+		O.Base *= 1.0 - 0.45 * Wet * (bGreen ? 0.4 : 1.0); O.Rough = lerp(O.Rough, min(O.Rough, bGreen ? 0.55 : 0.42), Wet * 0.75);
+		if (Pud > 0) { O.Rough = lerp(O.Rough, 0.07, Pud); O.Spec = lerp(O.Spec, 0.5, Pud); O.Metal *= 1.0 - Pud; O.Base *= 1.0 - 0.35 * Pud; const float2 R = MCRipples(B.xy, ResolvedView.GameTime, 0.8 * W0.x) * saturate(1.2 - Dist * 0.0006); Nb = normalize(lerp(Nb, N, Pud) + float3(-R * 0.35 * Pud, 0)); }
+	}
+
+	// block light: Java's flood-filled level with the colour of the nearest lamps; the relief is lit from where the level rises
+	float3 BL = MCBlockLight(Blk, Hue) * W1.w; { const float3 G = Px * ddx(Blk) / max(dot(Px, Px), 1e-6) + Py * ddy(Blk) / max(dot(Py, Py), 1e-6); const float Gl = length(G); if (Gl > 1e-6) BL *= clamp(1.0 + dot(Nb - N, G / Gl) * 1.2, 0.3, 1.8); }
+	O.Glow = O.Base * (BL + W1.rgb) + pow(max(C.rgb, 0.0), 2.2) * K.r * W2.x * (Kind == 5 ? 1.0 : smoothstep(0.45, 0.85, Lum));
+	if (((int)(Ores + 0.5) & 1) && (Bits >> 4) == 4 && Kind == 0 && abs(K.g - 0.62) < 0.004) O.Glow += pow(max(C.rgb, 0.0), 2.2) * MCOreGlow(C.rgb) * W2.x * 0.75; // ores that glow
+	if (Kind == 4) { const float F = MCFbm(B.xy * 0.35 + ResolvedView.GameTime * float2(0.03, 0.02), 3) + MCFbm(B.xy * 0.9 - ResolvedView.GameTime * 0.05, 2); O.Glow *= 0.35 + 1.5 * F * F; } // lava: slow brighter and darker flows
+
+	O.Leaf = bGreen ? 1.0 : 0.0; if (Kind == 2) Nb = float3(0, 0, 1); else if (Kind == 1) Nb = normalize(N + float3(0, 0, 0.35));
+	O.Sub = O.Base * (Kind == 1 ? 1.6 : 1.0) * float3(1.0, 1.05, 0.45); O.Normal = Nb; if (W0.y > 1.5) { O.AO *= lerp(0.1, 1.0, O.Metal); MCNoSun(O, Sky, Gate); } return O; // with the voxel trace the engine's sky light may only give reflections: its diffuse part is kept down to a tenth, the trace knows that. Sub: light that comes through a leaf
+}
+
+// The end of the world gives way to the sky, in crumbs of a quarter block that stay where they are: with noise that changed from picture to picture the horizon flickered
+void MCEdge(float3 Rel, float4 W4, float2 Pixel) { if (W4.y > 0) { const float Far = max(length(Rel.xy), abs(Rel.z)); if (Far > W4.x) { const float3 Q = floor(MCBlocks(Rel) * 4.0 + 0.5); clip(MCHash(Q.xy + Q.z * float2(57.3, 113.7)) - saturate((Far - W4.x) / (W4.y - W4.x)) - 1e-4); } } }
+
+// Fine structure in the pixels of any texture up close, for mobs, items, boats, lit TNT: slope from pixel to pixel, rounded at their edges, and a grain. T in pixels. Returns the slope; Grain about 0.5
+float2 MCSkinRelief(Texture2D Skin, float2 T, float2 Sz, float Foot, out float Grain)
+{
+	const int2 I = int2(floor(T)), Mx = int2(Sz) - 1; const float2 F = frac(T) - 0.5; const float4 C = Skin.Load(int3(clamp(I, 0, Mx), 0)); const float3 Lw = float3(0.35, 0.5, 0.15); const float L = dot(C.rgb, Lw); float D[4]; const int2 Of[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+	for (int k = 0; k < 4; ++k) { const float4 N = Skin.Load(int3(clamp(I + Of[k], 0, Mx), 0)); D[k] = N.a < 0.5 ? 0.0 : clamp(dot(N.rgb, Lw) - L, -0.35, 0.35); }
+	const float2 Ed = smoothstep(0.24, 0.5, abs(F)); const float E = 0.05, G1 = MCNoise(T * 3.1) * 0.55 + MCNoise(T * 8.3 + 3.0) * 0.45, Gx = MCNoise((T + float2(E, 0)) * 3.1) * 0.55 + MCNoise((T + float2(E, 0)) * 8.3 + 3.0) * 0.45 - G1, Gy = MCNoise((T + float2(0, E)) * 3.1) * 0.55 + MCNoise((T + float2(0, E)) * 8.3 + 3.0) * 0.45 - G1; Grain = G1;
+	const float K = saturate(1.6 - Foot * 9.0); return (float2(F.x > 0 ? D[0] : -D[1], F.y > 0 ? D[2] : -D[3]) * Ed * 2.6 + float2(Gx, Gy) / E * 0.10) * K;
+}
+
+// The glint of enchanted things: violet and blue light that flows through them, a bright rim, sparks here and there. In the surface itself, so nothing lies on it that could flicker
+float3 MCEnchant(float2 T, float3 N, float3 Rel, float Time)
+{
+	const float2 Q = T / 16.0; const float Warp = MCFbm(Q * 1.7 + float2(Time * 0.11, -Time * 0.07), 3), Veil = MCFbm(Q * 2.6 + Warp * 1.5 - Time * 0.09, 3); const float B1 = pow(0.5 + 0.5 * sin(dot(Q, float2(5.2, 3.6)) - Time * 1.9 + Warp * 7.0), 7.0), B2 = pow(0.5 + 0.5 * sin(dot(Q, float2(-3.1, 6.4)) + Time * 1.3 + Warp * 5.0), 11.0); const float Rim = pow(1.0 - saturate(abs(dot(normalize(Rel), N))), 2.5);
+	const float2 I = floor(T); const float H = MCHash(I + 11.3), Sp = H > 0.965 ? pow(0.5 + 0.5 * sin(Time * (2.0 + 3.0 * frac(H * 91.0)) + H * 777.0), 14.0) * pow(saturate(1.0 - 2.0 * length(frac(T) - 0.5)), 4.0) + 0.0 : 0.0;
+	return lerp(float3(0.42, 0.06, 1.0), float3(0.08, 0.42, 1.0), saturate(Veil * 1.6 - 0.3)) * (B1 * 0.75 + B2 * 0.55 + 0.10 * Veil + 0.55 * Rim) + float3(0.85, 0.70, 1.0) * Sp * 1.4;
+}
+
+// One layer of fur, H 0..1 of its length: hairs on a grid of six to a pixel of the skin, each as long as it likes, thinner towards its tip. Farther away the hairs would only flicker: there the layers are cut by whole pixels
+void MCFurCut(float2 UV, float H, Texture2D Skin)
+{
+	uint W, Hh; Skin.GetDimensions(W, Hh); const float2 T = frac(UV) * float2(W, Hh); if (Skin.Load(int3(int2(T), 0)).a < 0.5) clip(-1); const float2 S = T * 6.0, C = floor(S), F = frac(S) - 0.5; const float Foot = max(length(ddx(S)), length(ddy(S))), Long = 0.40 + 0.60 * MCHash(C + 0.7), Thick = 0.62 * (1.0 - H / Long); const float2 Lean = (float2(MCHash(C + 3.1), MCHash(C + 6.7)) - 0.5) * (0.42 + 0.75 * H); /* no hair stands exactly in the middle of its cell */ const float Fine = saturate(1.8 - Foot);
+	const float2 Cp = floor(T * 2.0); const float LongP = 0.45 + 0.55 * MCHash(Cp + 1.9); if (Fine > 0.5 ? H > Long || length(F - Lean) > Thick : H > LongP) clip(-1);
+}
+
+// Mobs, items and special blocks: any texture, no table, no relief. VC: tint, a = Java's overlay (1 none, towards 0.1 red, below that white), Cutout: alpha that still counts
+FMCLitOut MCLitSkin(float2 UV, float2 Light, float4 VC, float3 Hue, float3 N, float3 Rel, Texture2D Skin, float Cutout, float4 W0, float4 W1, float4 A0, float4 A1, float Fine, float Mark, float Shine, float4 Weather)
+{
+	FMCLitOut O; uint W, H; Skin.GetDimensions(W, H); float4 C = Skin.Load(int3(min(int2(frac(UV) * float2(W, H)), int2(W, H) - 1), 0)); O.Mask = C.a + 0.5 - Cutout; C.rgb = VC.a < 0.1 ? lerp(float3(1, 1, 1), C.rgb * VC.rgb, 1.0 - VC.a * 12.75) : lerp(float3(1, 0, 0), C.rgb * VC.rgb, VC.a);
+	O.Base = pow(max(C.rgb, 0.0), 2.2); O.Normal = dot(N, Rel) > 0 ? -N : N; O.Rough = 0.75; O.Spec = 0.25; O.Metal = 0; O.Leaf = 0; O.Sub = 0; const bool bBit = Mark > 0.5 && Mark < 1.5; float3 Magic = 0;
+	if (bBit && min(Light.x, Light.y) < 232.0) { const float Wt = saturate((C.b - max(C.r, C.g)) * 3.0); O.Base = lerp(O.Base, float3(0.42, 0.58, 0.68), Wt * 0.85); O.Rough = lerp(O.Rough, 0.2, Wt); } /* drops of water are clear, not ink */
+	[branch] if ((Fine > 0.0 && !bBit) || Mark > 1.5) { const float2 Sz = float2(W, H), T = frac(UV) * Sz, du = ddx(UV), dv = ddy(UV); const float Foot = max(length(du * Sz), length(dv * Sz)), Dt = du.x * dv.y - du.y * dv.x; if (Mark > 1.5) { const float Lb = dot(O.Base, 0.333); Magic = MCEnchant(T, O.Normal, Rel, ResolvedView.GameTime) * Shine * lerp(0.50, 0.13, saturate(Lb * 2.2)); O.Base *= lerp(1.0, float3(0.72, 0.66, 1.0), 0.5); } [branch] if (Fine > 0.0 && Foot < 0.17 && abs(Dt) > 1e-14) { const float3 Px = ddx(Rel), Py = ddy(Rel), Ut = normalize((Px * dv.y - Py * du.y) / Dt), Vt = normalize((Py * du.x - Px * dv.x) / Dt); float Gr; const float2 Sl = MCSkinRelief(Skin, T, Sz, Foot, Gr); O.Normal = normalize(O.Normal - (Ut * Sl.x + Vt * Sl.y) * Fine); O.Base *= 1.0 + (Gr - 0.5) * 0.34 * Fine * saturate(1.6 - Foot * 9.0); O.Rough = saturate(O.Rough + (0.5 - Gr) * 0.25 * Fine); } }
+	const float Sky = saturate(Light.y / 240.0), Blk = saturate(Light.x / 240.0), Full = saturate((min(Light.x, Light.y) - 232.0) / 6.0), Gate = W0.y > 1.5 ? W0.y - 2.0 : W0.y; O.AO = lerp(1.0, MCCurve(Sky), Gate);
+	[branch] if (A0.w > 0.01 && W1.w < 0.0 && Light.y > 226.0) { const float Drip = MCNoise(float2((MCBlocks(Rel).x + MCBlocks(Rel).y) * 9.0, MCBlocks(Rel).z * 2.5 + ResolvedView.GameTime * 1.6)), Soaked = A0.w * saturate((Light.y - 226.0) / 10.0) * (0.65 + 0.35 * saturate(O.Normal.z)); O.Base *= 1.0 - 0.34 * Soaked; O.Rough = lerp(O.Rough, 0.42 - 0.22 * smoothstep(0.55, 0.8, Drip), Soaked); O.Spec = lerp(O.Spec, 0.5, Soaked); } // ULTRA: wet through in the rain, drops run down
+	[branch] if (abs(Weather.w) > 0.02 && Light.y > 226.0) // snow that stays on heads and shoulders, dust of the desert from the feet up
+	{
+		const float2 Tp = floor(frac(UV) * float2(W, H)); const float Hs = MCHash(Tp + 5.3) * 0.6 + MCNoise(Tp * 0.31) * 0.4, Open = saturate((Light.y - 226.0) / 10.0); if (Weather.w > 0.0) { const float Cov = smoothstep(Hs - 0.12, Hs + 0.12, Weather.w * Open * (O.Normal.z > 0.6 ? 0.95 : O.Normal.z > -0.3 ? 0.16 : 0.0)); O.Base = lerp(O.Base, float3(0.76, 0.82, 0.90), Cov * 0.92); O.Rough = lerp(O.Rough, 0.85, Cov); } else { const float Cov = -Weather.w * Open * (0.16 + 0.34 * smoothstep(0.35, 0.75, Hs)) * (O.Normal.z > 0.6 ? 0.8 : 1.0); O.Base = lerp(O.Base, float3(0.50, 0.36, 0.20), Cov * 0.75); O.Rough = lerp(O.Rough, 0.95, Cov); }
+	}
+	const float3 Lit = O.Base; float3 Air = 0; [branch] if (W0.y > 1.5) { Air = lerp(A1.rgb * 0.55, lerp(A1.rgb, A0.rgb, 0.6), saturate(O.Normal.z * 0.5 + 0.5)) * O.AO; MCNoSun(O, Sky, Gate); O.AO = 1.0 / 255.0; } // the light of the sky by itself, not from the trace: that one needs some frames, and what moves would drag a glow behind it. 1/255 is the mark for MCLitVoxel.usf
+	float Own = W1.w; if (W1.w <= 0.0) { Air = 0.45 * lerp(A1.rgb * 0.55, lerp(A1.rgb, A0.rgb, 0.6), saturate(O.Normal.z * 0.5 + 0.5)) * lerp(1.0, MCCurve(Sky), Gate); /* the hand and mobs in the shade: rays alone left them nearly black */ const float3 Q = abs(Rel) * 0.01; Own = W1.w > -0.5 ? 1.0 : max(Full, max(-W1.w - 1.0, saturate((max(max(Q.x, Q.y) / 68.0, Q.z / 38.0) - 0.8) * 5.0))); } // ULTRA (MCUltra.ush MCUltraFar)
+	O.Glow = Lit * (MCBlockLight(Blk, lerp(Hue, float3(1, 1, 1), Full)) * Own + Hue * (0.7 * Blk * (1.0 - Blk) * saturate((95.0 - length(Rel)) / 15.0)) + W1.rgb + Air) + Magic; return O; // the hand (nearer than a block) was nearly black in a room lit by torches. Full: what shines by itself (eyes of a spider) is lit with 15 and 15
+}
+
+// light bundled by the waves on the ground under water, about 1 on average
+float MCCaustics(float2 P, float Time)
+{
+	float C = 1; for (int i = 0; i < 2; ++i) { const float2 Q = P * (0.55 + i * 0.27) + float2(Time * 0.21, -Time * 0.17) * (i ? -1.0 : 1.0); const float2 W = float2(MCNoise(Q * 1.3 + Time * 0.15), MCNoise(Q * 1.3 + 9.4 - Time * 0.12)); C *= 1.0 - abs(2.0 * MCNoise(Q * 1.6 + W * 1.5) - 1.0); }
+	return pow(C, 4.0) * 7.0;
+}
+
+// waves: slope of the water surface; the finer ones vanish with the distance
+float2 MCWaves(float2 P, float Time, float Dist, float Storm)
+{
+	float2 S = 0; float A = 0.055 * (1 + Storm), F = 0.55; float2 D = float2(0.8, 0.6);
+	for (int i = 0; i < 6; ++i) { const float X = dot(P, D) * F + Time * sqrt(9.8 * F) * 0.45 + MCNoise(P * F * 0.35 + i * 5.1) * 4.0; S += D * cos(X) * A * F * saturate(1.5 - Dist * F * 0.00012); D = mul(float2x2(0.36, 0.93, -0.93, 0.36), D); F *= 1.72; A *= 0.66; }
+	return S;
+}
+#endif

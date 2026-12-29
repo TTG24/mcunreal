@@ -1,0 +1,19 @@
+// MCUltraBlur.usf: motion blur of ULTRA, after the upscaler. The engine's own blurs mobs, players and the hand as well; here they stay sharp and nothing of them is smeared into the land behind them.
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/SceneTexturesCommon.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+#include "/Engine/Private/VelocityCommon.ush"
+
+Texture2D<float4> Picture; SamplerState PictureS; RWTexture2D<float4> Out; float4 InRect; float4 OutRect; float2 InSize; float4 GRect; float Much; float Longest; // one name a declaration: the engine's parser wants that. InRect: of Picture, left top width height; GRect: of depth, velocity and GBuffer
+
+uint2 GPx(float2 U) { return uint2(GRect.xy + clamp(U * GRect.zw, 0.5, GRect.zw - 0.5)); }
+bool Sharp(uint2 P, out float Depth) { Depth = ConvertFromDeviceZ(SceneTexturesStruct.SceneDepthTexture.Load(int3(P, 0)).r); if (Depth < 95.0) return true; const FGBufferData G = GetGBufferDataUint(P); return abs(G.Metallic * 255.0 - 2.0) < 0.5; } // the hand, and what lives (MCLit.cpp MakeSkin)
+
+[numthreads(8, 8, 1)]
+void BlurCS(uint2 P : SV_DispatchThreadID)
+{
+	if (any(P >= uint2(OutRect.zw))) return; const float2 U = (float2(P) + 0.5) / OutRect.zw; const uint2 G = GPx(U); float Depth; const bool bSharp = Sharp(G, Depth); const float4 C = Picture.Load(int3(P + uint2(InRect.xy), 0)); if (bSharp) { Out[P + uint2(OutRect.xy)] = C; return; }
+	const float4 Ev = SceneTexturesStruct.GBufferVelocityTexture.Load(int3(G, 0)); float2 V; if (Ev.x > 0.0) V = DecodeVelocityFromTexture(Ev).xy; else { const float2 S = U * float2(2, -2) + float2(-1, 1); const float4 W = mul(float4(S, ConvertToDeviceZ(Depth), 1), View.ClipToPrevClip); V = S - W.xy / W.w; }
+	V *= float2(0.5, -0.5) * Much; const float L = length(V * float2(OutRect.z / OutRect.w, 1.0)); if (L * OutRect.w < 0.7) { Out[P + uint2(OutRect.xy)] = C; return; } if (L > Longest) V *= Longest / L;
+	const float Off = InterleavedGradientNoise(P, View.StateFrameIndexMod8) - 0.5; float4 Sum = C; float Wt = 1; [loop] for (int i = 0; i < 10; ++i) { const float2 Q = U + V * ((i + 0.5 + Off) / 10.0 - 0.5); if (any(Q < 0.0) || any(Q > 1.0)) continue; float D2; if (Sharp(GPx(Q), D2)) continue; Sum += Picture.SampleLevel(PictureS, (InRect.xy + clamp(Q * InRect.zw, 0.5, InRect.zw - 0.5)) / InSize, 0); Wt += 1; } Out[P + uint2(OutRect.xy)] = Sum / Wt;
+}

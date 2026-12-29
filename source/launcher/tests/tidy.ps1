@@ -1,0 +1,2 @@
+# Ends windows of the launcher that a test has left open. Only those with data-test in their command line; never the player's own.
+Get-CimInstance Win32_Process -Filter "Name='MCUnrealLauncher.exe' OR Name='standin_official.exe' OR Name='standin_game.exe'" | Where-Object { $_.CommandLine -match 'data-test' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Confirm:$false -ErrorAction SilentlyContinue; "ended test process $($_.ProcessId)" }

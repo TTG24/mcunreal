@@ -1,0 +1,201 @@
+// MCTerrainVertexFactory.ush: hands the quads of the terrain buffer to the ordinary terrain material (Render/MCChunkActor.cpp MCWorldMaterialBase), with the same inputs a ProceduralMesh gives it:
+// TexCoord 0 = place in the atlas with the first row at the bottom, 1 = light (block, sky) 0..240, 2 = a rest that is added to 0 (here nothing), vertex colour. So the picture is the same.
+#include "/Engine/Private/VertexFactoryCommon.ush"
+#include "/MCTerrain/MCTerrain.ush"
+#define MC_LIT (!MATERIAL_SHADINGMODEL_UNLIT) // the realistic look (MCLit.h): normals, and the colour of the block light in TexCoord 2 and 3.y; the unlit material gets the same shader as before
+
+#if MC_SORTED // water and glass from far to near (MCTerrainSort.usf): one draw for all memory blocks; which one says the top of the number of the cluster
+#define MC_BLOCK(N) StructuredBuffer<uint4> TerrainVertices##N; StructuredBuffer<uint4> TerrainClusters##N;
+MC_BLOCK(0) MC_BLOCK(1) MC_BLOCK(2) MC_BLOCK(3) MC_BLOCK(4) MC_BLOCK(5) MC_BLOCK(6) MC_BLOCK(7)
+#define MC_FROM(Name) uint4 Name##At(uint B, uint I) { [branch] switch (B) { case 0: return Name##0[I]; case 1: return Name##1[I]; case 2: return Name##2[I]; case 3: return Name##3[I]; case 4: return Name##4[I]; case 5: return Name##5[I]; case 6: return Name##6[I]; default: return Name##7[I]; } }
+MC_FROM(TerrainVertices) MC_FROM(TerrainClusters)
+int3 TerrainEye; // the block the eye is in, from the origin of the terrain
+uint TerrainKinds; // 1 water, 2 glass
+#else
+StructuredBuffer<uint4> TerrainVertices;
+StructuredBuffer<uint4> TerrainClusters;
+uint4 TerrainVerticesAt(uint B, uint I) { return TerrainVertices[I]; }
+uint4 TerrainClustersAt(uint B, uint I) { return TerrainClusters[I]; }
+#endif
+uint2 TerrainFaceAt(uint B, uint I) { const uint4 E = TerrainVerticesAt(B, I >> 1); return I & 1 ? E.zw : E.xy; } // two faces an entry
+StructuredBuffer<uint> TerrainVisible;
+float4 TerrainAtlas; // width, height, 1 / width, 1 / height
+int3 TerrainOrigin;  // in sections
+float2 TerrainFade;  // now, and how long a new chunk takes to appear; seconds on the clock of FadeStart
+
+struct FVertexFactoryInput
+{
+	uint InstanceId : SV_InstanceID;
+	uint VertexId : SV_VertexID;
+};
+struct FPositionOnlyVertexFactoryInput
+{
+	uint InstanceId : SV_InstanceID;
+	uint VertexId : SV_VertexID;
+};
+
+struct FVertexFactoryIntermediates
+{
+	float3 LocalPos; // Unreal units from the origin of the terrain
+	float2 UV, Light;
+	float Hidden; // 1 = a chunk that just came, 0 = fully there
+	float4 Color;
+#if MC_LIT
+	float3 Normal, LightColor;
+#endif
+	FSceneDataIntermediates SceneData;
+};
+
+struct FVertexFactoryInterpolantsVSToPS
+{
+#if NUM_TEX_COORD_INTERPOLATORS
+	float4 TexCoords[(NUM_TEX_COORD_INTERPOLATORS + 1) / 2] : TEXCOORD0;
+#endif
+#if INTERPOLATE_VERTEX_COLOR
+	float4 Color : COLOR0;
+#endif
+#if MC_LIT
+	nointerpolation float3 Normal : TANGENTTOWORLD2;
+#endif
+};
+
+FPrimitiveSceneData GetPrimitiveData(FVertexFactoryIntermediates I) { return I.SceneData.Primitive; }
+
+FVertexFactoryIntermediates MCTerrainFetch(uint InstanceId, uint VertexId)
+{
+	FVertexFactoryIntermediates I = (FVertexFactoryIntermediates)0;
+	const uint Word = TerrainVisible[InstanceId], Quad = VertexId >> 2, Corner = VertexId & 3, Block = Word >> 28, Cluster = Word & 0xfffffff;
+	const FMCCluster C = MCUnpackCluster(TerrainClustersAt(Block, Cluster * 2), TerrainClustersAt(Block, Cluster * 2 + 1));
+	uint First = C.FirstFace + min(Quad, C.NumQuads - 1);
+#if MC_SORTED
+	if (Quad >= C.NumQuads) return I; // all corners in one point: nothing is drawn
+	[branch] if (C.Flags & 1)
+	{
+		const uint Face = TerrainFaceAt(Block, C.FirstFace + (Quad >> 1))[Quad & 1]; First = C.FirstFace - (Face & 0x7ffff); if ((Face >> 31 ? 1 : 2) & ~TerrainKinds) return I;
+		const int3 Cell = int3(Face >> 19 & 15, Face >> 23 & 15, Face >> 27 & 15), Eye = TerrainEye - (C.Section - TerrainOrigin) * 16; if (any((Cell < Eye) != bool3(C.Flags & 2, C.Flags & 4, C.Flags & 8))) return I; // it belongs to another part of this section
+	}
+#endif
+	const uint2 Fc = TerrainFaceAt(Block, First); const uint At = Quad < C.NumQuads ? Corner : 0; // a quad the cluster does not have: one point, nothing is drawn
+	const FMCVertexData V = MCUnpackVertex(MCFaceVertex(Fc, At), TerrainAtlas.zw); const float2 UV = V.UV + MCFaceInset(Fc, At) * 0.01 * TerrainAtlas.zw; // drawn in by 1/100 texel, so that a pixel on the edge never takes the neighbouring sprite (MCChunkActor.cpp SetSectionMesh)
+	const float3 P = float3((C.Section - TerrainOrigin) * 16) + V.Pos;
+	I.LocalPos = float3(P.x, P.z, P.y) * 100.0; // Unreal x = x, y = z, z = y
+	I.UV = float2(UV.x, 1.0 - UV.y); I.Light = V.Light; I.Color = V.Color; I.Hidden = C.FadeStart < 0.0 || TerrainFade.y <= 0.0 ? 0.0 : 1.0 - saturate((TerrainFade.x - C.FadeStart) / TerrainFade.y);
+#if MC_LIT
+	const uint Packed = (uint)(I.Color.a * 255.0 + 0.5); I.LightColor = MCLightColor(Packed < 128 ? 0 : 255 - Packed);
+	if (Packed == 121) I.LightColor = float3(-1.0, 0.0, 0.0); // snow on leaves: it goes along with them
+	else [branch] if (Packed > 0 && Packed < 128) { float Len = 1.0, Below = 0.0; if (Packed < 127) { int Lt = 1, Ld = (int)Packed - 1; for (int i = 0; i < 14 && Ld >= Lt; ++i) { Ld -= Lt; ++Lt; } Len = Lt; Below = Ld + 1.0 - frac(V.Pos.y); } I.LightColor = float3(2.0 + Below, Len, 0.0); } // it hangs (MCChunkMesher.cpp MCHang_At): how far below its fixing, how long the whole is
+	const float3 Axis[6] = { float3(-1, 0, 0), float3(1, 0, 0), float3(0, 0, -1), float3(0, 0, 1), float3(0, -1, 0), float3(0, 1, 0) }; // Unreal's axes
+	if (C.Facing < 6) I.Normal = Axis[C.Facing];
+	else
+	{
+		I.Normal = normalize(MCFaceNormal(Fc).xzy + float3(0, 0, 1e-9));
+	}
+#endif
+	I.Color.a = I.Color.a > 0.002 ? 1.0 : 0.0; // the rest of the byte is the colour of the light
+	return I;
+}
+
+FVertexFactoryIntermediates GetVertexFactoryIntermediates(FVertexFactoryInput Input)
+{
+	FVertexFactoryIntermediates I = MCTerrainFetch(Input.InstanceId, Input.VertexId);
+	I.SceneData = VF_GPUSCENE_GET_INTERMEDIATES(Input);
+	return I;
+}
+
+float3 VertexFactoryGetInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return I.LocalPos; }
+float3 VertexFactoryGetPreviousInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return I.LocalPos; }
+
+float2 MCTerrainCoord(FVertexFactoryIntermediates I, int c)
+{
+#if MC_LIT
+	return c == 0 ? I.UV : c == 1 ? I.Light : c == 2 ? I.LightColor.rg : c == 3 ? float2(I.Hidden, I.LightColor.b) : float2(0, 0);
+#else
+	return c == 0 ? I.UV : c == 1 ? I.Light : c == 3 ? float2(I.Hidden, 0) : float2(0, 0);
+#endif
+}
+float3x3 MCTerrainBasis(float3 N) { const float3 T = abs(N.z) > 0.7 ? float3(1, 0, 0) : normalize(cross(float3(0, 0, 1), N)); return float3x3(T, cross(N, T), N); }
+
+FMaterialVertexParameters GetMaterialVertexParameters(FVertexFactoryInput Input, FVertexFactoryIntermediates I, float3 WorldPosition, half3x3 TangentToLocal, bool bIsPreviousFrame = false)
+{
+	FMaterialVertexParameters Result = MakeInitializedMaterialVertexParameters();
+	Result.SceneData = I.SceneData;
+	Result.WorldPosition = WorldPosition;
+	Result.PositionInstanceSpace = Result.PositionPrimitiveSpace = I.LocalPos;
+#if MC_LIT
+	Result.TangentToWorld = MCTerrainBasis(I.Normal);
+	Result.PreSkinnedNormal = I.Normal;
+#else
+	Result.TangentToWorld = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+	Result.PreSkinnedNormal = float3(0, 0, 1);
+#endif
+	Result.PreSkinnedPosition = I.LocalPos;
+	Result.VertexColor = I.Color;
+#if NUM_MATERIAL_TEXCOORDS_VERTEX
+	UNROLL for (int c = 0; c < NUM_MATERIAL_TEXCOORDS_VERTEX; c++) Result.TexCoords[c] = MCTerrainCoord(I, c);
+#endif
+	Result.LWCData = MakeMaterialLWCData(Result);
+	return Result;
+}
+
+uint GetPrimitiveId(FVertexFactoryInterpolantsVSToPS Interpolants) { return 0; }
+uint VertexFactoryGetPrimitiveId(FVertexFactoryInterpolantsVSToPS Interpolants) { return 0; }
+
+float4 MCTerrainWorld(float3 LocalPos, FPrimitiveSceneData Primitive) { return TransformLocalToTranslatedWorld(LocalPos, Primitive.LocalToWorld); }
+float4 VertexFactoryGetWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return MCTerrainWorld(I.LocalPos, GetPrimitiveData(I)); }
+float4 VertexFactoryGetWorldPosition(FPositionOnlyVertexFactoryInput Input) { return MCTerrainWorld(MCTerrainFetch(Input.InstanceId, Input.VertexId).LocalPos, GetPrimitiveDataFromUniformBuffer()); }
+float4 VertexFactoryGetRasterizedWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I, float4 InWorldPosition) { return InWorldPosition; }
+float3 VertexFactoryGetPositionForVertexLighting(FVertexFactoryInput Input, FVertexFactoryIntermediates I, float3 TranslatedWorldPosition) { return TranslatedWorldPosition; }
+float4 VertexFactoryGetPreviousWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return DFTransformLocalToTranslatedWorld(I.LocalPos, GetPrimitiveData(I).PreviousLocalToWorld, ResolvedView.PrevPreViewTranslation); }
+#if MC_LIT
+float3 VertexFactoryGetWorldNormal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return I.Normal; }
+float3 VertexFactoryGetWorldNormal(FPositionOnlyVertexFactoryInput Input) { return MCTerrainFetch(Input.InstanceId, Input.VertexId).Normal; }
+half3x3 VertexFactoryGetTangentToLocal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return MCTerrainBasis(I.Normal); }
+#else
+float3 VertexFactoryGetWorldNormal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return float3(0, 0, 1); } // unlit
+float3 VertexFactoryGetWorldNormal(FPositionOnlyVertexFactoryInput Input) { return float3(0, 0, 1); }
+half3x3 VertexFactoryGetTangentToLocal(FVertexFactoryInput Input, FVertexFactoryIntermediates I) { return half3x3(1, 0, 0, 0, 1, 0, 0, 0, 1); }
+#endif
+float4 VertexFactoryGetTranslatedPrimitiveVolumeBounds(FVertexFactoryInterpolantsVSToPS Interpolants) { FPrimitiveSceneData P = GetPrimitiveData(0); return float4(DFFastToTranslatedWorld(P.ObjectWorldPosition, ResolvedView.PreViewTranslation), P.ObjectRadius); }
+
+#if NUM_TEX_COORD_INTERPOLATORS
+void SetUV(inout FVertexFactoryInterpolantsVSToPS I, uint Index, float2 V) { FLATTEN if (Index % 2) I.TexCoords[Index / 2].zw = V; else I.TexCoords[Index / 2].xy = V; }
+float2 GetUV(FVertexFactoryInterpolantsVSToPS I, uint Index) { const float4 V = I.TexCoords[Index / 2]; return Index % 2 ? V.zw : V.xy; }
+#endif
+
+FVertexFactoryInterpolantsVSToPS VertexFactoryGetInterpolantsVSToPS(FVertexFactoryInput Input, FVertexFactoryIntermediates I, FMaterialVertexParameters VertexParameters)
+{
+	FVertexFactoryInterpolantsVSToPS Out = (FVertexFactoryInterpolantsVSToPS)0;
+#if NUM_TEX_COORD_INTERPOLATORS
+	float2 Custom[NUM_TEX_COORD_INTERPOLATORS];
+	GetMaterialCustomizedUVs(VertexParameters, Custom);
+	GetCustomInterpolators(VertexParameters, Custom);
+	UNROLL for (int c = 0; c < NUM_TEX_COORD_INTERPOLATORS; c++) SetUV(Out, c, Custom[c]);
+#endif
+#if INTERPOLATE_VERTEX_COLOR
+	Out.Color = I.Color;
+#endif
+#if MC_LIT
+	Out.Normal = I.Normal;
+#endif
+	return Out;
+}
+
+FMaterialPixelParameters GetMaterialPixelParameters(FVertexFactoryInterpolantsVSToPS I, float4 SvPosition)
+{
+	FMaterialPixelParameters Result = MakeInitializedMaterialPixelParameters();
+#if NUM_TEX_COORD_INTERPOLATORS
+	UNROLL for (uint c = 0; c < NUM_TEX_COORD_INTERPOLATORS; c++) Result.TexCoords[c] = GetUV(I, c);
+#endif
+#if INTERPOLATE_VERTEX_COLOR
+	Result.VertexColor = I.Color;
+#endif
+#if MC_LIT
+	Result.TangentToWorld = MCTerrainBasis(I.Normal);
+	Result.UnMirrored = 1;
+#endif
+	Result.TwoSidedSign = 1;
+	Result.PrimitiveId = 0;
+	return Result;
+}
+
+#include "/Engine/Private/VertexFactoryDefaultInterface.ush"

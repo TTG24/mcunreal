@@ -265,7 +265,7 @@
     <h2><b>Your account</b> stays yours.</h2>
     <ol>
       <li><h3>No password here</h3><p>You sign in on Microsoft’s own page or in the official Minecraft Launcher. MCUnreal never sees your password.</p></li>
-      <li><h3>You must own the game</h3><p>Minecraft’s service is asked whether the account owns Minecraft: Java Edition. Without it the launcher downloads nothing and starts nothing.</p></li>
+      <li><h3>You must own the game</h3><p>Minecraft’s service is asked before every start whether the account owns Minecraft: Java Edition. Without it the launcher downloads nothing and starts nothing, and the game itself asks again.</p></li>
       <li><h3>Minecraft’s files only from Mojang</h3><p>They come from Mojang’s servers or from your own Minecraft folder. We include none and pass none on.</p></li>
       <li><h3>Locked on your computer</h3><p>Your sign-in is kept encrypted by Windows, for your Windows user only. Signing out deletes it.</p></li>
       <li><h3>Sent to nobody else</h3><p>It goes only to Microsoft, Xbox and Minecraft services. Servers you join get your player name and id, as from any client, never the sign-in itself.</p></li>
@@ -313,9 +313,9 @@
   <div>
     <details><summary>Is this official?</summary><p>No. MCUnreal is a private project. It is not approved by or associated with Mojang or Microsoft.</p></details>
     <details><summary>Does it cost anything?</summary><p>No. MCUnreal is free, without ads or payments.</p></details>
-    <details><summary>Do I need to own Minecraft?</summary><p>Yes, Minecraft: Java Edition, on the Microsoft account you sign in with. The launcher checks it before it downloads anything.</p></details>
+    <details><summary>Do I need to own Minecraft?</summary><p>Yes, Minecraft: Java Edition, on the Microsoft account you sign in with. Without it you cannot play at all, not even singleplayer. Mojang is asked before every start, so you need the internet at the start.</p></details>
     <details><summary>Can I download it?</summary><p>Yes, for Windows 10 and 11: <a href="https://github.com/TTG24/mcunreal/releases/latest/download/MCUnreal-Setup.exe">MCUnreal-Setup.exe</a>. Copies from anywhere else than this page and our page on GitHub are not from us.</p></details>
-    <details><summary>Is the source code public?</summary><p>No. The repository on GitHub holds this website, pictures, news and the finished program.</p></details>
+    <details><summary>Is the source code public?</summary><p>Yes. The code of the game and the launcher is <a href="https://github.com/TTG24/mcunreal/tree/main/source">in our repository on GitHub</a>. What is made out of Minecraft’s own files is not in it.</p></details>
     <details><summary>Does it work on servers?</summary><p>It speaks the same protocol as Minecraft Java 26.4.1, and in tests it joins 26.4.1 servers and plays on them. Those servers ran on the maker’s own computer. The first visit to a public server, on 28 December 2026, ended with a kick because of a mistake of ours, which 1.0.1 repairs. If a server does not let you in, please <a href="feedback.html">tell us</a>.</p></details>
     <details><summary>Does it work on every computer?</summary><p>Nobody knows yet. It is made for Windows and has been measured on one very fast computer only.</p></details>
     <details><summary>Where can I report a bug or an idea?</summary><p>On the <a href="feedback.html">feedback page</a>, without an account, or in public <a href="https://github.com/TTG24/mcunreal/issues">on GitHub</a>.</p></details>
@@ -325,11 +325,11 @@
 <section class="repo wrap" id="repository">
   <div>
     <h2><b>On GitHub.</b> What is there and what is not.</h2>
-    <p><a class="btn strong" href="https://github.com/TTG24/mcunreal">Open the repository</a></p>
+    <p class="go"><a class="btn strong" href="https://github.com/TTG24/mcunreal/tree/main/source">See the source code</a><a class="btn" href="https://github.com/TTG24/mcunreal">Open the repository</a></p>
   </div>
   <dl>
-    <div><dt>There</dt><dd>This website, pictures of the game, and the state of the project.</dd></div>
-    <div><dt>Not there</dt><dd>The source code of the game and the launcher, and any file of Mojang’s.</dd></div>
+    <div><dt>There</dt><dd>The source code of the game and the launcher, this website, pictures of the game, and every version to download.</dd></div>
+    <div><dt>Not there</dt><dd>Any file of Mojang’s, and the tables our program is built with that are made out of them.</dd></div>
   </dl>
 </section>
 
@@ -340,7 +340,7 @@
     <p class="notice">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
     <div class="foot">
       <a class="mark" href="#top" aria-label="MCUnreal, to the top"><b>MC</b>Unreal</a>
-      <nav aria-label="Footer"><a href="#top">Top</a><a href="#works">What works</a><a href="#questions">Questions</a><a href="feedback.html">Feedback</a><a href="privacy.html">Privacy and sign-in</a><a href="https://github.com/TTG24/mcunreal">Repository on GitHub</a></nav>
+      <nav aria-label="Footer"><a href="#top">Top</a><a href="#works">What works</a><a href="#questions">Questions</a><a href="feedback.html">Feedback</a><a href="privacy.html">Privacy and sign-in</a><a href="https://github.com/TTG24/mcunreal/tree/main/source">Source code</a><a href="https://github.com/TTG24/mcunreal">Repository on GitHub</a></nav>
     </div>
     <p class="small">Minecraft is a trademark of the Microsoft group of companies, Unreal Engine one of Epic Games. Both names are used here only to say what MCUnreal works with. This site sets no cookies and loads nothing from other addresses.</p>
   </div>

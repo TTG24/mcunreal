@@ -1,0 +1,12 @@
+MCUnreal
+Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
+Nothing of Minecraft is part of this package. The game's files are loaded from Mojang to the player's own computer, after it was checked that the account owns Minecraft: Java Edition.
+
+MCUnreal uses Unreal(R) Engine. Unreal(R) is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere.
+Unreal(R) Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved.
+
+Portions of this software are copyright © The FreeType Project (http://www.freetype.org). All rights reserved.
+
+The setup uses Python (Copyright Python Software Foundation; launcher/setup/python/LICENSE.txt) and Pillow (launcher/setup/python/lib/PIL/LICENSE.txt).
+The launcher contains Microsoft .NET (Copyright .NET Foundation and Contributors, MIT License, https://github.com/dotnet/runtime/blob/main/LICENSE.TXT).
+Upscaling by Intel(R) XeSS: Licences/XeSS.

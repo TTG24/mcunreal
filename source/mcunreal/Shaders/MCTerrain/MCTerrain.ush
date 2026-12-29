@@ -1,0 +1,69 @@
+// MCTerrain.ush: how terrain lies in the memory of the graphics card. Shared by the culling pass and the vertex factory; the same layout as FMCGpuVertex and FMCGpuCluster in MCTerrainGpu.h.
+#pragma once
+#define MC_QUADS_PER_CLUSTER 64
+
+float3 MCLightColor(uint I) // MCTerrainGpu_LightColor
+{
+	if (I == 0 || I > 126) return float3(1.0, 0.62, 0.32);
+	I -= 1; const uint M = I / 42; const float A = (I % 42 / 7) / 5.0, B = (I % 7) / 6.0; const float3 C = M == 0 ? float3(1, A, B) : M == 1 ? float3(A, 1, B) : float3(A, B, 1); return C * C;
+}
+
+struct FMCCluster
+{
+	int3 Section;      // of 16 blocks, Minecraft axes
+	uint FirstFace;
+	uint NumQuads;
+	uint Facing;       // 0 west 1 east 2 down 3 up 4 north 5 south, 6 = seen from everywhere
+	uint Flags;        // only columns of water and glass (MCTerrainGpu_PackClear): 1 an order, with 2, 4, 8: of the blocks on the lower side of the eye along x, y, z (else of the others); 16 its section has orders; 32 water, 64 glass
+	float3 BoxMin, BoxMax; // blocks, from the corner of the section
+	float FadeStart;   // seconds on the clock of View.RealTimeSeconds' caller; below 0 = no fade
+};
+
+FMCCluster MCUnpackCluster(uint4 A, uint4 B)
+{
+	FMCCluster C;
+	C.Section = int3(int(A.x << 8) >> 8, int(A.y << 8) >> 8, int(((A.x >> 24) | ((A.y >> 24) << 8)) << 16) >> 16).xzy; // x and z 24 bits, y 16 bits
+	C.FirstFace = A.z;
+	C.NumQuads = A.w & 0xff;
+	C.Facing = (A.w >> 8) & 0xff; C.Flags = A.w >> 16;
+	// one byte an axis, eighths of a block from one block below the section
+	C.BoxMin = float3(B.x & 0xff, (B.x >> 8) & 0xff, (B.x >> 16) & 0xff) / 8.0 - 1.0;
+	C.BoxMax = float3(B.y & 0xff, (B.y >> 8) & 0xff, (B.y >> 16) & 0xff) / 8.0 - 1.0;
+	C.FadeStart = asfloat(B.z);
+	return C;
+}
+
+// Orders: the sections of water and glass whose faces do not all lie flat have, behind their faces, lists of these faces from far to near, one for each side of the world the eye can be on. FirstFace of such a cluster is the place
+// of its list; one number a face, two in one entry: bits 0..18 how many faces to count back from there, 19..30 the block in the section (x, y, z), 31 it is water. Why this needs no sorting: MCTerrainGpu_PackClear.
+
+// A face is two numbers (MCTerrainFaces.h): bits 0..19 its shape, 20..31 the block in the section; and its shade. TerrainShapes has four entries a shape, one a corner: x | y << 16, z | which way the place in the atlas is drawn
+// in << 16 (two bits an axis: 0 not, 1 up, 2 down), the place in the atlas, the direction of the face. A shade: which entry of TerrainHues (the colours of the four corners), block light and sky light, a byte a corner.
+StructuredBuffer<uint4> TerrainShapes;
+StructuredBuffer<uint3> TerrainShades;
+StructuredBuffer<uint4> TerrainHues;
+
+uint4 MCFaceVertex(uint2 F, uint Corner) // the vertex as it was packed: x | y << 16, z | block light << 16 | sky light << 24, place in the atlas, colour
+{
+	const uint4 S = TerrainShapes[(F.x & 0xfffff) * 4 + Corner]; const uint3 L = TerrainShades[F.y]; const uint C = TerrainHues[L.x][Corner];
+	return uint4(S.x + ((F.x >> 20 & 15) << 11) + ((F.x >> 24 & 15) << 27), (S.y & 0xffff) + (F.x >> 28 << 11) + ((L.y >> Corner * 8 & 0xff) << 16) + ((L.z >> Corner * 8 & 0xff) << 24), S.z, C);
+}
+float2 MCFaceInset(uint2 F, uint Corner) { const uint B = TerrainShapes[(F.x & 0xfffff) * 4 + Corner].y >> 16; return float2((B & 3) == 1 ? 1.0 : (B & 3) == 2 ? -1.0 : 0.0, (B >> 2) == 1 ? 1.0 : (B >> 2) == 2 ? -1.0 : 0.0); }
+float3 MCFaceNormal(uint2 F) { const uint W = TerrainShapes[(F.x & 0xfffff) * 4].w; const float2 O = float2(W & 0xffff, W >> 16) / 65535.0 * 2.0 - 1.0; float3 N = float3(O, 1.0 - abs(O.x) - abs(O.y)); const float T = saturate(-N.z); N.xy += float2(N.x >= 0.0 ? -T : T, N.y >= 0.0 ? -T : T); return normalize(N); } // Minecraft's axes
+
+struct FMCVertexData
+{
+	float3 Pos;    // blocks, from the corner of the section
+	float2 UV;     // atlas, first row on top
+	float2 Light;  // block, sky: 0..240
+	float4 Color;  // as stored (sRGB bytes / 255)
+};
+
+FMCVertexData MCUnpackVertex(uint4 V, float2 TexelToUV)
+{
+	FMCVertexData D;
+	D.Pos = float3(V.x & 0xffff, V.x >> 16, V.y & 0xffff) / 2048.0 - 1.0;
+	D.Light = float2((V.y >> 16) & 0xff, V.y >> 24);
+	D.UV = float2(V.z & 0xffff, V.z >> 16) / 16.0 * TexelToUV;
+	D.Color = float4(V.w & 0xff, (V.w >> 8) & 0xff, (V.w >> 16) & 0xff, V.w >> 24) / 255.0;
+	return D;
+}

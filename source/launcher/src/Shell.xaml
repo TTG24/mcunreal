@@ -1,0 +1,184 @@
+<UserControl x:Class="MCUnrealLauncher.Shell" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="1120" Height="680" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="White" UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Ideal" Focusable="False">
+  <UserControl.Resources>
+    <LinearGradientBrush x:Key="Amber" StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFD37A" Offset="0"/><GradientStop Color="#FFAA4C" Offset="1"/></LinearGradientBrush>
+    <SolidColorBrush x:Key="Dark" Color="#2A1704"/>
+    <!-- Ink, Body, Quiet, Link, Glass, Thick, Sheet, Line, Field, Group: Themes.cs, light and dark -->
+
+    <Style x:Key="Ring"><Setter Property="Control.Template"><Setter.Value><ControlTemplate><Border Margin="-4" CornerRadius="14" BorderBrush="White" BorderThickness="2" SnapsToDevicePixels="True"/></ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key="SmallRing"><Setter Property="Control.Template"><Setter.Value><ControlTemplate><Border Margin="-2" CornerRadius="10" BorderBrush="White" BorderThickness="2"/></ControlTemplate></Setter.Value></Setter></Style>
+
+    <Style x:Key="Soft" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="{DynamicResource Field}"/><Setter Property="Padding" Value="18,0"/><Setter Property="Height" Value="40"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource SmallRing}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="B" CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Line}" BorderThickness="1"><Grid><Border x:Name="H" CornerRadius="9" Background="{DynamicResource Ink}" Opacity="0"/><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/></Grid></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Opacity" Value="0.12"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="H" Property="Opacity" Value="0.22"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Strong" TargetType="Button" BasedOn="{StaticResource Soft}"><Setter Property="Background" Value="{StaticResource Amber}"/><Setter Property="Foreground" Value="{StaticResource Dark}"/></Style>
+    <Style x:Key="Link" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource LinkInk}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource SmallRing}"/><Setter Property="FontSize" Value="13"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="Transparent" Padding="3,0,3,1"><TextBlock x:Name="T" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="T" Property="TextDecorations" Value="Underline"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Icon" TargetType="Button">
+      <Setter Property="Width" Value="44"/><Setter Property="Height" Value="36"/><Setter Property="Foreground" Value="White"/><Setter Property="FocusVisualStyle" Value="{StaticResource SmallRing}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Grid><Border x:Name="H" CornerRadius="9" Background="White" Opacity="0"/><Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"><Path.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="6" Opacity="0.6"/></Path.Effect></Path></Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Opacity" Value="0.18"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Choice" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource Quiet}"/><Setter Property="Height" Value="36"/><Setter Property="FontSize" Value="13"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource SmallRing}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Border x:Name="B" CornerRadius="8" Background="Transparent" Margin="3"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="{DynamicResource Field}"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="{StaticResource Amber}"/><Setter Property="Foreground" Value="{StaticResource Dark}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Track" TargetType="Slider">
+      <Setter Property="Height" Value="28"/><Setter Property="FocusVisualStyle" Value="{StaticResource SmallRing}"/><Setter Property="IsSnapToTickEnabled" Value="True"/><Setter Property="TickFrequency" Value="1"/><Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider"><Grid><Border Height="6" CornerRadius="3" Background="{DynamicResource Field}"/>
+        <Track x:Name="PART_Track"><Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Focusable="False"><RepeatButton.Template><ControlTemplate><Grid Background="Transparent"><Border Height="6" CornerRadius="3" Background="{StaticResource Amber}"/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate><Border Width="20" Height="20" CornerRadius="6" Background="White"><Border.Effect><DropShadowEffect ShadowDepth="1" BlurRadius="5" Opacity="0.4"/></Border.Effect></Border></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Focusable="False"><RepeatButton.Template><ControlTemplate><Border Background="Transparent"/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton></Track></Grid></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ScrollBar"><Setter Property="Width" Value="10"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate><Border CornerRadius="3" Margin="2,2" Background="{DynamicResource Quiet}" Opacity="0.6"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key="Head" TargetType="TextBlock"><Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Margin" Value="2,14,0,6"/></Style>
+    <Style x:Key="Small" TargetType="TextBlock"><Setter Property="FontSize" Value="12.5"/><Setter Property="Foreground" Value="{DynamicResource Quiet}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="Group" TargetType="Border"><Setter Property="CornerRadius" Value="11"/><Setter Property="Background" Value="{DynamicResource GroupBack}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/></Style>
+  </UserControl.Resources>
+
+  <Grid x:Name="Root">
+    <Grid x:Name="Back"/>
+    <Rectangle IsHitTestVisible="False"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#40060A18" Offset="0"/><GradientStop Color="#00060A18" Offset="0.22"/><GradientStop Color="#00060A18" Offset="0.58"/><GradientStop Color="#B0060A18" Offset="1"/></LinearGradientBrush></Rectangle.Fill></Rectangle>
+    <Rectangle x:Name="Dim" Fill="#060A18" Opacity="0" IsHitTestVisible="False"/>
+
+    <StackPanel x:Name="Title" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,86,0,0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0">
+      <StackPanel.RenderTransform><TransformGroup><ScaleTransform x:Name="TitleScale"/><TranslateTransform x:Name="TitleMove"/></TransformGroup></StackPanel.RenderTransform>
+      <TextBlock HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="92" LineHeight="100" LineStackingStrategy="BlockLineHeight"><Run Text="MC" FontWeight="Black"/><Run Text="Unreal" FontWeight="Normal"/><TextBlock.Effect><DropShadowEffect ShadowDepth="2" Direction="270" BlurRadius="26" Color="#0A1024" Opacity="0.55"/></TextBlock.Effect></TextBlock>
+      <TextBlock x:Name="Under" HorizontalAlignment="Center" FontSize="17" Margin="0,2,0,0" Text="Minecraft Java 26.4.1, drawn by Unreal Engine 5.9"><TextBlock.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="12" Color="#0A1024" Opacity="0.8"/></TextBlock.Effect></TextBlock>
+    </StackPanel>
+
+    <StackPanel x:Name="Action" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,104" Width="460">
+      <!-- a newer version: big, glowing, above Play -->
+      <Grid x:Name="News" Margin="0,0,0,20" Visibility="Collapsed" TextElement.Foreground="{DynamicResource Ink}"><Grid.RenderTransform><TranslateTransform x:Name="NewsMove"/></Grid.RenderTransform>
+        <Border CornerRadius="18" Background="#FFB455"><Border.Effect><DropShadowEffect x:Name="NewsGlow" ShadowDepth="0" BlurRadius="38" Color="#FFB347" Opacity="0.75"/></Border.Effect></Border>
+        <Border CornerRadius="18" Background="{DynamicResource Sheet}" BorderBrush="{StaticResource Amber}" BorderThickness="2.5">
+          <Grid ClipToBounds="True">
+            <Rectangle Width="90" HorizontalAlignment="Left" Margin="0,-30" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#00FFC56B" Offset="0"/><GradientStop Color="#50FFC56B" Offset="0.5"/><GradientStop Color="#00FFC56B" Offset="1"/></LinearGradientBrush></Rectangle.Fill><Rectangle.RenderTransform><TransformGroup><SkewTransform AngleX="-20"/><TranslateTransform x:Name="NewsShine" X="-160"/></TransformGroup></Rectangle.RenderTransform></Rectangle>
+            <Grid Margin="18,16,18,16"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+              <Border Width="54" Height="54" CornerRadius="14" Background="{StaticResource Amber}" VerticalAlignment="Top" Margin="0,0,16,0"><Path Data="M12,3 L12,17 M5.5,10.5 L12,17 L18.5,10.5 M4,22 L20,22" Width="24" Height="25" Stroke="{StaticResource Dark}" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"><Path.RenderTransform><TranslateTransform x:Name="NewsNod"/></Path.RenderTransform></Path></Border>
+              <StackPanel Grid.Column="1"><TextBlock x:Name="NewsTitle" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="22" FontWeight="Bold" AutomationProperties.LiveSetting="Polite"/><TextBlock x:Name="NewsText" FontSize="13.5" LineHeight="20" Foreground="{DynamicResource Body}" TextWrapping="Wrap" Margin="0,4,0,0"/></StackPanel>
+              <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,14,0,0"><TextBlock Text="Worlds, servers and settings stay." FontSize="13" Foreground="{DynamicResource Quiet}" VerticalAlignment="Center"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button Style="{StaticResource Soft}" Content="Later" Margin="0,0,10,0" Click="OnNewsLater"/><Button Style="{StaticResource Strong}" Content="Update now" Click="OnNews"/></StackPanel></Grid>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+      <Button x:Name="Main" Height="74" Width="400" FocusVisualStyle="{StaticResource Ring}" Cursor="Hand" Click="OnMain" RenderTransformOrigin="0.5,0.5" AutomationProperties.Name="Play">
+        <Button.RenderTransform><ScaleTransform x:Name="MainScale"/></Button.RenderTransform>
+        <Button.Effect><DropShadowEffect ShadowDepth="6" Direction="270" BlurRadius="28" Color="#070B18" Opacity="0.55"/></Button.Effect>
+        <Button.Template><ControlTemplate TargetType="Button"><Grid>
+          <Border x:Name="Base" CornerRadius="16" Background="{StaticResource Amber}"/>
+          <Border x:Name="Shine" CornerRadius="16" BorderThickness="1.5" BorderBrush="#8CFFFFFF" Opacity="0.7"/>
+          <Border x:Name="H" CornerRadius="16" Background="White" Opacity="0"/>
+          <ContentPresenter/></Grid>
+          <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="H" Property="Opacity" Value="0.22"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="H" Property="Opacity" Value="0.05"/></Trigger>
+            <Trigger Property="Tag" Value="busy"><Setter TargetName="Base" Property="Background" Value="#E6121828"/><Setter TargetName="Shine" Property="BorderBrush" Value="#40FFFFFF"/><Setter TargetName="H" Property="Opacity" Value="0"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+        <Grid x:Name="Bar" Width="400" Height="74">
+          <TextBlock x:Name="WordsLight" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="19" FontWeight="SemiBold" Foreground="White"/>
+          <Border x:Name="Fill" CornerRadius="16" Background="{StaticResource Amber}"/>
+          <TextBlock x:Name="Words" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="26" FontWeight="Bold" Foreground="{StaticResource Dark}"/>
+        </Grid>
+      </Button>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0" Height="26">
+        <TextBlock x:Name="Status" VerticalAlignment="Center" FontSize="14" AutomationProperties.LiveSetting="Polite"><TextBlock.Effect><DropShadowEffect ShadowDepth="0" BlurRadius="8" Color="#060A18" Opacity="0.9"/></TextBlock.Effect></TextBlock>
+        <Button x:Name="StatusLink" Style="{StaticResource Link}" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" Foreground="#FFD9A0" Visibility="Collapsed" Click="OnStatusLink"/>
+      </StackPanel>
+    </StackPanel>
+
+    <StackPanel x:Name="Who" Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="28,0,0,42" Visibility="Collapsed">
+      <Border Width="46" Height="46" CornerRadius="8" x:Name="HeadBox"><Border.Effect><DropShadowEffect ShadowDepth="2" Direction="270" BlurRadius="10" Opacity="0.5"/></Border.Effect></Border>
+      <StackPanel Margin="13,0,0,0" VerticalAlignment="Center"><TextBlock x:Name="WhoName" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="WhoNote" FontSize="12.5" Foreground="#DCE4F2"/></StackPanel>
+    </StackPanel>
+    <TextBlock x:Name="VersionText" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0,0,28,44" FontSize="12.5" Foreground="#DCE4F2" TextAlignment="Right"/>
+    <TextBlock VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,13" FontSize="12" Foreground="#C4CEE2" Text="Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft."/>
+
+    <Border x:Name="Card" Width="540" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,60,0,0" CornerRadius="20" Background="{DynamicResource Glass}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="34,28,34,28" Visibility="Collapsed" TextElement.Foreground="{DynamicResource Ink}" KeyboardNavigation.TabNavigation="Cycle">
+      <Border.RenderTransform><TranslateTransform x:Name="CardMove"/></Border.RenderTransform>
+      <StackPanel>
+        <TextBlock x:Name="CardTitle" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="CardText" FontSize="15" LineHeight="22" Foreground="{DynamicResource Body}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+        <StackPanel x:Name="CodeBox" Visibility="Collapsed" Margin="0,18,0,0">
+          <Border x:Name="WaitBar" Height="6" CornerRadius="3" Background="{DynamicResource Field}" ClipToBounds="True" Visibility="Collapsed" Margin="0,4,0,0"><Border Width="120" CornerRadius="3" HorizontalAlignment="Left" Background="{StaticResource Amber}"><Border.RenderTransform><TranslateTransform x:Name="WaitMove"/></Border.RenderTransform></Border></Border>
+          <Border x:Name="CodeFrame" Style="{StaticResource Group}" Padding="0,14"><TextBox x:Name="CodeText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" CaretBrush="Transparent" HorizontalAlignment="Center" FontFamily="Cascadia Mono, Consolas" FontSize="42" FontWeight="SemiBold" AutomationProperties.Name="Your code"/></Border>
+          <Grid x:Name="CodeRow" Margin="2,12,2,0"><TextBlock x:Name="CodeWait" Style="{StaticResource Small}" HorizontalAlignment="Left"/><TextBlock x:Name="CodeLeft" Style="{StaticResource Small}" HorizontalAlignment="Right"/></Grid>
+        </StackPanel>
+        <StackPanel x:Name="PlaceBox" Visibility="Collapsed" Margin="0,18,0,0">
+          <TextBlock x:Name="PlaceHead" Text="Where to install MCUnreal" FontSize="13" FontWeight="SemiBold" Margin="2,0,0,6"/>
+          <Border Style="{StaticResource Group}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="PlaceField" Height="42" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" VerticalContentAlignment="Center" Padding="12,0" FontSize="14.5" MaxLength="200" TextChanged="OnPlace" AutomationProperties.Name="Folder for MCUnreal"/><Button Grid.Column="1" Style="{StaticResource Soft}" Height="32" Margin="0,0,5,0" Padding="14,0" Content="Change" Click="OnChoose" AutomationProperties.Name="Choose another folder"/></Grid></Border>
+          <TextBlock x:Name="PlaceNote" Style="{StaticResource Small}" Margin="2,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <CheckBox x:Name="Tick" Checked="OnTick" Unchecked="OnTick" Visibility="Collapsed" Margin="2,16,0,0" Foreground="{DynamicResource Ink}" FontSize="14" Cursor="Hand" FocusVisualStyle="{StaticResource SmallRing}">
+          <CheckBox.Template><ControlTemplate TargetType="CheckBox"><StackPanel Orientation="Horizontal" Background="Transparent"><Border x:Name="B" Width="20" Height="20" CornerRadius="6" Background="{DynamicResource Field}" BorderBrush="{DynamicResource Quiet}" BorderThickness="1"><Path x:Name="V" Data="M3,9 L7.5,13.5 L15,5" Stroke="{StaticResource Dark}" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Hidden"/></Border><ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/></StackPanel>
+            <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="V" Property="Visibility" Value="Visible"/><Setter TargetName="B" Property="Background" Value="{StaticResource Amber}"/><Setter TargetName="B" Property="BorderThickness" Value="0"/></Trigger></ControlTemplate.Triggers></ControlTemplate></CheckBox.Template>
+        </CheckBox>
+        <TextBlock x:Name="TickNote" Visibility="Collapsed" Style="{StaticResource Small}" Margin="32,4,0,0"/>
+        <StackPanel x:Name="AppBox" Visibility="Collapsed" Margin="0,14,0,0">
+          <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+            <Grid.Resources><Style TargetType="TextBlock" BasedOn="{StaticResource Small}"><Setter Property="FontSize" Value="14"/><Setter Property="LineHeight" Value="20"/><Setter Property="Margin" Value="0,5"/></Style></Grid.Resources>
+            <TextBlock Text="1" FontWeight="Bold" Foreground="{DynamicResource LinkInk}"/><TextBlock Grid.Column="1"><Run Text="Make an app registration for &quot;Personal Microsoft accounts only&quot; and turn on &quot;Allow public client flows&quot; under Authentication."/><LineBreak/><Hyperlink x:Name="AppLink1" Foreground="{DynamicResource LinkInk}" Click="OnAzure">Open the Azure portal</Hyperlink></TextBlock>
+            <TextBlock Grid.Row="1" Text="2" FontWeight="Bold" Foreground="{DynamicResource LinkInk}"/><TextBlock Grid.Row="1" Grid.Column="1"><Run Text="Ask Mojang to approve the app. This can take some days."/><LineBreak/><Hyperlink Foreground="{DynamicResource LinkInk}" Click="OnReview">Open Mojang's form</Hyperlink></TextBlock>
+            <TextBlock Grid.Row="2" Text="3" FontWeight="Bold" Foreground="{DynamicResource LinkInk}"/><TextBlock Grid.Row="2" Grid.Column="1" Text="Paste the &quot;Application (client) ID&quot; here. It is not a secret."/>
+          </Grid>
+          <Border Style="{StaticResource Group}" Margin="0,8,0,0"><TextBox x:Name="AppField" Height="42" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" VerticalContentAlignment="Center" Padding="12,0" FontFamily="Cascadia Mono, Consolas" FontSize="15" MaxLength="40" TextChanged="OnAppField" AutomationProperties.Name="Application (client) ID"/></Border>
+          <TextBlock x:Name="AppHint" Style="{StaticResource Small}" Margin="2,7,0,0"/>
+        </StackPanel>
+        <Grid Margin="0,24,0,0"><Button x:Name="CardLink" Style="{StaticResource Link}" Content="Open the log" FontSize="14" HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" Click="OnCardLink"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="CardThird" Style="{StaticResource Soft}" Click="OnCardThird" Margin="0,0,10,0"/><Button x:Name="CardSecond" Style="{StaticResource Soft}" Click="OnCardSecond" Margin="0,0,10,0"/><Button x:Name="CardFirst" Style="{StaticResource Strong}" Click="OnCardFirst"/></StackPanel></Grid>
+      </StackPanel>
+    </Border>
+
+    <Border x:Name="ReportCard" Width="760" Height="548" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,30,0,0" CornerRadius="20" Background="{DynamicResource Thick}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="30,24,30,24" Visibility="Collapsed" TextElement.Foreground="{DynamicResource Ink}" KeyboardNavigation.TabNavigation="Cycle">
+      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel><TextBlock Text="Send a crash report" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="24" FontWeight="SemiBold"/><TextBlock FontSize="14.5" LineHeight="21" Foreground="{DynamicResource Body}" TextWrapping="Wrap" Margin="0,7,0,0" Text="This is all that would be sent, to the MCUnreal website only. No names, chat, places or addresses."/></StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource Group}" Margin="0,13,0,0"><TextBox x:Name="ReportText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Body}" SelectionBrush="#FFC062" FontFamily="Cascadia Mono, Consolas" FontSize="12.5" Padding="12,10" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="The whole report"/></Border>
+        <StackPanel Grid.Row="2" Margin="0,13,0,0"><Grid><TextBlock FontSize="13.5" Text="What did you do just before? You may leave this empty. Please write no private things."/><TextBlock x:Name="ReportCount" Style="{StaticResource Small}" HorizontalAlignment="Right"/></Grid>
+          <Border Style="{StaticResource Group}" Margin="0,6,0,0"><TextBox x:Name="ReportComment" Height="62" MaxLength="1000" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" FontSize="14" Padding="10,8" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" TextChanged="OnComment" AutomationProperties.Name="Your comment, optional"/></Border></StackPanel>
+        <Grid Grid.Row="3" Margin="0,16,0,0"><TextBlock x:Name="ReportNote" VerticalAlignment="Center" FontSize="14" Foreground="{DynamicResource LinkInk}" Margin="0,0,260,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="ReportNo" Style="{StaticResource Soft}" Content="Don't send" Margin="0,0,10,0" Click="OnReportNo"/><Button x:Name="ReportSend" Style="{StaticResource Strong}" Content="Send" Click="OnReportSend"/></StackPanel></Grid>
+      </Grid>
+    </Border>
+
+    <Grid x:Name="DragBar" VerticalAlignment="Top" Height="56" Background="Transparent">
+      <Border x:Name="TestBadge" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="9" Background="#E8C4302B" Padding="14,6"><TextBlock x:Name="TestText" FontSize="13" FontWeight="SemiBold"/></Border>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,12,0" VerticalAlignment="Center">
+        <Button x:Name="Sky" Style="{StaticResource Icon}" Click="OnSky"/>
+        <Button x:Name="Gear" Style="{StaticResource Icon}" Click="OnGear" ToolTip="Settings" AutomationProperties.Name="Settings" Tag="M8,1 L10,1 L10.5,3.2 L12.3,4 L14.3,2.8 L15.7,4.2 L14.5,6.2 L15.2,8 L17.4,8.5 L17.4,10.5 L15.2,11 L14.5,12.8 L15.7,14.8 L14.3,16.2 L12.3,15 L10.5,15.8 L10,18 L8,18 L7.5,15.8 L5.7,15 L3.7,16.2 L2.3,14.8 L3.5,12.8 L2.8,11 L0.6,10.5 L0.6,8.5 L2.8,8 L3.5,6.2 L2.3,4.2 L3.7,2.8 L5.7,4 L7.5,3.2 Z M11.8,9.5 A2.8,2.8 0 1 1 6.2,9.5 A2.8,2.8 0 1 1 11.8,9.5"/>
+        <Button x:Name="Small" Style="{StaticResource Icon}" Click="OnSmall" ToolTip="Minimize" AutomationProperties.Name="Minimize" Tag="M0,0 L11,0"/>
+        <Button x:Name="Shut" Style="{StaticResource Icon}" Click="OnShut" ToolTip="Close" AutomationProperties.Name="Close" Tag="M0,0 L10.5,10.5 M10.5,0 L0,10.5"/>
+      </StackPanel>
+    </Grid>
+
+    <Border x:Name="Panel" Width="392" HorizontalAlignment="Right" Background="{DynamicResource Sheet}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Visibility="Collapsed" TextElement.Foreground="{DynamicResource Ink}" KeyboardNavigation.TabNavigation="Cycle">
+      <Border.RenderTransform><TranslateTransform x:Name="PanelMove"/></Border.RenderTransform>
+      <Grid Margin="28,20,28,22">
+        <StackPanel>
+          <Grid><TextBlock Text="Settings" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="24" FontWeight="SemiBold"/><Button Style="{StaticResource Icon}" HorizontalAlignment="Right" Margin="0,0,-10,0" Click="OnGear" Foreground="{DynamicResource Ink}" AutomationProperties.Name="Close the settings" Tag="M0,0 L10.5,10.5 M10.5,0 L0,10.5"/></Grid>
+          <TextBlock Style="{StaticResource Head}" Text="Memory for your own worlds"/>
+          <Border Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="RamAuto" Style="{StaticResource Choice}" Content="Automatic" GroupName="ram" Checked="OnSetting"/><RadioButton x:Name="RamOwn" Style="{StaticResource Choice}" Content="Choose" GroupName="ram" Checked="OnSetting"/></UniformGrid></Border>
+          <Grid x:Name="RamRow" Margin="2,10,2,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions><Slider x:Name="Ram" Style="{StaticResource Track}" ValueChanged="OnRam" AutomationProperties.Name="Memory in gigabytes"/><TextBlock x:Name="RamText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/></Grid>
+          <TextBlock x:Name="RamNote" Style="{StaticResource Small}" Margin="2,6,0,0"/>
+          <Grid Margin="0,14,0,0"><TextBlock Text="Window" FontSize="13" FontWeight="SemiBold" Margin="2,0,0,0" VerticalAlignment="Center"/><Border Style="{StaticResource Group}" Width="222" HorizontalAlignment="Right"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions><Button x:Name="SizeLess" Style="{StaticResource Icon}" Width="40" Click="OnSize" Foreground="{DynamicResource Ink}" AutomationProperties.Name="Smaller window" Tag="M6,0 L0,6 L6,12"/><TextBlock x:Name="SizeText" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"/><Button x:Name="SizeMore" Grid.Column="2" Style="{StaticResource Icon}" Width="40" Click="OnSize" Foreground="{DynamicResource Ink}" AutomationProperties.Name="Bigger window" Tag="M0,0 L6,6 L0,12"/></Grid></Border></Grid>
+          <TextBlock Style="{StaticResource Head}" Text="Graphics"/>
+          <Border x:Name="ApiBox" Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="ApiDx" Style="{StaticResource Choice}" Content="DirectX 12" GroupName="api" Checked="OnGraphics"/><RadioButton x:Name="ApiVk" Style="{StaticResource Choice}" Content="Vulkan" GroupName="api" Checked="OnGraphics"/><RadioButton x:Name="ApiFast" Style="{StaticResource Choice}" Content="Performance" GroupName="api" Checked="OnGraphics"/></UniformGrid></Border>
+          <TextBlock x:Name="ApiNote" Style="{StaticResource Small}" Margin="2,6,0,0"/>
+          <TextBlock Style="{StaticResource Head}" Text="While you play, the launcher"/>
+          <Border Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="WhileHide" Style="{StaticResource Choice}" Content="gets small" GroupName="while" Checked="OnSetting"/><RadioButton x:Name="WhileStay" Style="{StaticResource Choice}" Content="stays" GroupName="while" Checked="OnSetting"/><RadioButton x:Name="WhileClose" Style="{StaticResource Choice}" Content="closes" GroupName="while" Checked="OnSetting"/></UniformGrid></Border>
+          <Grid><TextBlock Style="{StaticResource Head}" Text="Help in the Minecraft Launcher"/><Button x:Name="AppPage" Style="{StaticResource Link}" Content="Sign-in by code" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,5" Click="OnAppPage"/></Grid>
+          <Border Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="HelpGuide" Style="{StaticResource Choice}" Content="Guide me" GroupName="help" Checked="OnSetting"/><RadioButton x:Name="HelpHints" Style="{StaticResource Choice}" Content="Only hints" GroupName="help" Checked="OnSetting"/><RadioButton x:Name="HelpOff" Style="{StaticResource Choice}" Content="Off" GroupName="help" Checked="OnSetting"/></UniformGrid></Border>
+          <Grid><TextBlock Style="{StaticResource Head}" Text="Your Minecraft: Java Edition folder"/><Button Style="{StaticResource Link}" Content="Change" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,5" Click="OnFolder" AutomationProperties.Name="Choose another Minecraft folder"/></Grid>
+          <TextBlock x:Name="FolderText" FontSize="13.5" Margin="2,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="FolderNote" Style="{StaticResource Small}" Margin="2,3,0,0"/>
+        </StackPanel>
+        <StackPanel VerticalAlignment="Bottom">
+          <UniformGrid Rows="1" Margin="-4,0,-4,8"><Button x:Name="Verify" Style="{StaticResource Soft}" Content="Check files" Margin="4,0" Padding="4,0" Click="OnVerify"/><Button Style="{StaticResource Soft}" Content="Open the log" Margin="4,0" Padding="4,0" Click="OnLog"/><Button x:Name="Leave" Style="{StaticResource Soft}" Content="Sign out" Margin="4,0" Padding="4,0" Click="OnLeave"/></UniformGrid>
+          <Button x:Name="Unhook" Style="{StaticResource Soft}" Content="Remove MCUnreal" Click="OnUnhook"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Border x:Name="Frame" BorderBrush="#30FFFFFF" BorderThickness="1" IsHitTestVisible="False"/>
+  </Grid>
+</UserControl>

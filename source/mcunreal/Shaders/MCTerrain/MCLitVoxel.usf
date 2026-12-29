@@ -1,0 +1,102 @@
+// MCLitVoxel.usf: light that comes by way of other blocks, from a small box of voxels round the camera (MCLitVoxel.cpp). One ray a pixel of half the size, from voxel to voxel; then the pictures of the last frames and the neighbours smooth it.
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/SceneTexturesCommon.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+
+Texture3D<float4> VoxColor;  // colour of the block (gamma 2), a: 1 solid, 0.5 leaves, 0 air
+Texture3D<float4> VoxLight;  // colour and strength of the block light in this place (gamma 2), a: sky light 0..1
+float3 VoxOrigin;            // corner of the box from the camera, blocks, Unreal's axes
+float3 VoxSize;
+int3 VoxShift;               // where the corner of the box lies in the textures: they are used round and round
+float4 VoxSun;               // way to the light, 0 or 1: is there one
+float3 VoxSunColor;
+float3 VoxZenith;
+float3 VoxHorizon;
+float4 VoxSet;               // strength of block light, gate of the sky light (0 in the Nether), frame, steps
+float4 VoxGlow;              // strength of glowing blocks, pictures a history counts at most
+float2 HalfSize;             // pixels
+float4 ViewRect;             // of the full picture: left, top, width, height
+float4x4 PrevToClip;         // from the camera of now to the clip space of then
+float HistoryOk;
+Texture2D<float4> Input;
+Texture2D<float4> History;
+Texture2D<float4> InputDepth; // normal, depth
+Texture2D<float4> VelocityTex; // of the engine: how every pixel moved
+RWTexture2D<float4> Out;
+RWTexture2D<float4> OutN;
+int FilterStep;
+
+FGBufferData GBuf(float2 UV) { return GetGBufferDataUint(uint2(UV * View.BufferSizeAndInvSize.xy)); }
+int4   Vox(int3 P) { return int4((P + VoxShift) % int3(VoxSize), 0); }
+float  Curve(float L) { return L / (4.0 - 3.0 * L); }
+float3 Rel(float2 UV, float Depth) { const float2 S = (UV - 0.5) * float2(2, -2); return mul(float4(S * Depth, Depth, 1), View.ScreenToTranslatedWorld).xyz - View.TranslatedWorldCameraOrigin; }
+float2 FullUV(int2 P) { return (ViewRect.xy + (P + 0.5) / HalfSize * ViewRect.zw) * View.BufferSizeAndInvSize.zw; }
+float2 ViewUV(int2 P) { return (P + 0.5) / HalfSize; } // in the picture; FullUV in the buffer, which is larger when the window has odd sizes: Rel() needs this one
+bool   Own(FGBufferData G) { return G.ShadingModelID == SHADINGMODELID_UNLIT || abs(G.GBufferAO * 255.0 - 1.0) < 0.5; } // mobs, items and the hand bring their own light (MCLitSkin): nothing here can trail behind them
+float3 SkyIn(float3 D) { return lerp(VoxHorizon, VoxZenith, saturate(D.z * 1.4)) * saturate(D.z * 4.0 + 1.0); }
+
+// from voxel to voxel; returns the distance, or -1. At: the block that was hit, Before: the air in front of it
+float March(float3 P, float3 D, int Steps, out int3 At, out int3 Before, out float3 N)
+{
+	At = int3(floor(P)); Before = At; N = 0; const int3 S = int3(D.x > 0 ? 1 : -1, D.y > 0 ? 1 : -1, D.z > 0 ? 1 : -1); const float3 Inv = 1.0 / max(abs(D), 1e-5); float3 Next = float3(D.x > 0 ? At.x + 1 - P.x : P.x - At.x, D.y > 0 ? At.y + 1 - P.y : P.y - At.y, D.z > 0 ? At.z + 1 - P.z : P.z - At.z) * Inv; float T = 0, Hit = -1;
+	[loop] for (int i = 0; i < Steps; ++i)
+	{
+		Before = At; if (Next.x < Next.y && Next.x < Next.z) { T = Next.x; Next.x += Inv.x; At.x += S.x; N = float3(-S.x, 0, 0); } else if (Next.y < Next.z) { T = Next.y; Next.y += Inv.y; At.y += S.y; N = float3(0, -S.y, 0); } else { T = Next.z; Next.z += Inv.z; At.z += S.z; N = float3(0, 0, -S.z); }
+		if (any(At < 0) || any(At >= int3(VoxSize))) break; const float A = VoxColor.Load(Vox(At)).a; if (A > 0.75 || (A > 0.25 && frac(dot(float3(At), float3(0.37, 0.71, 0.13)) + T * 7.0) > 0.45)) { Hit = T; break; }
+	}
+	return Hit;
+}
+
+[numthreads(8, 8, 1)]
+void TraceCS(int2 P : SV_DispatchThreadID)
+{
+	if (any(P >= int2(HalfSize))) return; const FGBufferData G = GBuf(FullUV(P)); const float Depth = G.Depth; if (Depth > 20000.0 || Own(G)) { Out[P] = 0; OutN[P] = float4(0, 0, 0, 60000.0); return; } OutN[P] = float4(G.WorldNormal, Depth);
+	const float3 R = Rel(ViewUV(P), Depth), N = G.WorldNormal, Start = (R + N * 4.0) * 0.01 - VoxOrigin; float3 Sum = 0; const float2 E = frac(float2(InterleavedGradientNoise(P, 0), InterleavedGradientNoise(P.yx + float2(31.7, 77.1), 0)) + VoxSet.z * float2(0.7548777, 0.5698403)); // even over the neighbours and over the frames: much calmer than pure chance
+	const float4 H = CosineSampleHemisphere(E); const float3 D = normalize(mul(H.xyz, GetTangentBasis(N)));
+	if (any(Start < 1.0) || any(Start > VoxSize - 1.0)) { Out[P] = float4(SkyIn(D) * saturate(G.GBufferAO * 10.0), Depth); return; } // outside of the box: only the sky, as Java's light says
+	int3 At, Before; float3 Hn; const float T = March(Start, D, (int)VoxSet.w, At, Before, Hn); const float4 L = VoxLight.Load(Vox(clamp(Before, 0, int3(VoxSize) - 1)));
+	if (T < 0) Sum = SkyIn(D) * lerp(1.0, Curve(L.a), VoxSet.y); // where the ray leaves the box or gives up: how much sky that place sees
+	else
+	{
+		const float4 C = VoxColor.Load(Vox(At)), Own = VoxLight.Load(Vox(At)); const float3 Albedo = C.rgb * C.rgb; float3 In = L.rgb * L.rgb * VoxSet.x + lerp(float3(1, 1, 1), Curve(L.a).xxx, VoxSet.y) * SkyIn(Hn) * 0.8;
+		const float Facing = dot(Hn, VoxSun.xyz) * VoxSun.w; if (Facing > 0 && L.a > 0.85) { int3 A2, B2; float3 N2; if (March(Start + D * T + Hn * 0.02, VoxSun.xyz, 28, A2, B2, N2) < 0) In += VoxSunColor * Facing / PI; }
+		Sum = Albedo * In + Own.rgb * Own.rgb * VoxGlow.x; // a glowing block has light in its own place
+	}
+	Out[P] = float4(min(Sum, 40.0), Depth);
+}
+
+[numthreads(8, 8, 1)]
+void TemporalCS(int2 P : SV_DispatchThreadID)
+{
+	if (any(P >= int2(HalfSize))) return; const float4 Now = Input.Load(int3(P, 0)); const uint2 Px = uint2(FullUV(P) * View.BufferSizeAndInvSize.xy); const FGBufferData G = GBuf(FullUV(P)); if (Own(G) || G.Depth > 20000.0) { Out[P] = 0; return; }
+	float4 C = mul(float4(Rel(ViewUV(P), G.Depth), 1), PrevToClip); float2 Was = C.xy / C.w * float2(0.5, -0.5) + 0.5; float4 O = float4(Now.rgb, 1);
+	const float4 Ev = VelocityTex.Load(int3(Px, 0)); if (Ev.x > 0.0) { const float3 V = DecodeVelocityFromTexture(Ev); Was = ViewUV(P) - V.xy * float2(0.5, -0.5); C.w = ConvertFromDeviceZ(ConvertToDeviceZ(G.Depth) - V.z); } // swaying leaves and moving blocks
+	if (HistoryOk > 0 && C.w > 0 && all(Was > 0) && all(Was < 1))
+	{
+		const float2 Q = Was * HalfSize - 0.5; const int2 I = int2(floor(Q)); const float2 F = frac(Q); float4 Sum = 0; float W = 0;
+		for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1); const int2 S = clamp(I + O2, 0, int2(HalfSize) - 1); const float4 Nw = InputDepth.Load(int3(S, 0)); const float B = (O2.x ? F.x : 1 - F.x) * (O2.y ? F.y : 1 - F.y) * (abs(Nw.a - C.w) < C.w * 0.02 + 4.0 && dot(Nw.xyz, G.WorldNormal) > 0.8 ? 1.0 : 0.0); Sum += History.Load(int3(S, 0)) * B; W += B; }
+		if (W > 0.05) { Sum /= W; const float N = min(Sum.a + 1.0, VoxGlow.y); O = float4(lerp(Sum.rgb, Now.rgb, 1.0 / N), N); }
+	}
+	Out[P] = O;
+}
+
+[numthreads(8, 8, 1)]
+void FilterCS(int2 P : SV_DispatchThreadID) // neighbours on the same plane, ever farther apart
+{
+	if (any(P >= int2(HalfSize))) return; const float4 Nd = InputDepth.Load(int3(P, 0)); const float D0 = Nd.a; if (D0 > 50000.0) { Out[P] = 0; return; } const float3 N0 = Nd.xyz, R0 = Rel(ViewUV(P), D0); float4 Sum = Input.Load(int3(P, 0)); const float Num = Sum.a; float W = 1;
+	for (int k = 0; k < 8; ++k)
+	{
+		const int2 Of[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) }; const int2 S = P + Of[k] * FilterStep; if (any(S < 0) || any(S >= int2(HalfSize))) continue; const float4 N1 = InputDepth.Load(int3(S, 0));
+		const float3 R1 = Rel(ViewUV(S), N1.a); const float B = exp(-abs(dot(R1 - R0, N0)) * 0.10) * (k < 4 ? 0.75 : 0.55) * (N1.a < 50000.0 ? saturate(dot(N0, N1.xyz) * 4.0 - 2.5) + 0.02 : 0.0); Sum.rgb += Input.Load(int3(S, 0)).rgb * B; W += B;
+	}
+	Out[P] = float4(Sum.rgb / W, Num);
+}
+
+void AddPS(float4 Pos : SV_POSITION, out float4 Color : SV_Target0) // into the picture as if the blocks shone: before the lights
+{
+	const float2 UV = Pos.xy * View.BufferSizeAndInvSize.zw; const FGBufferData G = GBuf(UV); Color = 0; if (Own(G) || G.Depth > 1e6) return;
+	const float2 Q = (Pos.xy - ViewRect.xy) / ViewRect.zw * HalfSize - 0.5; const int2 I = int2(floor(Q)); const float2 F = frac(Q); const float3 N0 = G.WorldNormal, R0 = Rel((Pos.xy - ViewRect.xy) / ViewRect.zw, G.Depth); float3 Sum = 0; float W = 1e-5;
+	for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1); const int2 S = clamp(I + O2, 0, int2(HalfSize) - 1); const float D1 = InputDepth.Load(int3(S, 0)).a; const float B = (O2.x ? F.x : 1 - F.x) * (O2.y ? F.y : 1 - F.y) * exp(-abs(D1 - G.Depth) / G.Depth * 60.0) + 1e-5; Sum += Input.Load(int3(S, 0)).rgb * B; W += B; }
+	Sum *= G.GBufferAO < 0.002 && VoxSet.y > 0.5 ? 20.0 : 1.0; // MCNoSun in MCLit.ush
+	Color = float4(Sum / W * (G.DiffuseColor + G.CustomData.rgb * (G.ShadingModelID == SHADINGMODELID_TWOSIDED_FOLIAGE ? 0.3 : 0.0)) * View.PreExposure, 0);
+}

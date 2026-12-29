@@ -1,0 +1,88 @@
+// MCLens.ush: rain on the lens and water that runs off after a dive (ULTRA). A material of the post process, after the picture is finished (MCLit.cpp MakeLens).
+#pragma once
+
+float4 MCLensRnd(float2 C) { float4 P = frac(float4(C.xyx, C.y) * float4(0.1031, 0.1030, 0.0973, 0.1099)); P += dot(P, P.wzxy + 33.33); return frac((P.xxyz + P.yzzw) * P.zywx); }
+float MCLensNoise(float2 P) { const float2 I = floor(P), F = frac(P), U = F * F * (3 - 2 * F); return lerp(lerp(MCLensRnd(I).x, MCLensRnd(I + float2(1, 0)).x, U.x), lerp(MCLensRnd(I + float2(0, 1)).x, MCLensRnd(I + 1).x, U.x), U.y); }
+
+// Where the picture has to be read for the place UV. A drop shows what lies around it turned round and small, as a real one does. Rain 0..1, Film 0..1 (just out of the water); Rim: the dark edge of the drops
+float2 MCLens(float2 UV, float Aspect, float Time, float Rain, float Film, float Frost, out float Rim, out float Glint)
+{
+	const float2 Q = float2(UV.x * Aspect, UV.y); float2 Move = 0; Rim = 0; Glint = 0;
+	// drops that hit, stay for a while and dry up
+	[loop] for (int k = 0; k < 2; ++k)
+	{
+		const float S = k ? 17.0 : 8.0; const float2 P = Q * S + k * 7.3, C = floor(P); const float T = Time * (k ? 0.16 : 0.11); const float4 A = MCLensRnd(C), R = MCLensRnd(C + 91.7 * floor(T + A.w)); const float Life = frac(T + A.w);
+		if (R.w > Rain * (k ? 0.30 : 0.32)) continue; const float Big = (k ? 0.10 + 0.16 * R.z * R.z : 0.10 + 0.26 * R.z * R.z) * smoothstep(0.0, 0.05, Life) * (1.0 - smoothstep(0.55, 1.0, Life)); const float2 D = frac(P) - 0.5 - (R.xy - 0.5) * (1.0 - 2.0 * Big - 0.1); const float An = atan2(D.y, D.x), L = length(D * float2(1.0, 0.88)) / max(Big * (1.0 + 0.10 * sin(An * 2.0 + R.x * 6.3) + 0.07 * sin(An * 3.0 + R.y * 6.3)), 1e-3); // none is quite round
+		if (L < 1.0) { Move = -D * (1.6 + 1.4 * (1.0 - L)) / S; Rim = smoothstep(0.45, 1.0, L) * (0.06 + 0.16 * saturate(-D.y / max(Big, 1e-3))); const float2 G = D / max(Big, 1e-3) - float2(-0.36, 0.42); Glint = (1.0 - smoothstep(0.0, 0.20, length(G * float2(1.0, 1.6)))) * 0.5; }
+	}
+	// some are too heavy and run down, with a trail of small ones
+	{
+		const float S = 9.0; const float C = floor(Q.x * S); const float4 A = MCLensRnd(float2(C, 3.0)); const float Speed = 0.10 + 0.16 * A.x, T = Time * Speed + A.y * 9.0, Turn = floor(T); const float4 R = MCLensRnd(float2(C, Turn + 17.0));
+		if (R.w < Rain * 0.60)
+		{
+			const float Y = frac(T) * 1.35 - 0.12 + 0.02 * sin(Time * 3.0 + A.z * 20.0), X = (C + 0.5 + (R.x - 0.5) * 0.45 + 0.06 * sin(UV.y * 19.0 + R.y * 30.0)) / S; const float2 D = Q - float2(X, Y); const float Big = 0.013 + 0.010 * R.z, L = length(D * float2(1.0, D.y < 0 ? 0.55 : 1.0)) / Big;
+			if (L < 1.0) { Move = -D * 2.4; Rim = smoothstep(0.45, 1.0, L) * (0.06 + 0.16 * saturate(-D.y / Big)); const float2 G = D / Big - float2(-0.34, 0.40); Glint = (1.0 - smoothstep(0.0, 0.22, length(G * float2(1.0, 1.6)))) * 0.5; }
+			else if (D.y < 0 && D.y > -0.42) { const float2 B = float2(D.x, frac(Q.y * 26.0) / 26.0 - 0.019); const float Small = Big * 0.42 * (1.0 + D.y / 0.42) * MCLensRnd(float2(C, floor(Q.y * 26.0))).x; if (length(B) < Small) { Move = -B * 2.0; Rim = 0.05; } }
+		}
+	}
+	// a skin of water that runs off
+	if (Film > 0.0) { const float2 F = float2(Q.x * 5.0, Q.y * 1.7 - Time * 0.9); const float A = MCLensNoise(F), B = MCLensNoise(F + float2(0.07, 0)), C = MCLensNoise(F + float2(0, 0.07)); Move += float2(A - B, A - C) * Film * 0.22 * smoothstep(0.0, 0.5, UV.y + Film); }
+	// frost that grows in from the edges, needles of ice that bend the picture
+	if (Frost > 0.0) { const float2 E = min(UV, 1.0 - UV) * float2(Aspect, 1.0); const float In = min(E.x, E.y), Ice = MCLensNoise(Q * 34.0) * 0.5 + MCLensNoise(Q * 80.0 + 5.0) * 0.3 + (1.0 - abs(2.0 * MCLensNoise(Q * 13.0 + MCLensNoise(Q * 50.0)) - 1.0)) * 0.35, Arm = 1.0 - abs(2.0 * MCLensNoise(Q * 7.0 + 3.0 * MCLensNoise(Q * 3.0)) - 1.0), K = smoothstep(0.0, 0.07, Frost * (0.07 + 0.13 * Ice + 0.10 * Arm * Arm) - In * 0.9); Move += (float2(MCLensNoise(Q * 60.0), MCLensNoise(Q * 60.0 + 9.0)) - 0.5) * 0.012 * K; Glint = max(Glint, K * (0.30 + 0.60 * Ice)); /* only along the edges: over the whole picture it bent everything */ }
+	return clamp(UV + Move * float2(1.0 / Aspect, 1.0), 0.002, 0.998);
+}
+
+// ---- the arrival in a world (Render/MCEnter.cpp) ----
+// Turn the ray about two axes, by the hash of its cube
+float3 MCEnterTurn(float3 V, float2 A) { float2 Sc; sincos(A.x, Sc.x, Sc.y); V.xy = float2(V.x * Sc.y - V.y * Sc.x, V.x * Sc.x + V.y * Sc.y); sincos(A.y, Sc.x, Sc.y); V.yz = float2(V.y * Sc.y - V.z * Sc.x, V.y * Sc.x + V.z * Sc.y); return V; }
+
+// The space between the worlds in the direction D, whose -z is the way one falls. Way: 1 world, 2 Nether, 3 End, 4 back from the Nether, 5 back from the End
+float3 MCEnterVoid(float3 D, float Way, float S, float Time, float Day, float Dusk) // Day, Dusk: the hour in the Overworld
+{
+	const bool bNether = Way == 2.0 || Way == 4.0, bEnd = Way == 3.0 || Way == 5.0; const float Ahead = saturate(-D.z), R = length(D.xy) / max(Ahead, 0.05), Turn = atan2(D.y, D.x); float3 C;
+	const float Late = Way == 2.0 ? smoothstep(0.0, 0.30, S) : Way >= 4.0 ? smoothstep(0.0, 0.45, S) : 0.0;
+	if (bNether) // the portal wraps round one and melts into heat; on the way back into sky
+	{
+		const float A = Turn + 1.6 * log(R + 0.15) - Time * 0.9; const float2 Q = float2(cos(A), sin(A)) * 2.2; const float N = MCLensNoise(Q * 1.7 + float2(0, log(R + 0.1) * 2.0 + Time * 1.3)), M = MCLensNoise(Q * 4.1 + float2(Time * 0.7, -log(R + 0.1) * 5.0)), B = pow(saturate(N * 0.75 + M * 0.45), 2.4);
+		const float3 Purple = lerp(float3(0.045, 0.008, 0.11), float3(0.62, 0.22, 1.0), B), Heat = lerp(float3(0.12, 0.012, 0.004), float3(1.0, 0.36, 0.06), B), Sky = lerp(float3(0.20, 0.38, 0.66), float3(0.78, 0.90, 1.0), B) * lerp(lerp(float3(0.11, 0.14, 0.27), 1.0, Day), float3(1.15, 0.70, 0.52), Dusk * 0.8); C = lerp(Purple, Way == 2.0 ? Heat : Sky, Late) + (Way == 2.0 ? lerp(float3(0.5, 0.25, 0.9), float3(1.0, 0.5, 0.15), Late) : float3(0.6, 0.6, 1.0)) * exp(-R * 3.5) * 0.7;
+	}
+	else if (bEnd) { const float N = MCLensNoise(D.xy * 3.0 + D.z + Time * 0.05) * MCLensNoise(D.yx * 7.0 + 4.0 - Time * 0.03); C = lerp(float3(0.006, 0.003, 0.012), float3(0.20, 0.07, 0.34), N * N * 1.6); if (Way == 5.0) C = lerp(C, float3(0.30, 0.52, 0.86), Late); }
+	else { const float Cl = MCLensNoise(D.xy / max(Ahead, 0.2) * 3.0 + Time * 0.3) * 0.6 + MCLensNoise(D.xy / max(Ahead, 0.2) * 7.0 - Time * 0.2) * 0.4; 
+		const float A2 = Ahead * Ahead, Mid = exp(-R * 1.8); C = lerp(float3(0.05, 0.13, 0.36), float3(0.40, 0.66, 0.96), A2) + float3(0.50, 0.40, 0.26) * Mid + 0.10 * Cl * Ahead;
+		const float3 Night = lerp(float3(0.006, 0.010, 0.034), float3(0.035, 0.062, 0.150), A2) + float3(0.26, 0.32, 0.46) * exp(-R * 3.0) + 0.030 * Cl * Ahead, Low = lerp(float3(0.13, 0.07, 0.22), float3(0.82, 0.38, 0.24), A2) + float3(0.60, 0.42, 0.16) * Mid + 0.10 * Cl * Ahead * float3(1.0, 0.6, 0.4); C = lerp(lerp(Night, C, Day), Low, Dusk * 0.85);
+	} // blue, and light at the bottom
+	if (Ahead <= 0.06) return C;
+	// specks that fly past
+	const float2 P = D.xy / Ahead; const float Quick = 0.16; /* how fast says the clock */
+	[loop] for (int k = 0; k < 8; ++k) { const float U = Time * Quick + k / 8.0, Z = 1.0 - frac(U); const float2 G = P * Z * 14.0 + floor(U) * 7.7 + k * 13.1; const float4 H = MCLensRnd(floor(G)); const float2 F = frac(G) - 0.5 - (H.xy - 0.5) * 0.7; const float Sz = 0.035 + 0.05 * H.z; if (H.w < 0.17) C += (bNether ? lerp(float3(0.8, 0.4, 1.0), float3(1.0, 0.55, 0.15), Way == 2.0 ? Late : 0.0) : bEnd ? float3(0.75, 0.65, 1.0) : 1.0) * step(max(abs(F.x), abs(F.y)), Sz) * smoothstep(0.0, 0.3, 1.0 - Z) * smoothstep(0.02, 0.15, Z) * (bEnd ? 0.9 : 0.55); }
+	// pieces of the world that drift past, turning
+	float Best = 1e9;
+	[loop] for (int j = 0; j < 7; ++j)
+	{
+		const float U = Time * Quick * 0.75 + j / 7.0, Z = 46.0 * (1.0 - frac(U)) + 0.4, Cell = 11.0; const float2 At = P * Z, Off = MCLensRnd(float2(j + 0.5, floor(U))).xy * 50.0, C2 = floor((At + Off) / Cell); const float4 H = MCLensRnd(C2 + j * 17.3 + floor(U) * 3.1); if (H.w > 0.55) continue;
+		const float2 Mid = (C2 + 0.5 + (H.xy - 0.5) * 0.45) * Cell - Off; if (dot(Mid, Mid) < 6.0) continue; const float Half = 0.45 + 0.9 * H.z * H.z; const float2 Sp = float2(H.x * 6.3 + Time * (H.y - 0.5) * 2.0, H.y * 6.3 + Time * (H.z - 0.5) * 2.4);
+		const float3 O = MCEnterTurn(-float3(Mid, -Z), Sp), V = MCEnterTurn(D, Sp), Iv = 1.0 / (abs(V) < 1e-5 ? 1e-5 : V), T0 = (-Half * sign(V) - O) * Iv, T1 = (Half * sign(V) - O) * Iv; const float In = max(T0.x, max(T0.y, T0.z)), Out2 = min(T1.x, min(T1.y, T1.z)); if (In > Out2 || In < 0.0 || In > Best) continue; Best = In;
+		const float3 L = (O + V * In) / Half; const float3 Al = abs(L); const bool bX = Al.x >= Al.y && Al.x >= Al.z, bY = !bX && Al.y >= Al.z; const float2 Fc = bX ? L.yz : bY ? L.xz : L.xy; const float Grain = 0.80 + 0.32 * MCLensRnd(floor((Fc * 0.5 + 0.5) * 7.999) + C2 * 3.0 + j).x, Side = bX ? 0.62 : bY ? 0.80 : 1.0;
+		const float3 Own = bNether && Way == 2.0 ? (H.x < 0.18 ? float3(1.6, 1.0, 0.42) : H.x < 0.36 ? float3(0.10, 0.06, 0.16) : float3(0.34, 0.09, 0.09)) : Way == 3.0 ? (H.x < 0.35 ? float3(0.07, 0.05, 0.11) : H.x < 0.5 ? float3(0.52, 0.36, 0.52) : float3(0.74, 0.76, 0.52)) : (H.x < 0.3 ? float3(0.24, 0.44, 0.14) : H.x < 0.55 ? float3(0.36, 0.24, 0.15) : H.x < 0.85 ? float3(0.40, 0.40, 0.41) : float3(0.44, 0.33, 0.18));
+		C = lerp(Own * Grain * Side * (bEnd ? 0.8 : 1.05) * (Way == 1.0 || Way == 4.0 ? lerp(lerp(float3(0.20, 0.25, 0.40), 1.0, Day), float3(1.05, 0.76, 0.62), Dusk * 0.8) : 1.0), C, saturate(0.75 * pow(In / 60.0, 1.6) + smoothstep(0.90, 1.0, 1.0 - frac(U)))); // far ones stand in the haze
+	}
+	return C;
+}
+
+// Pic: the finished picture; Rel: the place of the pixel from the camera, blocks; World: the same in the world; D: the ray. E0: way + 1, how far (0..1), clock, from above; E1: the feet from the camera
+float3 MCEnter(float3 Pic, float3 Rel, float3 World, float3 D, float3 Fwd, float3 Right, float3 Up, float4 E0, float4 E1)
+{
+	if (E0.x < 0.5) return Pic; const float S = E0.y; const float3 Dv = fmod(E0.w, 2.0) > 0.5 ? D : float3(float2(-dot(D, Right), dot(D, Up)) * sin(E1.w) + float2(dot(D, Up), dot(D, Right)) * cos(E1.w), -dot(D, Fwd)); const float Far = length(Rel); const bool bSky = Far > 1500.0;
+	const float P = saturate((S - 0.05) / 0.80), Wave = S <= 0.0 ? -1.0 : 2.0 + 620.0 * pow(P, 2.7);
+	float Show, Edge = 0.0;
+	if (S <= 0.0) Show = 0.0;
+	else if (bSky) Show = smoothstep(0.55, 0.95, S);
+	else
+	{
+		const float3 In = World + D * 0.01, Cell = floor(In), F = In - Cell, Off = abs(F - 0.5); const float4 H = MCLensRnd(Cell.xy + Cell.z * float2(37.1, 17.7)); const float Dist = length(Cell + 0.5 - World + Rel - E1.xyz) * (0.80 + 0.40 * H.x), Grow = saturate((Wave - Dist) / (1.5 + 0.10 * Wave)); // each block has its own moment
+		const bool bX = Off.x >= Off.y && Off.x >= Off.z, bY = !bX && Off.y >= Off.z; const float Fc = 2.0 * (bX ? max(Off.y, Off.z) : bY ? max(Off.x, Off.z) : max(Off.x, Off.y)); // a face grows from its middle
+		const float Fine = saturate(1.0 - Far / 260.0), Size = Grow * 1.25; Show = lerp(Grow, Fc < Size ? 1.0 : 0.0, Fine); Edge = Grow > 0.0 && Grow < 1.0 ? saturate(1.0 - Grow) * (0.35 + 0.65 * smoothstep(0.25, 0.0, abs(Size - Fc))) * Show : 0.0;
+	}
+	const float3 Hot = E0.x < 1.5 ? float3(0.55, 0.85, 1.0) : E0.x < 2.5 ? float3(1.0, 0.42, 0.10) : E0.x < 3.5 ? float3(0.75, 0.42, 1.0) : float3(0.65, 0.55, 1.0);
+	if (Show < 1.0) Pic = lerp(MCEnterVoid(Dv, E0.x, S, E0.z, fmod(floor(E0.w * 0.5), 16.0) / 15.0, floor(floor(E0.w * 0.5) / 16.0) / 15.0), Pic, Show); return Pic + Hot * Edge * 0.9;
+}

@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""SKY — sky/cloud sprite atlas builder (TASK-SKY deliverable 1).
+
+Extracts from G:/minecraftunreal/mc264-data/client-26.4.jar:
+  assets/minecraft/textures/environment/celestial/sun.png            32x32 P
+  assets/minecraft/textures/environment/celestial/moon/*.png         8x 32x32 P
+  assets/minecraft/textures/environment/clouds.png                   256x256 mode '1'
+  assets/minecraft/textures/environment/rain.png                     64x256 RGBA
+  assets/minecraft/textures/environment/snow.png                     64x256 P
+
+Packs Content/MCUnreal/Textures/mcsky.png (384x288, top-down rows):
+  row 0  y=0..31   : sun    x=0..31
+                     moon_p x=32+32p, p=0..7 in MoonPhase enum order
+                     (MoonPhase.class static init :122-183: FULL_MOON, WANING_GIBBOUS,
+                      THIRD_QUARTER, WANING_CRESCENT, NEW_MOON, WAXING_CRESCENT,
+                      FIRST_QUARTER, WAXING_GIBBOUS; sprite = getSerializedName())
+  row 1  y=32..287 : clouds 256x256 x=0..255 | rain 64x256 x=256..319 | snow 64x256 x=320..383
+
+Stars are PROCEDURAL (no texture): SkyRenderer.buildStars :1523 seeds
+RandomSource.createThreadLocalInstance(10842L), 1500 tries -> 764 quads
+(lengthSquared in (0.010000001, 1.0), dir = normalize*100). See MCSkyRenderer.cpp.
+
+Cloud mask semantics (CloudRenderer): cell presence from clouds.png alpha;
+emitted as GCloudBits uint32[2048], bit i = png pixel (i%256, i/256) top-down,
+present = alpha >= 10. Vanilla samples mask at world-locked cells
+(CloudRenderer getSizeForCloudDistance/buildMesh: mask = cells[floorMod(cellZ+dz,256)*256
++ floorMod(cellX+dx,256)]).
+
+UV convention: FCAtlasUV V0 = image-top (y/288). Mesh UVs flip V (PMC
+UV0 = (U, 1-V), MCChunkActor.cpp SetSectionMesh :448-534) and MCTextureUtil
+row-flips on upload (double flip -> buffer row = image row).
+
+Re-runnable: PYTHONIOENCODING=utf-8 python Tools/sky_build.py
+"""
+import io
+import os
+import sys
+import zipfile
+
+from PIL import Image
+
+JAR = r"G:/minecraftunreal/mc264-data/client-26.4.jar"
+REPO = r"G:/minecraftunreal/mcunreal"
+OUT_PNG = os.path.join(REPO, "Content/MCUnreal/Textures/mcsky.png")
+OUT_H = os.path.join(REPO, "Source/mcunreal/Public/Generated/MCSkySprites.generated.h")
+
+ENV = "assets/minecraft/textures/environment/"
+MOON_ORDER = [  # MoonPhase.class enum order (static init :122-183) == sprite names
+    ("FULL_MOON", "full_moon"),
+    ("WANING_GIBBOUS", "waning_gibbous"),
+    ("THIRD_QUARTER", "third_quarter"),
+    ("WANING_CRESCENT", "waning_crescent"),
+    ("NEW_MOON", "new_moon"),
+    ("WAXING_CRESCENT", "waxing_crescent"),
+    ("FIRST_QUARTER", "first_quarter"),
+    ("WAXING_GIBBOUS", "waxing_gibbous"),
+]
+
+AW, AH = 384, 288
+CLOUD_ALPHA_MIN = 10  # present threshold (8-bit alpha)
+
+
+def main():
+    zf = zipfile.ZipFile(JAR)
+
+    def load(rel):
+        key = ENV + rel
+        if key not in zf.namelist():
+            sys.exit(f"FATAL: missing {key} in jar")
+        return Image.open(io.BytesIO(zf.read(key))).convert("RGBA")
+
+    sun = load("celestial/sun.png")
+    moons = [(n, load(f"celestial/moon/{s}.png")) for n, s in MOON_ORDER]
+    clouds = load("clouds.png")
+    rain = load("rain.png")
+    snow = load("snow.png")
+
+    # --- size assertions vs jar originals ---
+    assert sun.size == (32, 32), sun.size
+    for n, m in moons:
+        assert m.size == (32, 32), (n, m.size)
+    assert clouds.size == (256, 256), clouds.size
+    assert rain.size == (64, 256), rain.size
+    assert snow.size == (64, 256), snow.size
+    print(f"loaded: sun {sun.size}, 8 moons {moons[0][1].size}, clouds {clouds.size}, "
+          f"rain {rain.size}, snow {snow.size}")
+
+    # --- pack ---
+    atlas = Image.new("RGBA", (AW, AH), (0, 0, 0, 0))
+    atlas.paste(sun, (0, 0))
+    for p, (n, m) in enumerate(moons):
+        atlas.paste(m, (32 + 32 * p, 0))
+    atlas.paste(clouds, (0, 32))
+    atlas.paste(rain, (256, 32))
+    atlas.paste(snow, (320, 32))
+
+    os.makedirs(os.path.dirname(OUT_PNG), exist_ok=True)
+    atlas.save(OUT_PNG)
+    print(f"wrote {OUT_PNG} ({os.path.getsize(OUT_PNG)/1024:.0f} KiB) {AW}x{AH}")
+
+    # --- cloud mask bits (top-down row-major, i = y*256 + x) ---
+    cpx = clouds.load()
+    bits = [0] * 2048
+    npresent = 0
+    for y in range(256):
+        for x in range(256):
+            if cpx[x, y][3] >= CLOUD_ALPHA_MIN:
+                i = y * 256 + x
+                bits[i >> 5] |= 1 << (i & 31)
+                npresent += 1
+    print(f"cloud cells present: {npresent} / 65536")
+
+    # --- slot table: (name, x, y, w, h) ---
+    slots = [("sun", 0, 0, 32, 32)]
+    for p, (n, m) in enumerate(moons):
+        slots.append((f"moon_{p}_{n.lower()}", 32 + 32 * p, 0, 32, 32))
+    slots.append(("clouds", 0, 32, 256, 256))
+    slots.append(("rain", 256, 32, 64, 256))
+    slots.append(("snow", 320, 32, 64, 256))
+    # indices: 0 sun, 1..8 moons, 9 clouds, 10 rain, 11 snow
+    NS = len(slots)
+    assert NS == 12
+
+    L = []
+    A = L.append
+    A("// MCSkySprites.generated.h — GENERATED by Tools/sky_build.py — do not edit by hand.")
+    A("//")
+    A("// Origin data (G:/minecraftunreal/mc264-data/client-26.4.jar):")
+    A("//   assets/minecraft/textures/environment/celestial/sun.png        32x32")
+    A("//   assets/minecraft/textures/environment/celestial/moon/*.png     8x 32x32")
+    A("//   assets/minecraft/textures/environment/clouds.png               256x256 (mask only;")
+    A("//     vanilla clouds are flat vertex-colored quads — CloudRenderer never samples the PNG")
+    A("//     per pixel; presence mask -> GCloudBits)")
+    A("//   assets/minecraft/textures/environment/rain.png                 64x256")
+    A("//   assets/minecraft/textures/environment/snow.png                 64x256")
+    A("// Moon phase order = net/minecraft/world/level/MoonPhase.class enum (static init :122-183);")
+    A("// sprite name = getSerializedName(); SkyRenderer.buildMoonPhases :1382 lays 8 phases x 4")
+    A("// verts, drawIndexed baseVertex = MoonPhase.index()*4 (renderMoon :678-681).")
+    A("// Moon phase timeline = data/minecraft/timeline/moon.json (period 192000, keyframe every")
+    A("// 24000 ticks: full_moon, waning_gibbous, third_quarter, waning_crescent, new_moon,")
+    A("// waxing_crescent, first_quarter, waxing_gibbous; AttributeTypes MOON_PHASE =")
+    A("// ofNotInterpolated -> step function, phase = floorMod(t,192000)/24000).")
+    A("// Stars: PROCEDURAL, SkyRenderer.buildStars :1523, seed 10842L, 764 quads (no texture).")
+    A("//")
+    A("// Atlas layout (top-down): row0 y=0..31 sun + 8 moons (x=32+32p);")
+    A("// row1 y=32..287 clouds x=0..255 | rain x=256..319 | snow x=320..383.")
+    A("// UVs: V0 = image-top (y/H). Mesh UV V flips (PMC UV0=(U,1-V), MCChunkActor.cpp :448-534);")
+    A("// MCTextureUtil row-flips on upload (double flip -> buffer row = image row).")
+    A("#pragma once")
+    A("")
+    A("#include \"CoreMinimal.h\"")
+    A("")
+    A("namespace GMCAtlasSky {")
+    A("")
+    A(f"static const uint32 GSkyAtlasWidth = {AW};")
+    A(f"static const uint32 GSkyAtlasHeight = {AH};")
+    A("")
+    A("// Sprite indices")
+    A("enum ESKYSprite {")
+    A("\tSKY_SUN = 0,")
+    A("\tSKY_MOON_FIRST = 1,   // + phase p (0=FULL_MOON .. 7=WAXING_GIBBOUS, MoonPhase order)")
+    A("\tSKY_CLOUDS = 9,       // mask source (GCloudBits); flat quads, texture not sampled")
+    A("\tSKY_RAIN = 10,")
+    A("\tSKY_SNOW = 11,")
+    A("\tSKY_NUM = 12")
+    A("};")
+    A("")
+    A("// Moon phase -> sprite index: SKY_MOON_FIRST + phase (phase from moon.json timeline).")
+    A("")
+    A("struct FCAtlasRect { uint32 X, Y, W, H; };")
+    A(f"static const FCAtlasRect GSkyRects[SKY_NUM] = {{")
+    for name, x, y, w, h in slots:
+        A(f"\t{{ {x}, {y}, {w}, {h} }}, // {name}")
+    A("};")
+    A("")
+    A("// Same rect as 0..1 UV, V0 = image top (mesh UV flips V; see header comment).")
+    A("struct FCAtlasUV { float U0, V0, U1, V1; };")
+    A(f"static const FCAtlasUV GSkyUVs[SKY_NUM] = {{")
+    for name, x, y, w, h in slots:
+        A(f"\t{{ {x/AW:.9f}f, {y/AH:.9f}f, {(x+w)/AW:.9f}f, {(y+h)/AH:.9f}f }}, // {name}")
+    A("};")
+    A("")
+    A("// Cloud presence mask: clouds.png alpha >= 10. Bit i = png pixel (i%256, i/256), top-down,")
+    A("// i = y*256+x. Vanilla world-locked cell sampling: cell (cx,cz) present iff bit")
+    A("// floorMod(cz,256)*256 + floorMod(cx,256) set (CloudRenderer buildMesh/tryBuildCell).")
+    A(f"static const uint32 GCloudBits[2048] = {{")
+    for r in range(0, 2048, 8):
+        row = ", ".join(f"0x{b:08X}u" for b in bits[r:r + 8])
+        A(f"\t{row},")
+    A("};")
+    A("")
+    A("// Moon phase names (MoonPhase.class enum order), for debug/cites.")
+    A("static const char* GSkyMoonPhaseNames[8] = {")
+    for p, (n, s) in enumerate(MOON_ORDER):
+        A(f"\t\"{s}\", // {p} {n}")
+    A("};")
+    A("")
+    A("} // namespace GMCAtlasSky")
+
+    os.makedirs(os.path.dirname(OUT_H), exist_ok=True)
+    with open(OUT_H, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(L) + "\n")
+    print(f"wrote {OUT_H} ({os.path.getsize(OUT_H)/1024:.0f} KiB)")
+
+    # ---------------- verification ----------------
+    saved = Image.open(OUT_PNG)
+    assert saved.size == (AW, AH), saved.size
+    apx = saved.load()
+
+    # full-tile pixel equality for every slot vs jar originals
+    srcs = {"sun": sun, "clouds": clouds, "rain": rain, "snow": snow}
+    for p, (n, m) in enumerate(moons):
+        srcs[f"moon_{p}_{n.lower()}"] = m
+    for name, x, y, w, h in slots:
+        crop = saved.crop((x, y, x + w, y + h))
+        assert list(crop.getdata()) == list(srcs[name].getdata()), f"pixel mismatch {name}"
+    print("verify (a): all 12 slots full-tile pixel equality vs jar PNGs — PASS")
+
+    # sun center pixel (jar sun.png (16,16) == (255,255,217,255) per prior extraction)
+    c = sun.getpixel((16, 16))
+    assert c == (255, 255, 217, 255), c
+    assert apx[16, 16] == c
+    print(f"verify (b): sun center (16,16) = {c} — PASS")
+
+    # cloud mask count
+    assert npresent == 18103, npresent
+    # round-trip: bit decode matches alpha>=10 scan
+    for y in range(0, 256, 37):
+        for x in range(0, 256, 53):
+            i = y * 256 + x
+            b = (bits[i >> 5] >> (i & 31)) & 1
+            assert b == (1 if cpx[x, y][3] >= CLOUD_ALPHA_MIN else 0), (x, y)
+    print(f"verify (c): cloud mask {npresent}/65536 present, bit round-trip sampled — PASS")
+
+    # UV rect sanity: re-parse emitted header UVs and compare to slot-table formula
+    import re
+    with open(OUT_H, encoding="utf-8") as f:
+        hsrc = f.read()
+    m = re.search(r"GSkyUVs\[SKY_NUM\] = \{(.*?)\};", hsrc, re.S)
+    uvs = [tuple(float(v) for v in re.findall(r"([\d.]+)f", row))
+           for row in m.group(1).splitlines() if "{" in row]
+    assert len(uvs) == NS and all(len(u) == 4 for u in uvs), uvs[:2]
+    for (name, x, y, w, h), (U0, V0, U1, V1) in zip(slots, uvs):
+        assert abs(U0 - x / AW) < 1e-6 and abs(V0 - y / AH) < 1e-6 \
+            and abs(U1 - (x + w) / AW) < 1e-6 and abs(V1 - (y + h) / AH) < 1e-6, name
+    print("verify (d): header UVs match slot-table formula (V0 = y/H image-top) — PASS")
+
+
+if __name__ == "__main__":
+    main()
