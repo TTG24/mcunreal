@@ -35,7 +35,7 @@ static class Game
         string U(string p) => p.Replace('\\', '/'); var b = new StringBuilder(); void Add(string a) => b.Append(b.Length > 0 ? " " : "").Append(a);
         if (HasPackage) Add($"-UserDir=\"{U(Paths.GameProject)}/\""); else { Add($"\"{U(Path.Combine(Paths.GameProject, "MCUnreal.uproject"))}\""); Add("-game"); } Add(api == "vulkan" ? "-vulkan" : "-dx12");
         if (s.Window == "fullscreen") { Add("-fullscreen"); Add($"-ResX={Native.ScreenWidth} -ResY={Native.ScreenHeight}"); } else { var w = s.Window.Split('x'); Add("-windowed"); Add($"-ResX={w[0]} -ResY={w[1]}"); }
-        Add("-mc.username=" + who.Name); Add($"-mcaccount=\"{U(Paths.Account)}\""); if (s.WorldRam > 0) Add("-mc.world.ram=" + s.WorldRam);
+        Add("-mc.username=" + who.Name); Add($"-mcaccount=\"{U(Paths.Account)}\""); if (s.WorldRam > 0) Add("-mc.world.ram=" + s.WorldRam); if (s.Mods != "none") Add($"-mcmods=\"{U(Mods.Folder(s.Mods))}\" -mcagain"); if (ModClient.Prepare(s, who) is { } half) Add($"-mcmodclient=\"{U(half)}\"");
         if (Paths.Installed) { if (Setup.Java() is { } j) Add($"-mcjava=\"{U(j)}\""); Add($"-mcdata=\"{U(Path.GetDirectoryName(Setup.ServerJar))}\""); Add("\"-ExecCmds=t.MaxFPS 0\""); } else Add("\"-ExecCmds=mc.test.cmdfile.path mc_cmd_Player.txt,t.MaxFPS 0\""); Add("\"-LogCmds=LogMCNoise off\""); Add($"-abslog=\"{U(Paths.Log)}\""); return b.ToString();
     }
 
@@ -48,11 +48,26 @@ static class Game
         return (api, null);
     }
 
+    static string AgainFile => Path.Combine(Paths.Saved, "again.txt");
+    /// A server with mods may count its things in another order. The game writes down that order and the server's name, ends, and is started once more with both. Only these two are taken from the file.
+    static string Again()
+    {
+        try
+        {
+            if (!File.Exists(AgainFile)) return null; var t = File.ReadAllText(AgainFile); File.Delete(AgainFile); var m = System.Text.RegularExpressions.Regex.Match(t, "^-mcorder=\"[^\"]*/([0-9a-f]{32}\\.order)\" -quickPlayMultiplayer=\"([0-9A-Za-z._:-]{1,255})\"$"); if (!m.Success) return null;
+            var order = Path.Combine(Paths.Saved, "ModTables", m.Groups[1].Value); return File.Exists(order) ? $" -mcorder=\"{order.Replace('\\', '/')}\" -quickPlayMultiplayer=\"{m.Groups[2].Value}\"" : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
     public static async Task<Ending> Play(Settings s, Player who, Action<string> started)
+    {
+        Again(); var end = await Once(s, who, "", started); for (int n = 0; n < 3 && !end.Crashed && Again() is { } more; ++n) end = await Once(s, who, more, _ => { }); return end; // one left from before does not count
+    }
+    static async Task<Ending> Once(Settings s, Player who, string more, Action<string> started)
     {
         var exe = HasPackage ? Packaged : FindEngine(s) ?? throw new Trouble("engine", "Unreal Engine 5.9 was not found", "Choose the folder UE_5.9, where the Epic Games Launcher has installed it. The launcher remembers it.");
         if (!Setup.IsBuilt) throw new Trouble("notbuilt", "The game is being built or was never built", "Its program file is missing. When a build is running, wait until it is done and try again.");
-        var (api, note) = ChooseApi(!Paths.DryRun); var args = Arguments(s, who, api);
+        var (api, note) = ChooseApi(!Paths.DryRun); var args = Arguments(s, who, api) + more;
         if (Paths.DryRun) { Paths.Write(Path.Combine(Paths.Data, "command.txt"), Encoding.UTF8.GetBytes($"\"{exe}\" {args}")); started(note); return new Ending(false, 0, "Dry run: the game was not started. The command line is in " + Path.Combine(Paths.Data, "command.txt")); }
         var begun = DateTime.UtcNow;
         using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, WorkingDirectory = Paths.Project }) ?? throw new Trouble("start", "The game did not start", "Windows could not start Unreal Engine.");

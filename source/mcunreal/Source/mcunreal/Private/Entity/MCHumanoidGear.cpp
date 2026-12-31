@@ -56,19 +56,19 @@ const char* ArmPath(const FString& Type, bool bRight) // copper golems, vexes an
 }
 void IntoHand(const FMCGearCtx& C, FMCPose& P, int32 Arm)
 {
-	const double Side = Arm ? 1 : -1; if (C.Type == TEXT("allay")) { P.Into(*C.Body, "body"); P.Translate(0, 0.0625, 0.1875); P.Rot(XP, C.Body->root->getChild("body")->getChild("right_arm")->xRot); P.Scale(0.7, 0.7, 0.7); P.Translate(0.0625, 0, 0); return; } // holds it with both
-	if (KindOf(C.Type).Wears & ThinArms) { mcm::ModelPart* Bone = C.Body->root->getChild(ArmPath(C.Type, Arm != 0)); TGuardValue<float> Moved(Bone->x, Bone->x + (float)Side); P.Into(*C.Body, ArmPath(C.Type, Arm != 0)); return; } // thin arms: the hand is further out
+	const double Side = Arm ? 1 : -1; if (C.Type == TEXT("allay")) { P.Into(*C.Body, "body"); P.Translate(0, 0.0625, 0.1875); P.Rot(XP, C.Body->root->Child("body")->Child("right_arm")->xRot); P.Scale(0.7, 0.7, 0.7); P.Translate(0.0625, 0, 0); return; } // holds it with both
+	if (KindOf(C.Type).Wears & ThinArms) { mcm::ModelPart* Bone = C.Body->root->Child(ArmPath(C.Type, Arm != 0)); TGuardValue<float> Moved(Bone->x, Bone->x + (float)Side); P.Into(*C.Body, ArmPath(C.Type, Arm != 0)); return; } // thin arms: the hand is further out
 	P.Into(*C.Body, ArmPath(C.Type, Arm != 0)); if (C.Type == TEXT("vex")) { P.Scale(0.55, 0.55, 0.55); P.Translate(0.046875 * Side, -0.15625, 0.078125); } else if (C.Type == TEXT("copper_golem")) { if (C.S.copperGolemState == 0) { P.Deg(YP, -90 * Side); P.Translate(0, 0, 0.125); } else { P.Scale(0.55, 0.55, 0.55); P.Translate(-0.125, 0.3125, -0.1875); } }
 }
 void Hold(const FMCGearCtx& C, int32 Arm, FMCItemMeshes& Out)
 {
-	const FMCEquipItem& Item = C.Equip[Arm == C.S.mainArm ? 0 : 1]; if (Item.IsEmpty()) return; const mcm::RenderState& S = C.S; const bool bUses = S.isUsingItem && mcm::asArm(S.useItemHand, S.mainArm) == Arm; const FString Name = MCItemModels::NameOf(Item.ItemId); FMCPose P = C.Pose;
+	const FMCEquipItem& Item = C.Equip[Arm == C.S.mainArm ? 0 : 1]; if (Item.IsEmpty()) return; const mcm::RenderState& S = C.S; const bool bUses = S.isUsingItem && mcm::SideOfHand(S.useItemHand, S.mainArm) == Arm; const FString Name = MCItemModels::NameOf(Item.ItemId); FMCPose P = C.Pose;
 	if (bUses && S.swingAnimation < 1e-5f && Name == TEXT("spyglass") && (C.Type == TEXT("player") || C.Type == TEXT("mannequin"))) // at the eye
 	{
-		mcm::ModelPart* H = C.Body->root->getChild("head"); TGuardValue<float> Level(H->xRot, FMath::Clamp(H->xRot, -UE_PI / 6, UE_HALF_PI)); P.Into(*C.Body, "head"); OntoHead(P, 0); P.Translate(Arm ? 0.15625 : -0.15625, -0.0625, 0); const FMCItemTints Tint = MCPackItem_Tints(Item); MCItemModels::Emit(Item.ItemId, EMCItemContext::Head, P, C.Light, Out, FVector::ZeroVector, C.Overlay, &Tint); return;
+		mcm::ModelPart* H = C.Body->root->Child("head"); TGuardValue<float> Level(H->xRot, FMath::Clamp(H->xRot, -UE_PI / 6, UE_HALF_PI)); P.Into(*C.Body, "head"); OntoHead(P, 0); P.Translate(Arm ? 0.15625 : -0.15625, -0.0625, 0); const FMCItemTints Tint = MCPackItem_Tints(Item); MCItemModels::Emit(Item.ItemId, EMCItemContext::Head, P, C.Light, Out, FVector::ZeroVector, C.Overlay, &Tint); return;
 	}
 	IntoHand(C, P, Arm); P.Deg(XP, -90); P.Deg(YP, 180); if (S.isBaby && C.Type != TEXT("armor_stand")) P.Translate(0, 0.0625, -0.28125); else P.Translate(Arm ? 0.0625 : -0.0625, 0.125, -0.625); // the end of the arm
-	if (S.swingHand != -1 && mcm::asArm(S.swingHand, S.mainArm) == Arm && S.swingType == mcm::SwingAnimationType::STAB) MCSpearAnim::ThirdPersonAttackItem(S, P, MCSpear_Of(MCItemModels::NameOf(C.Equip[0].ItemId))); constexpr int32 HoldsSpear = 10; if (bUses && S.getArmPose(Arm) == HoldsSpear) MCSpearAnim::ThirdPersonUseItem(S, P, S.ticksUsingItem, Arm, MCSpear_Of(Name));
+	if (S.swingHand != -1 && mcm::SideOfHand(S.swingHand, S.mainArm) == Arm && S.swingType == mcm::SwingAnimationType::STAB) MCSpearAnim::ThirdPersonAttackItem(S, P, MCSpear_Of(MCItemModels::NameOf(C.Equip[0].ItemId))); constexpr int32 HoldsSpear = 10; if (bUses && S.Arm(Arm) == HoldsSpear) MCSpearAnim::ThirdPersonUseItem(S, P, S.ticksUsingItem, Arm, MCSpear_Of(Name));
 	const FMCItemTints Tint = MCPackItem_With(MCItemModels::TintsOf(Item.Dye, Item.bHasPotion, Item.PotionColor, Item.FireworkExplosion, Item.bFoil, Item.BannerPatterns, Item.BaseColor), Item, bUses ? (int32)S.ticksUsingItem : -1); MCItemModels::Emit(Item.ItemId, Arm ? EMCItemContext::ThirdPersonRight : EMCItemContext::ThirdPersonLeft, P, C.Light, Out, FVector::ZeroVector, C.Overlay, &Tint);
 }
 }

@@ -1,8 +1,6 @@
+// What a player types for a server: a name or a number, perhaps with a port.
 #pragma once
 #include "CoreMinimal.h"
 
-// parseString (SA:53-78). False = INVALID; Host is then "server.invalid" (SA:18) and Port 25565.
-bool MCServerAddress_Parse(const FString& Input, FString& Host, uint16& Port);
-
-// resolveAddress: SRV redirect of _minecraft._tcp.<host> when the port is 25565, then the IPv4 address. BLOCKS: call it off the game thread.
-bool MCServerAddress_Resolve(const FString& Host, uint16 Port, FString& OutIp, uint16& OutPort);
+bool MCServerAddress_Parse(const FString& Input, FString& Host, uint16& Port);                                // false: that is none; Host is a name then that nobody can have
+bool MCServerAddress_Resolve(const FString& Host, uint16 Port, FString& OutIp, uint16& OutPort);              // asks the name servers, also where the game under that name really runs. Takes its time: never on the game thread

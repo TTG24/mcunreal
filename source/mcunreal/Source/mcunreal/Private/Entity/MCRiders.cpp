@@ -62,7 +62,7 @@ void Seat(TMap<int32, FMCEntityRecord>& All, int32 Eid, TSet<int32>& Done) // fi
 {
 	FMCEntityRecord* V = All.Find(Eid); bool bBefore; if (!V || (Done.Add(Eid, &bBefore), bBefore)) return; if (V->Vehicle) Seat(All, V->Vehicle, Done); const FString VT = Short(V->TypeName);
 	if (IsHorse(VT)) { const FMCMetaValue* F = V->Metadata.Find(MCKey::AbstractHorse::DATA_ID_FLAGS); FRear& T = Rears.FindOrAdd(Eid); T.Was = T.Now; T.Now = FMath::Clamp(F && (F->IntVal & 32) ? T.Now * 0.6f + 0.45f : T.Now * 0.4f + 0.48f * T.Now * T.Now * T.Now - 0.05f, 0.0f, 1.0f); }
-	for (int32 I = 0; I < V->Passengers.Num(); ++I) if (FMCEntityRecord* R = All.Find(V->Passengers[I])) { const FString RT = Short(R->TypeName); R->VehicleWalkPos = V->IsLiving() ? V->WalkPos : -1; R->Pos = V->Pos + SeatOn(*V, VT, RT, I) - HipAt(*R, RT, VT); R->bInterpolating = false; R->RemainingTicks = 0; R->Steps.Empty(); if (IsBoat(VT)) FaceTheBoat(*V, VT, *R, RT); }
+	for (int32 I = 0; I < V->Passengers.Num(); ++I) if (FMCEntityRecord* R = All.Find(V->Passengers[I])) { const FString RT = Short(R->TypeName); R->VehicleWalkPos = V->IsLiving() ? V->WalkPos : -1; R->Pos = V->Pos + SeatOn(*V, VT, RT, I) - HipAt(*R, RT, VT); R->Glide.Stop(); if (IsBoat(VT)) FaceTheBoat(*V, VT, *R, RT); }
 }
 }
 

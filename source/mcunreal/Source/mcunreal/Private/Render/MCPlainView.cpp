@@ -5,6 +5,7 @@
 #include "MCTerrainGpu.h"
 #include "MCUnreal.h"
 #include "Render/MCEnvTexture.h"
+#include "Render/MCBlockSheet.h"
 #include "Render/MCOutline.h"
 #include "Player/MCOptions.h"
 
@@ -22,7 +23,6 @@
 #include "UnrealClient.h"
 
 UTexture2D* MCSkyTexture(); // Render/MCSkyRenderer.cpp
-UTexture2D* MCPlain_Atlas(); // Render/MCChunkActor.cpp: the picture of all blocks
 bool MCPlain_On() { return GMCOptions.Get(TEXT("performanceMode")) > 0.5; }
 
 // Unreal makes a copy of every component on the graphics card whenever its mesh changes. Nobody looks at these copies here, so the components are hidden from it, and shown again afterwards.
@@ -60,11 +60,11 @@ static void Switch(bool bOn)
 	if (bOn == GMCPlain) return; GMCPlain = bOn; UE_LOG(LogMCUnreal, Log, TEXT("PLAIN: Performance Mode %s"), bOn ? TEXT("on") : TEXT("off")); if (!bOn) { ShowAll(); return; }
 	ENQUEUE_RENDER_COMMAND(MCPlainStart)([](FRHICommandListImmediate&) { GRenderTargetPool.FreeUnusedResources(); }); // the pictures Unreal's renderer worked with
 }
-static void BeginDraw() { UGameViewportClient* V = GEngine ? GEngine->GameViewport : nullptr; if (!V) return; if (GMCPlain && (!MCPlain_On() || !HasTerrain(V->GetWorld()))) Switch(false); if (const bool bRest = MCPlain_On(); V->bDisableWorldRendering != bRest) V->bDisableWorldRendering = bRest; } // also in the menu, whose picture is drawn by Slate: so the memory Unreal's renderer works with is never asked for. What came and went in its scene the engine works off by itself (FScene::EndFrame)
+static void BeginDraw() { UGameViewportClient* V = GEngine ? GEngine->GameViewport : nullptr; if (!V) return; if (GMCPlain && (!MCPlain_On() || !HasTerrain(V->GetWorld()))) Switch(false); if (const bool bRest = MCPlain_On(); V->bDisableWorldRendering != bRest) V->bDisableWorldRendering = bRest; } // also in the menu, whose picture is drawn by Slate: so the memory Unreal's renderer works with is never asked for. What came and went in its scene the engine works off by itself
 static void EndDraw()
 {
 	UGameViewportClient* V = GEngine ? GEngine->GameViewport : nullptr; UWorld* W = V ? V->GetWorld() : nullptr; if (!GMCPlain || !W || !V->Viewport) return; ULocalPlayer* Me = W->GetFirstLocalPlayerFromController(); FSceneViewProjectionData Pd; if (!Me || !Me->GetProjectionData(V->Viewport, Pd)) return;
-	const double T0 = FPlatformTime::Seconds(); TSharedPtr<FMCPlainFrame> F = MakeShared<FMCPlainFrame>(); F->Eye = Pd.ViewOrigin; F->ToClip = Pd.ViewRotationMatrix * Pd.ProjectionMatrix; F->Size = V->Viewport->GetSizeXY(); const auto Res = [](UTexture2D* T) { return T ? T->GetResource() : nullptr; }; F->Env = Res(MCEnvTexture()); F->Sky = Res(MCSkyTexture()); F->Atlas = Res(MCPlain_Atlas()); if (!F->Env) return;
+	const double T0 = FPlatformTime::Seconds(); TSharedPtr<FMCPlainFrame> F = MakeShared<FMCPlainFrame>(); F->Eye = Pd.ViewOrigin; F->ToClip = Pd.ViewRotationMatrix * Pd.ProjectionMatrix; F->Size = V->Viewport->GetSizeXY(); const auto Res = [](UTexture2D* T) { return T ? T->GetResource() : nullptr; }; F->Env = Res(MCEnvTexture()); F->Sky = Res(MCSkyTexture()); F->Atlas = Res(MCLoadBlockAtlas()); if (!F->Env) return;
 	for (TObjectIterator<UMCTerrainGpuComponent> It; It; ++It) if (Shown(*It, W)) { It->Plain(*F); Hide(*It); } for (TObjectIterator<UMCModelGpuComponent> It; It; ++It) if (Shown(*It, W)) { It->Plain(*F); Hide(*It); }
 	FConvexVolume Hull; GetViewFrustumBounds(Hull, FTranslationMatrix(-F->Eye) * F->ToClip, false); int32 Meshes = 0, Seen = 0;
 	for (TObjectIterator<UProceduralMeshComponent> It; It; ++It) if (Shown(*It, W)) { Hide(*It); ++Meshes; if (It->GetNumSections() && Hull.IntersectBox(It->Bounds.Origin, It->Bounds.BoxExtent)) { ++Seen; Mesh(*It, F->Eye, *F); } }

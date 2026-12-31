@@ -1,104 +1,39 @@
-// Vanilla 26.4 sound engine: SoundEngine / SoundManager / WeighedSoundEvents (game thread) on top of
-// com.mojang.blaze3d.audio Library / Channel / Listener (OpenAL Soft, one dedicated sound thread).
-// The library is the OpenAL.dll Minecraft itself ships (Content/MCUnreal/Native), the files are its own .ogg files.
-// Positions are Minecraft coordinates. Game thread only, except where noted.
+// What sounds now: every sound of the game goes through here. MCSoundBook knows what the names stand for, MCSoundCard brings it to the device. Places are Minecraft's coordinates. Game thread only.
 #pragma once
-
 #include "CoreMinimal.h"
+#include "Sound/MCSoundBook.h"
 
-enum class EMCSoundSource : uint8 { Master, Music, Records, Weather, Blocks, Hostile, Neutral, Players, Ambient, Voice, Ui, Num }; // SoundSource ordinals
+enum class EMCSoundSource : uint8 { Master, Music, Records, Weather, Blocks, Hostile, Neutral, Players, Ambient, Voice, Ui, Num }; // the sliders, by the numbers the server uses
+enum class EMCPlayResult : uint8 { NotStarted, Started, StartedSilently };
+struct FMCMuffle { float Gain = 1, High = 1, Send = 0; }; // ULTRA: how much of a sound comes through, of its high tones, and into the echo
 
-struct FMCSoundFile // Sound (sounds.json entry)
-{
-	FString Path;          // "minecraft/sounds/..ogg" relative to SoundsOgg, or the event name of a reference
-	bool bEvent = false, bStream = false, bPreload = false;
-	float Volume = 1.0f, Pitch = 1.0f;
-	int32 Weight = 1, Attenuation = 16;
-};
-
-class FMCSoundInstance : public TSharedFromThis<FMCSoundInstance> // SoundInstance / AbstractSoundInstance
+class FMCSoundInstance : public TSharedFromThis<FMCSoundInstance> // one sound, from the wish until it is over
 {
 public:
-	FMCSoundInstance(const FString& InEvent, EMCSoundSource InSource, float InVolume = 1.0f, float InPitch = 1.0f, int64 InSeed = 0)
-		: Event(InEvent), Source(InSource), Volume(InVolume), Pitch(InPitch), Seed(InSeed) { Event.RemoveFromStart(TEXT("minecraft:")); }
+	FMCSoundInstance(const FString& InEvent, EMCSoundSource InSource, float InVolume = 1, float InPitch = 1, int64 InSeed = 0) : Event(InEvent), Source(InSource), Volume(InVolume), Pitch(InPitch), Seed(InSeed) { Event.RemoveFromStart(TEXT("minecraft:")); }
 	virtual ~FMCSoundInstance() {}
-
-	FString Event;                      // without "minecraft:"
-	EMCSoundSource Source;
-	float Volume, Pitch;
-	int64 Seed;
-	FVector Pos = FVector::ZeroVector;
-	bool bLooping = false, bRelative = false, bLinear = true;
-	int32 Delay = 0;                    // ticks between loops
-	bool bTicking = false;              // TickableSoundInstance
-	bool bStopped = false;
-	bool bCanStartSilent = false;
-
-	virtual bool CanPlay() const { return true; }
-	virtual void Tick() {}
-	virtual float GetPitch() const { return Pitch * File.Pitch; }
-	float GetVolume() const { return Volume * File.Volume; }
-
-	FMCSoundFile File;                  // resolved by Play
+	FString Event; EMCSoundSource Source; float Volume, Pitch; int64 Seed; FVector Pos = FVector::ZeroVector; FMCSoundFile File;     // Seed: which of the event's sounds; File: the one that was chosen
+	bool bRelative = false, bLinear = true, bLooping = false; int32 Delay = 0;                                                        // Pos is seen from the listener; it gets quieter with the distance; again and again, with so many ticks between
+	bool bTicking = false, bStopped = false, bCanStartSilent = false;                                                                 // Tick is called; set there: it is over; may begin although nobody hears it yet
+	virtual bool CanPlay() const { return true; } virtual void Tick() {} virtual float GetPitch() const { return Pitch * File.Pitch; } float GetVolume() const { return Volume * File.Volume; }
 };
-typedef TSharedRef<FMCSoundInstance> FMCSoundRef;
-typedef TSharedPtr<FMCSoundInstance> FMCSoundPtr;
-
-struct FMCMuffle { float Gain = 1.0f, High = 1.0f, Send = 0.0f; }; // ULTRA: how much of a sound comes through, of its high tones, and into the echo
-enum class EMCPlayResult : uint8 { NotStarted, Started, StartedSilently };
+using FMCSoundRef = TSharedRef<FMCSoundInstance>; using FMCSoundPtr = TSharedPtr<FMCSoundInstance>;
 
 class FMCSoundEngine
 {
 public:
-	static FMCSoundEngine& Get();
+	static FMCSoundEngine& Get(); TFunction<void(const FMCSoundInstance&, const FString& SubtitleKey, float Range)> OnPlay; int32 Started = 0;   // for the subtitles; how many have begun since the start of the program
+	bool HasEvent(const FString& Event) const; const FString* SubtitleOf(const FString& Event) const;                                 // names without "minecraft:"; null: nobody knows it
 
-	bool HasEvent(const FString& Event) const;                 // name without "minecraft:"
-	const FString* SubtitleOf(const FString& Event) const;     // translation key; null when the event is unknown
-
-	bool HasRoom() const; void SetRoom(float Wet, float Seconds, float Bright, float Size); void EachSound(TFunctionRef<bool(const FMCSoundInstance&, FMCMuffle&)> F); // Sound/MCSoundRoom.cpp
-	EMCPlayResult Play(const FMCSoundRef& S);
-	void PlayDelayed(const FMCSoundRef& S, int32 Ticks);
-	void QueueTicking(const FMCSoundRef& S) { QueuedTickables.Add(S); }
-	void Stop(const FMCSoundPtr& S);
-	void StopBy(const FString& Event, int32 Source);           // ClientboundStopSoundPacket; empty name / -1 = any
-	void StopAll();
-	TArray<FString> Devices() const;                           // the output devices there are now, by their OpenAL names
-	void Reload();
-	bool IsActive(const FMCSoundPtr& S) const;
-	void Tick();                                               // 20 Hz
-	void TickPaused();                                         // 20 Hz while the game is paused
-	void SetPaused(bool bPause);                               // everything but music and UI stands still
-	void SetListener(const FVector& Pos, const FVector& Forward, const FVector& Up); // per frame
-	void SetGain(EMCSoundSource Source, float Gain);           // updateCategoryVolume (music fades)
-	void SetOption(EMCSoundSource Source, float Volume);       // options slider 0..1
-
-	TFunction<void(const FMCSoundInstance&, const FString& SubtitleKey, float Range)> OnPlay; // SoundEventListener
-	int32 NumPlaying() const { return Channels.Num(); }
-	int32 Started = 0;                                         // sounds started since the program began
-	FString Status() const;
+	EMCPlayResult Play(const FMCSoundRef& S); void PlayDelayed(const FMCSoundRef& S, int32 Ticks); void QueueTicking(const FMCSoundRef& S) { Next.Add(S); } // now; later; with the next tick
+	void Stop(const FMCSoundPtr& S); void StopBy(const FString& Event, int32 Source); void StopAll(); void SetPaused(bool bPause); bool IsActive(const FMCSoundPtr& S) const; int32 NumPlaying() const { return Playing.Num(); } // empty or -1: any. Music and the clicks of the menus do not pause
+	void Tick(); void TickPaused(); void SetListener(const FVector& Pos, const FVector& Forward, const FVector& Up);                  // one of the two 20 times a second; every picture
+	void SetGain(EMCSoundSource Source, float Gain); void SetOption(EMCSoundSource Source, float Volume);                             // music that fades; the sliders, 0 to 1
+	TArray<FString> Devices() const; void Reload(); FString Status() const;                                                           // the names of the output devices; starts anew with the one that is chosen
+	bool HasRoom() const; void SetRoom(float Wet, float Seconds, float Bright, float Size); void EachSound(TFunctionRef<bool(const FMCSoundInstance&, FMCMuffle&)> F); // MCSoundRoom.cpp
 
 private:
-	FMCSoundEngine();
-	struct FEvent { FString Subtitle; TArray<FMCSoundFile> Sounds; };
-	struct FChannel;
-	typedef TSharedPtr<FChannel, ESPMode::ThreadSafe> FChannelPtr;
-	struct FActive { FMCSoundRef Sound; FChannelPtr Channel; int32 DeleteTime; };
-
-	void LoadEvents();
-	int32 WeightOf(const FEvent& E, int32 Depth = 0) const;
-	bool Resolve(const FEvent& E, struct FMCDice& R, FMCSoundFile& Out, int32 Depth = 0) const;
-	float CategoryVolume(EMCSoundSource S) const;
-	float FinalVolume(float V, EMCSoundSource S) const;
-	void ApplyVolumes(EMCSoundSource S);
-	void Forget(int32 Index);
-
-	TMap<FString, FEvent> Events;
-	TSet<FString> Warned;
-	TArray<FActive> Channels;                                  // instanceToChannel, in starting order
-	TArray<FMCSoundRef> Ticking, QueuedTickables;
-	TArray<TPair<FMCSoundRef, int32>> Queued;                  // queuedSounds: play at tick
-	float Gains[(int32)EMCSoundSource::Num], Options[(int32)EMCSoundSource::Num];
-	int32 TickCount = 0; double ClickAt = 0; void ReloadClick();
-	class FMCSoundThread* Thread = nullptr;
-	friend class FMCSoundThread;
+	struct FPlaying { FMCSoundRef Sound; TSharedPtr<struct FMCVoice> Voice; int32 Stays; }; struct FLater { FMCSoundRef Sound; int32 At; }; // Stays: at least until that tick; At: the tick it begins with
+	FMCSoundEngine(); float Loudness(const FMCSoundInstance& S) const; void Again(EMCSoundSource Source); bool Restart(); FPlaying* Find(const FMCSoundInstance* S);
+	mutable FMCSoundBook Book; class FMCSoundCard* Card; TArray<FPlaying> Playing; TArray<FMCSoundRef> Ticking, Next; TArray<FLater> Later; TSet<FString> Told; float Gains[(int32)EMCSoundSource::Num], Options[(int32)EMCSoundSource::Num]; int32 Now = 0; double ClickAt = 0; FVector3f Heard[3]; // Told: names the log has been told of; ClickAt: when a new device lets itself be heard
 };

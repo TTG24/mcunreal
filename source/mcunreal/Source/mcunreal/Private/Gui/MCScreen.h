@@ -22,7 +22,7 @@ struct FMCScreenState
 	uint8 Kind = MC_SCR_CLOSED; int32 ContainerId = 0, MenuTypeId = -1; FMCRichText Title; FString Picture; FIntPoint Size = FIntPoint(176, 166); // Size: of the page
 	TArray<FMCSlotPlace> Places; int32 Stored = -1; TSharedPtr<FMCMenuPage> Page;                                                                   // Places: every slot in the order of the server; Stored: how many come before the player's own, -1: only their own
 	int32 StateId = 0, LastSentStateId = -1, LastEchoedStateId = -1; FMCHudState::FSlot Carried; TArray<FMCHudState::FSlot> ChestSlots;
-	TMap<int32, TArray<FMCHudState::FSlot>> Containers; TMap<int32, int32> ContainersStateId, ContainerRows; TMap<int32, TMap<int32, int16>> ContainerData; // by container id: they may arrive before the page opens
+	TMap<int32, TArray<FMCHudState::FSlot>> Containers; TMap<int32, int32> ContainersStateId; TMap<int32, TMap<int32, int16>> ContainerData; // by container id: they may arrive before the page opens
 
 	float MouseWinX = 0, MouseWinY = 0, CursorGuiX = 0, CursorGuiY = 0; bool bMouseValid = false, bCursorGuiOverride = false, bShift = false; int32 LastGuiW = 481, LastGuiH = 271; // the mouse in the window and in GUI pixels; Override: a test holds it
 	int32 LastClickSlot = -1; bool bDoubleClicked = false, bSkipNextRelease = false; FMCHudState::FSlot LastQuickMoved;
@@ -31,7 +31,7 @@ struct FMCScreenState
 	int32 QuickCraftMenuStatus = 0, QuickCraftMenuType = 0; TArray<int32> QuickCraftMenuSlots;                                                 // the same as the rules see it
 
 	bool bKbFocus = false; int32 KbFocusSlot = -1; mutable bool bSeesEffects = true; // the keyboard is in use, and the slot it stands on; the inventory has room to list the effects
-	FMCEditBox AnvilBox; FString AnvilRenameText; bool bAnvilNamed = false;          // RenameText: what the server knows
+	FMCEditBox AnvilBox; FString AnvilRenameText; bool bAnvilNamed = false;          // what the server knows
 	TArray<FMCScrMerchantOffer> MerchantOffers; int32 MerchantSelected = -1, MerchantVillagerLevel = 0, MerchantVillagerXp = 0; bool MerchantShowProgress = false, MerchantCanRestock = false;
 	int32 BeaconPrimary = 0, BeaconSecondary = 0;                                    // 1 + the number of the effect, 0 none
 	int32 InventoryColumns = 0, MountEntityId = -1;
@@ -40,6 +40,7 @@ struct FMCScreenState
 extern FMCScreenState GMCScr;
 
 void MCScreen_OpenInventory(); void MCScreen_OpenMenu(int32 ContainerId, int32 MenuTypeId, const FMCRichText& Title); void MCScreen_OpenMount(int32 ContainerId, int32 InventoryColumns, int32 EntityId);
+void MCScreen_FitUnknown(int32 Slots); // the items of a page came: one of a mod gets as many slots as it has
 void MCScreen_Close(bool bSendPacket, UMCConnection* Conn);
 void MCScreen_Tick(class APlayerController* Player, float Seconds); // once a frame
 
@@ -47,7 +48,7 @@ int32 MCScreen_SlotCount(); int32 MCScreen_MenuHalfCount(); FMCHudState::FSlot* 
 FIntPoint MCScreen_Corner(); FIntPoint MCScreen_BookButton(); bool MCScreen_HasBook(uint8 Kind); bool MCScreen_BookEscape(); bool MCScreen_BookCovers(); // Covers: there is no room for the page beside the recipe book
 int32 MCScreen_KeySlot();                                                            // the slot that the keyboard stands on, -1 none
 
-constexpr int32 MCHitNothing = -999, MCHitOutside = -1000, MCHitPart = -1100, MCHitBookButton = -1700, MCHitBook = -1800; // PartHit - n: button n of the page
+constexpr int32 MCHitNothing = -999, MCHitOutside = -1000, MCHitPart = -1100, MCHitBookButton = -1700, MCHitBook = -1800; // button n of the page
 int32 MCScreen_HitTestSlot();                                                        // what is under the mouse: a slot or one of these
 void MCScreen_Click(int32 Hit, int32 Button, int32 Input, UMCConnection* Conn);      // Input: 0 take or lay down, 1 send over, 2 swap, 3 copy, 4 throw, 5 share out, 6 gather
 bool MCScreen_Key(const FKey& Key, int32 Vk, TCHAR Letter, bool bShift, bool bCtrl, bool bFirst); // true: used up; bFirst: not a repeat of a held key

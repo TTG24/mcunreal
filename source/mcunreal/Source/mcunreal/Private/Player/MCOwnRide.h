@@ -5,6 +5,6 @@
 
 class UMCConnection;
 bool MCOwnRide_Tick(UMCConnection& C, const FMCKeys& In); // 20 times a second; false: the player rides nothing
-struct FMCOwnRideHud { bool bRiding = false, bJumpable = false, bHandsBusy = false; float JumpScale = 0; int32 Cooldown = 0; }; extern FMCOwnRideHud GMCOwnRideHud; // HandsBusy: rows a boat
+struct FMCOwnRideHud { bool bRiding = false, bJumpable = false, bHandsBusy = false; float JumpScale = 0; int32 Cooldown = 0; }; extern FMCOwnRideHud GMCOwnRideHud;
 void MCOwnRide_BoatEvent(int32 Eid, uint8 Event);                                  // bubbles below a boat
 void MCOwnRide_Snap(int32 Eid, const FVector& Pos, float YRot, float XRot);       // the server puts it somewhere else

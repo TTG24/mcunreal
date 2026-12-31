@@ -17,22 +17,23 @@ struct FMCStateModel
 {
 	struct FEntry { int32 Part; int32 Weight; };
 	struct FGroup { TArray<FEntry, TInlineAllocator<4>> Entries; int32 Total = 0; };
-	bool bMultipart = false, bAnyQuads = false;
+	bool bMultipart = false, bAnyQuads = false, bHides = true, bChooses = false; // bHides: nothing of it is seen when all six neighbours cover their side; bChooses: has several looks, the place decides
 	TArray<FGroup> Groups;
+	void Count(const FMCModelPart& P);
 };
 struct FMCRenderState
 {
 	enum { CollisionFull = 1, Emissive = 2, LightPermeable = 4, SolidRender = 8, Air = 16, Solid = 32, WaterOverlay = 64, BlocksFlow = 128 };
 	int32 Model = -1;
 	uint8 Flags = 0, LightEmission = 0;
-	float Shade = 1.0f;          // getShadeBrightness
+	float Shade = 1.0f;
 	uint16 Occlusion[6] = {};    // face occlusion shape: 0 empty, 1 full, else index into the join table
-	int8 SeedOffset[3] = {};     // getSeed position (upper door halves etc. use the lower block)
+	int8 SeedOffset[3] = {};     // (upper door halves etc. use the lower block)
 	uint8 OffsetType = 0;        // 0 none, 1 XZ, 2 XYZ
 	float MaxH = 0.25f, MaxV = 0.2f;
-	uint8 Skip = 0, Connect = 0; // skipRendering: 1 same block, 2 ice, 3 pane, 4 bars, 5 mangrove roots; Connect: N1 S2 W4 E8, 128 = face-occluding ice
+	uint8 Skip = 0, Connect = 0; // 1 same block, 2 ice, 3 pane, 4 bars, 5 mangrove roots; Connect: N1 S2 W4 E8, 128 = face-occluding ice
 	uint16 Block = 0;
-	struct { uint8 Kind, R, G, B; } Tint[2] = {}; uint8 Fluid = 0, Amount = 0, Falling = 0; // 0 none, 1 water, 2 lava
+	struct { uint8 Kind, R, G, B; } Tint[2] = {}; uint8 Fluid = 0, Amount = 0, Falling = 0, Other = 0; // 0 none, 1 water, 2 lava; Other: a fluid of a mod, its number in MCModModels::Fluids() and one
 	uint8 Cover[6] = {};         // per face: a fluid next to it is hidden up to this height (1/16)
 	// 0 none, 1 constant, 2 grass, 3 foliage, 4 dry foliage, 5 water, 6 grass of the block below
 };
@@ -55,7 +56,6 @@ private:
 	void Load();
 	struct FPlan; static void Gather(FPlan& P); void Build(const FPlan& P); static inline bool bPacked = false;
 	static void Lift(FMCModelPart& P); static void FillUV(FMCBakedQuad& Q, const float U[4], const float V[4]);
-	friend void MCModels_Compare();
 	TArray<FMCModelPart> Parts; TArray<FMCStateModel> Models; TArray<FMCRenderState> States;
 	int32 NumShapes = 0; TArray<uint8> Join;
 };

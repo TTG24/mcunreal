@@ -1,49 +1,14 @@
-// MCGameRulePackets.cpp — game rule packet bodies (see MCGameRulePackets.h for the Java sources).
 #include "Net/MCGameRulePackets.h"
-#include "MCUnreal.h" // LogMCUnreal
+#include "MCUnreal.h"
 
-bool MCGameRules_Read(FMCReader& R, TMap<FString,FString>& Out)
+static const TArray<FString>& Rules() // in the order of the game's numbers
 {
-	const int32 Count = R.ReadVarInt();
-	if (Count < 0) return false; // desync guard: a negative count is never valid here
-	for (int32 I = 0; I < Count; ++I)
-	{
-		if (R.Eof()) return false;
-		const FString Key = R.ReadUtf();
-		if (R.Eof()) return false;
-		const FString Value = R.ReadUtf();
-		const int32 Colon = Key.Find(TEXT(":"));
-		Out.Add(Colon != INDEX_NONE ? Key.RightChop(Colon + 1) : Key, Value);
-	}
-	return true;
+	static const TArray<FString> All = [] { TArray<FString> L; FString(TEXT("advance_time advance_weather allow_entering_nether_using_portals block_drops block_explosion_drop_decay command_blocks_work command_block_output drowning_damage elytra_movement_check ender_pearls_vanish_on_death entity_drops fall_damage fire_damage fire_spread_radius_around_player forgive_dead_players freeze_damage global_sound_events immediate_respawn keep_inventory lava_source_conversion limited_crafting locator_bar log_admin_commands max_block_modifications max_command_forks max_command_sequence_length max_entity_cramming max_minecart_speed max_snow_accumulation_height ")
+		TEXT("mob_drops mob_explosion_drop_decay mob_griefing natural_health_regeneration player_movement_check players_nether_portal_creative_delay players_nether_portal_default_delay players_sleeping_percentage projectiles_can_break_blocks pvp raids random_tick_speed reduced_debug_info respawn_radius send_command_feedback show_advancement_messages show_death_messages spawner_blocks_work spawn_mobs spawn_monsters spawn_patrols spawn_phantoms spawn_wandering_traders spawn_wardens spectators_generate_chunks spread_vines tnt_explodes tnt_explosion_drop_decay universal_anger water_source_conversion")).ParseIntoArray(L, TEXT(" ")); return L; }(); return All;
 }
-
-// BuiltInRegistries.GAME_RULE in the order of its ids (registries.json of the official 26.4.1 server, --reports).
-static const TCHAR* const GMCGameRuleIds[] = {
-	TEXT("advance_time"), TEXT("advance_weather"), TEXT("allow_entering_nether_using_portals"), TEXT("block_drops"), TEXT("block_explosion_drop_decay"), TEXT("command_blocks_work"),
-	TEXT("command_block_output"), TEXT("drowning_damage"), TEXT("elytra_movement_check"), TEXT("ender_pearls_vanish_on_death"), TEXT("entity_drops"), TEXT("fall_damage"), TEXT("fire_damage"),
-	TEXT("fire_spread_radius_around_player"), TEXT("forgive_dead_players"), TEXT("freeze_damage"), TEXT("global_sound_events"), TEXT("immediate_respawn"), TEXT("keep_inventory"),
-	TEXT("lava_source_conversion"), TEXT("limited_crafting"), TEXT("locator_bar"), TEXT("log_admin_commands"), TEXT("max_block_modifications"), TEXT("max_command_forks"),
-	TEXT("max_command_sequence_length"), TEXT("max_entity_cramming"), TEXT("max_minecart_speed"), TEXT("max_snow_accumulation_height"), TEXT("mob_drops"), TEXT("mob_explosion_drop_decay"),
-	TEXT("mob_griefing"), TEXT("natural_health_regeneration"), TEXT("player_movement_check"), TEXT("players_nether_portal_creative_delay"), TEXT("players_nether_portal_default_delay"),
-	TEXT("players_sleeping_percentage"), TEXT("projectiles_can_break_blocks"), TEXT("pvp"), TEXT("raids"), TEXT("random_tick_speed"), TEXT("reduced_debug_info"), TEXT("respawn_radius"),
-	TEXT("send_command_feedback"), TEXT("show_advancement_messages"), TEXT("show_death_messages"), TEXT("spawner_blocks_work"), TEXT("spawn_mobs"), TEXT("spawn_monsters"),
-	TEXT("spawn_patrols"), TEXT("spawn_phantoms"), TEXT("spawn_wandering_traders"), TEXT("spawn_wardens"), TEXT("spectators_generate_chunks"), TEXT("spread_vines"), TEXT("tnt_explodes"),
-	TEXT("tnt_explosion_drop_decay"), TEXT("universal_anger"), TEXT("water_source_conversion")
-};
-
-void MCGameRules_Write(FMCWriter& W, const TMap<FString,FString>& Changed)
+bool MCGameRules_Read(FMCReader& R, TMap<FString, FString>& Out) { int32 N = R.ReadVarInt(); const bool bOk = N >= 0; for (; N > 0 && !R.Eof(); --N) { FString Name = R.ReadUtf(); if (int32 At; Name.FindChar(':', At)) Name.RightChopInline(At + 1); if (R.Eof()) break; Out.Add(MoveTemp(Name), R.ReadUtf()); } return bOk && N <= 0; }
+void MCGameRules_Write(FMCWriter& W, const TMap<FString, FString>& Changed)
 {
-	TArray<TPair<int32, FString>> Send;
-	for (const TPair<FString,FString>& Pair : Changed)
-	{
-		FString Key = Pair.Key; Key.RemoveFromStart(TEXT("minecraft:")); int32 Id = 0; while (Id < UE_ARRAY_COUNT(GMCGameRuleIds) && Key != GMCGameRuleIds[Id]) ++Id;
-		if (Id < UE_ARRAY_COUNT(GMCGameRuleIds) && Pair.Value.Len() <= 64 && Send.Num() < 256) Send.Emplace(Id, Pair.Value); else UE_LOG(LogMCUnreal, Warning, TEXT("GAMERULE: %s = %s cannot be sent"), *Pair.Key, *Pair.Value);
-	}
-	W.WriteVarInt(Send.Num()); for (const TPair<int32, FString>& E : Send) { W.WriteVarInt(E.Key); W.WriteUtf(E.Value, 64); }
+	constexpr int32 Longest = 64, Most = 256; TArray<TPair<int32, FString>> Send; for (const auto& C : Changed) { FString Name = C.Key; Name.RemoveFromStart(TEXT("minecraft:")); const int32 Id = Rules().Find(Name); if (Id >= 0 && C.Value.Len() <= Longest && Send.Num() < Most) Send.Emplace(Id, C.Value); else UE_LOG(LogMCUnreal, Warning, TEXT("GAMERULE: %s = %s cannot be sent"), *C.Key, *C.Value); } W.WriteVarInt(Send.Num()); for (const auto& S : Send) { W.WriteVarInt(S.Key); W.WriteUtf(S.Value, Longest); }
 }
-
-void MCGameRules_Request(FMCWriter& W)
-{
-	W.WriteVarInt(2);
-}
+void MCGameRules_Request(FMCWriter& W) { constexpr int32 AsksForRules = 2; W.WriteVarInt(AsksForRules); }

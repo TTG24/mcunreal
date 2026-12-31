@@ -1,4 +1,5 @@
 #include "Gui/MCPauseScreen.h"
+#include "Net/MCShadow.h"
 #include "Gui/MCGameScreens.h"
 #include "Gui/MCHud.h"
 #include "Gui/MCReportScreens.h"
@@ -18,9 +19,9 @@ static bool ServerButton() // one dialog of the server, its own list of them, or
 
 void FMCPauseScreen::Layout(int32 GuiW, int32 GuiH)
 {
-	constexpr int32 Wide = 204, Half = 98, Icon = 20, Step = 24; const bool bServer = ServerButton(), bOthers = GMCGameScreens.Conn != nullptr; const int32 X = (GuiW - Wide) / 2; int32 Y = 50 + (GuiH - (bServer ? 190 : 166)) / 4; Items.Reset(); auto Add = [&](EMCPauseAction A, int32 Off, int32 W, const TCHAR* Key, const TCHAR* Picture = nullptr, int32 Size = 0) -> FMCButton& { FMCButton& B = Items.Add_GetRef({ A, Picture, Size }).Button; B.Id = (int32)A; B.X = X + Off; B.Y = Y; B.W = W; if (Picture) B.TooltipKey = Key; else B.Text = MCPlainText(MCLang(Key)); return B; };
+	constexpr int32 Wide = 204, Half = 98, Icon = 20, Step = 24; const bool bServer = ServerButton(), bOthers = GMCGameScreens.Conn != nullptr; const int32 X = (GuiW - Wide) / 2; int32 Y = 50 + (GuiH - (bServer ? 190 : 166) - (MCShadow_HasList() ? 24 : 0)) / 4; Items.Reset(); auto Add = [&](EMCPauseAction A, int32 Off, int32 W, const TCHAR* Key, const TCHAR* Picture = nullptr, int32 Size = 0) -> FMCButton& { FMCButton& B = Items.Add_GetRef({ A, Picture, Size }).Button; B.Id = (int32)A; B.X = X + Off; B.Y = Y; B.W = W; if (Picture) B.TooltipKey = Key; else B.Text = MCPlainText(MCLang(Key)); return B; };
 	using E = EMCPauseAction; Add(E::ReturnToGame, 0, Wide, TEXT("menu.returnToGame")); Y += Step; Add(E::Advancements, 0, Half, TEXT("gui.advancements")); Add(E::Stats, Wide - Half, Half, TEXT("gui.stats")); Y += Step; Add(E::Friends, 56, Icon, TEXT("gui.friends.open.tooltip"), TEXT("friends/friends"), 16); Add(E::PlayerReporting, 80, Icon, bOthers ? TEXT("menu.other_players") : TEXT("menu.other_players.no_players"), TEXT("pause_menu/other_players"), 16).bActive = bOthers; Add(E::ReportBugs, 104, Icon, TEXT("menu.reportBugs"), TEXT("pause_menu/bug"), 13); Add(E::SendFeedback, 128, Icon, TEXT("menu.sendFeedback"), TEXT("pause_menu/feedback"), 20); Y += Step;
-	if (bServer) { FMCButton& B = Add(E::Custom, 0, Wide, TEXT("menu.custom_options.tooltip")); B.Text = GPauseDialog.ButtonTitle; B.TooltipKey = TEXT("menu.custom_options.tooltip"); Y += Step; } Add(E::Options, 0, Half, TEXT("menu.options")); Add(E::WorldOptions, Wide - Half, Half, TEXT("options.worldOptions.button")); Y += Step; Add(E::Disconnect, 0, Wide, GMCServerPacks.ServerKey == MCOwnWorldKey() ? TEXT("menu.returnToMenu") : TEXT("menu.disconnect"));
+	if (bServer) { FMCButton& B = Add(E::Custom, 0, Wide, TEXT("menu.custom_options.tooltip")); B.Text = GPauseDialog.ButtonTitle; B.TooltipKey = TEXT("menu.custom_options.tooltip"); Y += Step; } if (MCShadow_HasList()) { Add(E::Mods, 0, Wide, TEXT("Mods")).Text = MCPlainText(TEXT("Mods")); Y += Step; } Add(E::Options, 0, Half, TEXT("menu.options")); Add(E::WorldOptions, Wide - Half, Half, TEXT("options.worldOptions.button")); Y += Step; Add(E::Disconnect, 0, Wide, GMCServerPacks.ServerKey == MCOwnWorldKey() ? TEXT("menu.returnToMenu") : TEXT("menu.disconnect"));
 	Nav.ScreenW = GuiW; Nav.ScreenH = GuiH; Nav.Items.Reset(); for (const FItem& I : Items) Nav.Items.Add({ I.Button.X, I.Button.Y, I.Button.W, I.Button.H, I.Button.bActive, I.Button.Id });
 }
 void FMCPauseScreen::Draw(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, int32 My, double NowMs, TFunctionRef<FString(const FString&)> Lang)

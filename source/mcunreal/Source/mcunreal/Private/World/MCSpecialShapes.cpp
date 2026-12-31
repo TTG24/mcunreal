@@ -35,8 +35,8 @@ FString Rust(const FString& Name) { for (const TCHAR* R : { TEXT("exposed"), TEX
 // ---- models
 ModelPart* Fresh(const FString& Layer) // the model of a layer with all parts where they belong; null: there is none
 {
-	static TMap<FString, TUniquePtr<ModelPart>> All; TUniquePtr<ModelPart>* Had = All.Find(Layer); if (!Had) { const auto It = mcm::Layers().find(TCHAR_TO_UTF8(*Layer)); Had = &All.Add(Layer, It == mcm::Layers().end() ? nullptr : MakeUnique<ModelPart>(It->second)); if (!*Had) UE_LOG(LogMCUnreal, Warning, TEXT("SPECIAL: no model %s"), *Layer); }
-	ModelPart* P = Had->Get(); if (P) { TArray<ModelPart*> Todo = { P }; while (Todo.Num()) { ModelPart* Q = Todo.Pop(); Q->resetPose(); for (auto& C : Q->Children) Todo.Add(C.get()); } } return P;
+	static TMap<FString, TUniquePtr<mcm::Parts>> All; TUniquePtr<mcm::Parts>* Had = All.Find(Layer); if (!Had) { const auto It = mcm::Layers().find(TCHAR_TO_UTF8(*Layer)); Had = &All.Add(Layer, It == mcm::Layers().end() ? nullptr : MakeUnique<mcm::Parts>(It->second)); if (!*Had) UE_LOG(LogMCUnreal, Warning, TEXT("SPECIAL: no model %s"), *Layer); }
+	ModelPart* P = *Had ? (*Had)->Root() : nullptr; if (P) P->RestAll(); return P;
 }
 void Put(FMCShapeSheet& Out, const TCHAR* Layer, const FMCPose& P, const FString& Texture, const FColor& Tint = FColor::White) { Out.Add(Fresh(Layer), P, TEXT("mob/") + Texture, Tint); }
 constexpr double Thin = 0.0015; // between layers of colour
@@ -60,13 +60,13 @@ void Head(FMCShapeSheet& Out, const FMCPose& P, const FString& Name, float Age, 
 }
 void Book(FMCShapeSheet& Out, const FMCPose& P, float Age, float Left, float Right, float Open) // Left, Right: how far two loose pages have turned
 {
-	ModelPart* M = Fresh(TEXT("book#main")); if (!M) return; const float Wide = (FMath::Sin(Age * 0.02f) * 0.1f + 1.25f) * Open, Out_ = FMath::Sin(Wide); M->getChild("left_lid")->yRot = UE_PI + Wide; M->getChild("right_lid")->yRot = -Wide; const TPair<const char*, float> Pages[] = { { "left_pages", 1.0f }, { "right_pages", -1.0f }, { "flip_page1", 1 - 2 * Left }, { "flip_page2", 1 - 2 * Right } }; // it breathes a little
-	for (const auto& Q : Pages) { ModelPart* Leaf = M->getChild(Q.Key); Leaf->yRot = Wide * Q.Value; Leaf->x = Out_; } Out.Add(M, P, TEXT("mob/enchantment/enchanting_table_book"));
+	ModelPart* M = Fresh(TEXT("book#main")); if (!M) return; const float Wide = (FMath::Sin(Age * 0.02f) * 0.1f + 1.25f) * Open, Out_ = FMath::Sin(Wide); M->Child("left_lid")->yRot = UE_PI + Wide; M->Child("right_lid")->yRot = -Wide; const TPair<const char*, float> Pages[] = { { "left_pages", 1.0f }, { "right_pages", -1.0f }, { "flip_page1", 1 - 2 * Left }, { "flip_page2", 1 - 2 * Right } }; // it breathes a little
+	for (const auto& Q : Pages) { ModelPart* Leaf = M->Child(Q.Key); Leaf->yRot = Wide * Q.Value; Leaf->x = Out_; } Out.Add(M, P, TEXT("mob/enchantment/enchanting_table_book"));
 }
 void PotSides(FMCShapeSheet& Out, const FMCPose& P, TFunctionRef<FString(int32 I, const TCHAR* Name)> Texture)
 {
 	Put(Out, TEXT("decorated_pot_base#main"), P, TEXT("decorated_pot/decorated_pot_base")); ModelPart* M = Fresh(TEXT("decorated_pot_sides#main")); if (!M) return; static const TCHAR* const Names[] = { TEXT("back"), TEXT("left"), TEXT("right"), TEXT("front") };
-	for (int32 I = 0; I < 4; ++I) { FString T = Texture(I, Names[I]); if (T.IsEmpty() || !MCReg_HasTexture(T)) T = TEXT("decorated_pot/decorated_pot_side"); Out.Add(M->getChild(TCHAR_TO_UTF8(Names[I])), P, TEXT("mob/") + T); }
+	for (int32 I = 0; I < 4; ++I) { FString T = Texture(I, Names[I]); if (T.IsEmpty() || !MCReg_HasTexture(T)) T = TEXT("decorated_pot/decorated_pot_side"); Out.Add(M->Child(TCHAR_TO_UTF8(Names[I])), P, TEXT("mob/") + T); }
 }
 void Void(FMCShapeSheet& Out, const FMCPose& P, const TCHAR* Key, uint8 Faces) // the stars of the end on sides of a cube; Faces: a bit for each side
 {
@@ -87,12 +87,12 @@ struct FBlock
 	{
 		const FString Half = Prop(TEXT("type"), TEXT("single")), Look = ChestLook(Name()); const bool bPair = Half != TEXT("single"); auto OpenOf = [this](const FMCBlockLife* L) { return L && L->Kind == EMCSpecial::Chest ? static_cast<const FMCLidLife*>(L)->Open(Partial) : 0.0f; }; float Open = OpenOf(Life); P.About(YP, -Facing().Turn, 0.5, 0, 0.5);
 		if (bPair) { const FIntVector F = Facing().Step, Right(-F.Z, 0, F.X), Other = Half == TEXT("left") ? At + Right : At - Right; Open = FMath::Max(Open, OpenOf(MCSpecial::Life(Other))); Out.Light = FVector2D::Max(Out.Light, LightAt(Other)); } // both halves are as bright and as open as the other
-		ModelPart* M = Fresh(bPair ? TEXT("double_chest_") + Half + TEXT("#main") : FString(TEXT("chest#main"))); if (!M) return; M->getChild("lid")->xRot = M->getChild("lock")->xRot = (FMath::Cube(1 - Open) - 1) * UE_HALF_PI; Out.Add(M, P, TEXT("mob/chest/") + Look + (bPair && Look != TEXT("ender") ? TEXT("_") + Half : FString()));
+		ModelPart* M = Fresh(bPair ? TEXT("double_chest_") + Half + TEXT("#main") : FString(TEXT("chest#main"))); if (!M) return; M->Child("lid")->xRot = M->Child("lock")->xRot = (FMath::Cube(1 - Open) - 1) * UE_HALF_PI; Out.Add(M, P, TEXT("mob/chest/") + Look + (bPair && Look != TEXT("ender") ? TEXT("_") + Half : FString()));
 	}
 	void Shulker()
 	{
 		const FString F = Prop(TEXT("facing"), TEXT("up")); P.Translate(0.5, 0.5, 0.5); P.Scale(0.9995, 0.9995, 0.9995); if (F == TEXT("down")) P.Deg(XP, 180); else if (F != TEXT("up")) { P.Deg(XP, 90); P.Deg(ZP, F == TEXT("north") ? 180 : F == TEXT("west") ? 90 : F == TEXT("east") ? -90 : 0); } P.Scale(1, -1, -1); P.Translate(0, -1, 0);
-		ModelPart* M = Fresh(TEXT("shulker_box#main")); if (!M) return; const FMCLidLife* L = As<FMCLidLife>(); const float Open = L ? L->Open(Partial) : 0; ModelPart* Lid = M->getChild("lid"); Lid->setPos(0, 24 - Open * 8, 0); Lid->yRot = FMath::DegreesToRadians(270 * Open); Out.Add(M, P, TEXT("mob/") + ShulkerLook(Name())); // it turns while it rises
+		ModelPart* M = Fresh(TEXT("shulker_box#main")); if (!M) return; const FMCLidLife* L = As<FMCLidLife>(); const float Open = L ? L->Open(Partial) : 0; ModelPart* Lid = M->Child("lid"); Lid->MoveTo(0, 24 - Open * 8, 0); Lid->yRot = FMath::DegreesToRadians(270 * Open); Out.Add(M, P, TEXT("mob/") + ShulkerLook(Name())); // it turns while it rises
 	}
 	void Skull()
 	{
@@ -101,7 +101,7 @@ struct FBlock
 	}
 	void Banner()
 	{
-		P.Translate(0.5, 0, 0.5); P.Deg(YP, -Turn()); P.Scale(2 / 3.0, -2 / 3.0, -2 / 3.0); const FString Kind = OnWall() ? TEXT("wall_banner") : TEXT("standing_banner"); ModelPart* Flag = Fresh(Kind + TEXT("#flag")); if (!Flag) return; ModelPart* Cloth = Flag->getChild("flag");
+		P.Translate(0.5, 0, 0.5); P.Deg(YP, -Turn()); P.Scale(2 / 3.0, -2 / 3.0, -2 / 3.0); const FString Kind = OnWall() ? TEXT("wall_banner") : TEXT("standing_banner"); ModelPart* Flag = Fresh(Kind + TEXT("#flag")); if (!Flag) return; ModelPart* Cloth = Flag->Child("flag");
 		const int64 Shift = At.X * 7 + At.Y * 9 + At.Z * 13 + FMCEnvironment::Get().GetGameTime(); const float Phase = (FMath::Modulo<int64>(Shift, 100) + Partial) / 100; Cloth->xRot = (0.01f * FMath::Cos(UE_TWO_PI * Phase) - 0.0125f) * UE_PI; if (MCUltra_On() && GMCOptions.Get(TEXT("ultraWind")) > 0) Blow(*Cloth); // each one at its own moment
 		Put(Out, *(Kind + TEXT("#main")), P, TEXT("banner/banner_base")); Out.Add(Flag, P, TEXT("mob/banner/banner_base")); FString Dye = Name(); if (!Dye.RemoveFromEnd(TEXT("_wall_banner"))) Dye.RemoveFromEnd(TEXT("_banner"));
 		TArray<TPair<FString, FColor>> Layers; if (const FNbtTag* All = Data ? Data->Find(TEXT("patterns")) : nullptr) for (const TUniquePtr<FNbtTag>& L : All->List) if (const FNbtTag* Id = L ? L->Find(TEXT("pattern")) : nullptr) Layers.Emplace(Id->Type == ENbtType::Compound ? MCReg_Str(Id, TEXT("asset_id")) : Id->Str, DyeOf(MCReg_Str(L.Get(), TEXT("color")))); Patterns(Out, Flag, P, TEXT("banner"), DyeOf(Dye), Layers);
@@ -121,7 +121,7 @@ struct FBlock
 	}
 	void Bell()
 	{
-		ModelPart* M = Fresh(TEXT("bell#main")); if (!M) return; if (const FMCBellLife* L = As<FMCBellLife>(); L && L->Swings >= 0 && L->Side < 6) { const float T = L->Swings + Partial, A = FMath::Sin(T / UE_PI) / (4 + T / 3); const FIntVector To = Sides[FMath::Max(L->Side, 0)].Step; ModelPart* Cup = M->getChild("bell_body"); Cup->xRot = A * To.Z; Cup->zRot = -A * To.X; } Out.Add(M, P, TEXT("mob/bell/bell_body")); // away from where it was hit, less and less
+		ModelPart* M = Fresh(TEXT("bell#main")); if (!M) return; if (const FMCBellLife* L = As<FMCBellLife>(); L && L->Swings >= 0 && L->Side < 6) { const float T = L->Swings + Partial, A = FMath::Sin(T / UE_PI) / (4 + T / 3); const FIntVector To = Sides[FMath::Max(L->Side, 0)].Step; ModelPart* Cup = M->Child("bell_body"); Cup->xRot = A * To.Z; Cup->zRot = -A * To.X; } Out.Add(M, P, TEXT("mob/bell/bell_body")); // away from where it was hit, less and less
 	}
 	void EnchantTable()
 	{
@@ -204,7 +204,7 @@ void MCSpecial::EmitItem(const FString& Renderer, const FString& Item, const FMC
 	else if (Is(TEXT("CopperGolemStatue"))) { FString Of, Pose; Item.Split(TEXT("@="), &Of, &Pose); Golem(S, P, Pose, Item); } else if (Is(TEXT("DecoratedPot"))) PotSides(S, P, [&Sherds](int32, const TCHAR* Side) { const FString* Sherd = Sherds.Find(Side); return Sherd ? MCSpecialPotTexture(*Sherd, FString()) : FString(); });
 	else if (Is(TEXT("Trident"))) Put(S, TEXT("trident#main"), P, TEXT("trident/trident")); else if (Is(TEXT("Bell"))) Put(S, TEXT("bell#main"), P, TEXT("bell/bell_body")); else if (Is(TEXT("Book"))) Book(S, P, 0, 0, 0, 0); else if (Is(TEXT("EndCube"))) Void(S, P, TEXT("@portal"), 63);
 	else if (Is(TEXT("Shield"))) { if (!Layers.Num() && T.BaseColor < 0) Put(S, TEXT("shield#main"), P, TEXT("shield/shield_base_nopattern")); else { Put(S, TEXT("shield#main"), P, TEXT("shield/shield_base")); Patterns(S, Fresh(TEXT("shield#main")), P, TEXT("shield"), GMCDye[FMath::Clamp(T.BaseColor, 0, 15)], Layers); } }
-	else if (Is(TEXT("Banner"))) { Put(S, TEXT("standing_banner#main"), P, TEXT("banner/banner_base")); if (ModelPart* Flag = Fresh(TEXT("standing_banner#flag"))) { Flag->getChild("flag")->xRot = -0.0025f * UE_PI; S.Add(Flag, P, TEXT("mob/banner/banner_base")); FString Dye = Item; Dye.RemoveFromEnd(TEXT("_banner")); Patterns(S, Flag, P, TEXT("banner"), DyeOf(Dye), Layers); } }
+	else if (Is(TEXT("Banner"))) { Put(S, TEXT("standing_banner#main"), P, TEXT("banner/banner_base")); if (ModelPart* Flag = Fresh(TEXT("standing_banner#flag"))) { Flag->Child("flag")->xRot = -0.0025f * UE_PI; S.Add(Flag, P, TEXT("mob/banner/banner_base")); FString Dye = Item; Dye.RemoveFromEnd(TEXT("_banner")); Patterns(S, Flag, P, TEXT("banner"), DyeOf(Dye), Layers); } }
 	else { static TSet<FString> Told; bool bHad; Told.Add(Renderer, &bHad); if (!bHad) UE_LOG(LogMCUnreal, Warning, TEXT("ITEMS: nothing draws %s"), *Renderer); }
 	for (auto& M : S.Meshes) { FMCModelMesh &To = Out.FindOrAdd(M.Key), &A = M.Value; const int32 First = To.P.Num(); To.P.Append(A.P); To.N.Append(A.N); To.UV.Append(A.UV); To.L.Append(A.L); To.C.Append(A.C); for (const int32 I : A.T) To.T.Add(First + I); }
 }

@@ -15,7 +15,7 @@ void MCGui_TestDump(const FMCGuiList& L, int32 GuiW, int32 GuiH)
 	for (const FMCGuiOp& O : L.Ops)
 	{
 		const double SX = O.Scale, SY = O.ScaleY != 0 ? O.ScaleY : O.Scale, X = O.OX + SX * O.X, Y = O.OY + SY * O.Y;
-		const auto Seen = [&O](double CX, double CY) { return !O.bClip || (CX >= O.CX0 && CX < O.CX1 && CY >= O.CY0 && CY < O.CY1) ? 1 : 0; };
+		const auto Seen = [&O](double CX, double CY) { return !O.bClip || O.Clip.Has(CX, CY) ? 1 : 0; };
 		if (O.Kind == FMCGuiOp::EKind::Blur) GMCGtLines.Add(TEXT("B"));
 		else if (O.Kind == FMCGuiOp::EKind::Sprite) GMCGtLines.Add(FString::Printf(TEXT("S %s %d %d %d %d %d"), *O.Id, FMath::RoundToInt32(X), FMath::RoundToInt32(Y), FMath::RoundToInt32(SX * O.W), FMath::RoundToInt32(SY * O.H), Seen(X + SX * O.W / 2, Y + SY * O.H / 2)));
 		else if (O.Kind == FMCGuiOp::EKind::Item) GMCGtLines.Add(FString::Printf(TEXT("I %d %d %d"), O.ItemId, FMath::RoundToInt32(X), FMath::RoundToInt32(Y)));

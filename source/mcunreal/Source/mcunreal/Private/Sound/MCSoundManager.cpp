@@ -1,4 +1,5 @@
 #include "Sound/MCSoundManager.h"
+#include "Net/MCMods.h"
 #include "Net/MCRegistryData.h"
 #include "Sound/MCSoundLoops.h"
 #include "Entity/MCEyeHeight.h"
@@ -31,7 +32,7 @@ namespace
 		TArray<FMCBlockSounds> Sets; TArray<FMCBlockSoundState> States;
 		FBlockSoundData()
 		{
-			TArray<uint8> B; const FString Path = FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcblocksounds.bin");
+			TArray<uint8> B; const FString Path = MCMods_Table(TEXT("mcblocksounds.bin"));
 			if (!FFileHelper::LoadFileToArray(B, *Path) || B.Num() < 8 || FMemory::Memcmp(B.GetData(), "MBS1", 4) != 0) { UE_LOG(LogMCUnreal, Error, TEXT("SOUND: cannot read %s"), *Path); return; }
 			int32 At = 4;
 			auto Raw = [&](void* Out, int32 N) { if (At + N > B.Num()) { FMemory::Memzero(Out, N); At = B.Num(); return; } FMemory::Memcpy(Out, B.GetData() + At, N); At += N; };
@@ -48,10 +49,10 @@ namespace
 
 const FMCBlockSoundState& MCBlockSound_State(uint32 StateId) { static const FMCBlockSoundState None; const FBlockSoundData& D = FBlockSoundData::Get(); return D.States.IsValidIndex((int32)StateId) ? D.States[StateId] : None; }
 const FMCBlockSounds& MCBlockSound_Set(uint32 StateId) { static const FMCBlockSounds None; const FBlockSoundData& D = FBlockSoundData::Get(); const uint16 S = MCBlockSound_State(StateId).Set; if (!D.Sets.IsValidIndex(S)) return None;
-	static TMap<int32, FMCBlockSounds> Own; static int32 Version = -1; static bool bAny = false; // the sets that a data pack brings (BlockSoundSet.DIRECT_CODEC)
+	static TMap<int32, FMCBlockSounds> Own; static int32 Version = -1; static bool bAny = false; // the sets that a data pack brings
 	if (Version != MCReg_Version())
 	{
-		static const TArray<FString> Names = [] { TArray<FString> N; FFileHelper::LoadFileToStringArray(N, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcblocksoundsets.txt"))); return N; }(); Version = MCReg_Version(); Own.Reset();
+		static const TArray<FString> Names = [] { TArray<FString> N; FFileHelper::LoadFileToStringArray(N, *(MCMods_Table(TEXT("mcblocksoundsets.txt")))); return N; }(); Version = MCReg_Version(); Own.Reset();
 		for (int32 i = 0; i < Names.Num(); ++i) if (const FNbtTag* T = Names[i].IsEmpty() ? nullptr : MCReg_Find(TEXT("block_sound_set"), Names[i]))
 		{
 			const auto Snd = [T](const TCHAR* K) { FString E = MCReg_Sound(T, K); E.RemoveFromStart(TEXT("minecraft:")); return E; }; FMCBlockSounds& X = Own.Add(i); X.Volume = (float)MCReg_Num(T, TEXT("volume"), 1.0); X.Pitch = (float)MCReg_Num(T, TEXT("pitch"), 1.0);
@@ -66,27 +67,12 @@ const FMCBlockSounds& MCBlockSound_Set(uint32 StateId) { static const FMCBlockSo
 
 namespace
 {
-	FMCDice Rng;
-	bool bSeeded = false;
-	TWeakObjectPtr<UMCConnection> Conn;
-	FVector Cam = FVector::ZeroVector;
-	int32 Ticks = 0;
-	TMap<FIntVector, FMCSoundPtr> Jukeboxes;
-	struct FMCParrotParty
-	{
-		FIntVector Jukebox = FIntVector::ZeroValue;
-		bool bHasJukebox = false, bParty = false;            // jukebox != null + partyParrot
-	};
-	TMap<int32, FMCParrotParty> GMCParrotParty;
-	struct FPending { FIntVector A, B; int32 Until; FString Event; };
-	TArray<FPending> Placements;
-	float CrystalIntensity = 0.0f; int32 LastCrystal = 0;
+	struct FPlaced { FIntVector At, Beside; int32 Until; FString Event; }; // a block the player has just put somewhere
+	TWeakObjectPtr<UMCConnection> Conn; FVector Ear(0); int32 Ticks = 0; TMap<FIntVector, FMCSoundPtr> Jukeboxes; TMap<int32, FIntVector> Dancers; /* parrots, and the jukebox each hears */ TArray<FPlaced> Placements;
 
-	FVector Centre(const FIntVector& P) { return FVector(P.X + 0.5, P.Y + 0.5, P.Z + 0.5); }
-	const FMCBlockState* StateOf(uint32 Id) { return GMCBlockRegistry.GetState(Id); }
-	bool PropIs(const FMCBlockState& S, const TCHAR* Key, const TCHAR* Value) { const FString* V = S.Props.Find(Key); return V && *V == Value; }
+	FVector Centre(const FIntVector& P) { return FVector(P) + FVector(0.5); } const FMCBlockState* StateOf(uint32 Id) { return GMCBlockRegistry.GetState(Id); } bool Is(const FMCBlockState& S, const TCHAR* Key, const TCHAR* Value) { const FString* V = S.Props.Find(Key); return V && *V == Value; }
 
-	class FEntityBound : public FMCSoundInstance // EntityBoundSoundInstance
+	class FEntityBound : public FMCSoundInstance
 	{
 	public:
 		int32 Eid;
@@ -97,7 +83,7 @@ namespace
 	};
 }
 
-FMCDice& MCSound_Random() { if (!bSeeded) { bSeeded = true; Rng.Start((int32)FPlatformTime::Cycles()); } return Rng; }
+FMCDice& MCSound_Random() { static FMCDice D((int32)FPlatformTime::Cycles()); return D; }
 UMCConnection* MCSound_Connection() { return Conn.Get(); }
 FString MCSound_Type(const FString& T) { return T.StartsWith(TEXT("minecraft:")) ? T.Mid(10) : T; }
 
@@ -124,7 +110,7 @@ void Play(const FString& Event, EMCSoundSource Source, const FVector& Pos, float
 {
 	const FMCSoundRef S = MakeShared<FMCSoundInstance>(Event, Source, Volume, Pitch, MCSound_Random().Long());
 	S->Pos = Pos;
-	const double D2 = FVector::DistSquared(Cam, Pos);
+	const double D2 = FVector::DistSquared(Ear, Pos);
 	if (bDistanceDelay && D2 > 100.0) FMCSoundEngine::Get().PlayDelayed(S, (int32)(FMath::Sqrt(D2) / 40.0 * 20.0));
 	else FMCSoundEngine::Get().Play(S);
 }
@@ -138,20 +124,11 @@ void PlayUi(const FString& Event, float Pitch, float Volume)
 	FMCSoundEngine::Get().Play(S);
 }
 
-void PreviewVolume(const FString& Category, float Volume)
+void PreviewVolume(const FString& Category, float Volume) // while a slider is moved one hears something of that kind
 {
-	static const TMap<FString, TPair<const TCHAR*, EMCSoundSource>> Samples = {
-		{ TEXT("record"), { TEXT("block.note_block.guitar"), EMCSoundSource::Records } }, { TEXT("weather"), { TEXT("entity.lightning_bolt.thunder"), EMCSoundSource::Weather } },
-		{ TEXT("block"), { TEXT("block.grass.place"), EMCSoundSource::Blocks } }, { TEXT("hostile"), { TEXT("entity.zombie.ambient"), EMCSoundSource::Hostile } },
-		{ TEXT("neutral"), { TEXT("entity.cow.ambient"), EMCSoundSource::Neutral } }, { TEXT("player"), { TEXT("entity.generic.eat"), EMCSoundSource::Players } },
-		{ TEXT("ambient"), { TEXT("ambient.cave"), EMCSoundSource::Ambient } }, { TEXT("ui"), { TEXT("ui.button.click"), EMCSoundSource::Ui } } };
-	static FMCSoundPtr Active; static FString Last;
-	if (Last != Category) { Last = Category; if (Active) FMCSoundEngine::Get().Stop(Active); }
-	const TPair<const TCHAR*, EMCSoundSource>* E = Samples.Find(Category);
-	if (!E || (Active && FMCSoundEngine::Get().IsActive(Active))) return;
-	const FMCSoundRef S = MakeShared<FMCSoundInstance>(E->Key, E->Value, Volume, 1.0f, MCSound_Random().Long());
-	S->bRelative = true; S->bLinear = false; Active = S;
-	FMCSoundEngine::Get().Play(S);
+	struct FKind { const TCHAR *Name, *Event; EMCSoundSource Source; }; using S = EMCSoundSource; static const FKind Kinds[] = { { TEXT("record"), TEXT("block.note_block.guitar"), S::Records }, { TEXT("weather"), TEXT("entity.lightning_bolt.thunder"), S::Weather }, { TEXT("block"), TEXT("block.grass.place"), S::Blocks }, { TEXT("hostile"), TEXT("entity.zombie.ambient"), S::Hostile }, { TEXT("neutral"), TEXT("entity.cow.ambient"), S::Neutral }, { TEXT("player"), TEXT("entity.generic.eat"), S::Players }, { TEXT("ambient"), TEXT("ambient.cave"), S::Ambient }, { TEXT("ui"), TEXT("ui.button.click"), S::Ui } };
+	static FMCSoundPtr Now; static FString Of; FMCSoundEngine& Engine = FMCSoundEngine::Get(); if (Of != Category) { Of = Category; Engine.Stop(Now); Now = nullptr; } const FKind* K = nullptr; for (const FKind& X : Kinds) if (Category == X.Name) K = &X; if (!K || Engine.IsActive(Now)) return;
+	const FMCSoundRef New = MakeShared<FMCSoundInstance>(K->Event, K->Source, Volume, 1.0f, MCSound_Random().Long()); New->bRelative = true; New->bLinear = false; Now = New; Engine.Play(New);
 }
 
 void PlayOnEntity(int32 Eid, const FString& Event, EMCSoundSource Source, float Volume, float Pitch, int64 Seed)
@@ -187,7 +164,7 @@ void BlockPlace(const FIntVector& At, uint32 State) { const FMCBlockSounds& S = 
 
 void BlockHit(const FIntVector& At, uint32 State) { const FMCBlockSounds& S = MCBlockSound_Set(State); BlockSound(S.Hit, At, (S.Volume + 1.0f) / 8.0f, S.Pitch * 0.5f); }
 void PlayInHead(const FString& Event, float V, float P) { const FMCSoundRef S = MakeShared<FMCSoundInstance>(Event, EMCSoundSource::Ambient, V, P, MCSound_Random().Long()); S->bRelative = true; S->bLinear = false; FMCSoundEngine::Get().Play(S); }
-void PlayFromAfar(const FString& Event, EMCSoundSource Source, const FVector& From, float V) { Play(Event, Source, Cam + (From - Cam).GetSafeNormal() * 2.0, V, 1.0f); } // two blocks away, in its direction
+void PlayFromAfar(const FString& Event, EMCSoundSource Source, const FVector& From, float V) { Play(Event, Source, Ear + (From - Ear).GetSafeNormal() * 2, V, 1.0f); } // two blocks away, in its direction
 
 static void Party(const FIntVector& At, bool bDance) // parrots within three blocks of the jukebox dance, or stop
 {
@@ -195,7 +172,7 @@ static void Party(const FIntVector& At, bool bDance) // parrots within three blo
 	for (const auto& E : C->EntityStore.Entities) if (MCSound_Type(E.Value.TypeName) == TEXT("parrot"))
 	{
 		const FVector2f Size = FMCGameplayData::Get().EntitySize(E.Value.TypeName); const FVector Half(Size.X / 2, 0, Size.X / 2); if (!Near.Intersect(FBox3d(E.Value.Pos - Half, E.Value.Pos + Half + FVector(0, Size.Y, 0)))) continue;
-		FMCParrotParty& P = GMCParrotParty.FindOrAdd(E.Key); P.Jukebox = At; P.bHasJukebox = true; P.bParty = bDance;
+		if (bDance) Dancers.Add(E.Key, At); else Dancers.Remove(E.Key);
 	}
 }
 static void Silence(const FIntVector& At) { FMCSoundPtr S; if (Jukeboxes.RemoveAndCopyValue(At, S)) FMCSoundEngine::Get().Stop(S); }
@@ -213,10 +190,10 @@ void OnBlockUpdate(int32 X, int32 Y, int32 Z, uint32 OldState, uint32 NewState)
 {
 	if (OldState == NewState || Placements.Num() == 0) return;
 	const FIntVector At(X, Y, Z);
-	const int32 I = Placements.IndexOfByPredicate([&](const FPending& P) { return P.A == At || P.B == At; }); if (I == INDEX_NONE) return;
+	const int32 I = Placements.IndexOfByPredicate([&](const FPlaced& P) { return P.At == At || P.Beside == At; }); if (I == INDEX_NONE) return;
 	const FString Event = Placements[I].Event; Placements.RemoveAt(I); if (NewState == 0) return;
 	if (Event.IsEmpty()) BlockPlace(At, NewState);
-	else { const FMCBlockSounds& S = MCBlockSound_Set(NewState); BlockSound(Event, At, (S.Volume + 1.0f) / 2.0f, S.Pitch * 0.8f); } // SolidBucketItem
+	else { const FMCBlockSounds& S = MCBlockSound_Set(NewState); BlockSound(Event, At, (S.Volume + 1.0f) / 2.0f, S.Pitch * 0.8f); }
 }
 
 void ExpectPlacement(const FIntVector& Clicked, int32 Face, const FString& Event)
@@ -231,17 +208,11 @@ void OnEntityEvent(UMCConnection& C, int32 Eid, uint8 Event) { Conn = &C; MCEnti
 
 void OnOwnHurt(const FString& DamageType)
 {
-	static const TSet<FString> Burning = { TEXT("campfire"), TEXT("fireball"), TEXT("hot_floor"), TEXT("in_fire"), TEXT("lava"), TEXT("on_fire"), TEXT("sulfur_cube_hot"), TEXT("unattributed_fireball") };
-	const FString T = MCSound_Type(DamageType);
-	if (const FNbtTag* D = MCReg_Find(TEXT("damage_type"), DamageType))
-	{
-		const FString E = MCReg_Str(D, TEXT("effects")); PlayPlayer(E == TEXT("burning") ? TEXT("entity.player.hurt_on_fire") : E == TEXT("drowning") ? TEXT("entity.player.hurt_drown") : E == TEXT("freezing") ? TEXT("entity.player.hurt_freeze") : E == TEXT("poking") ? TEXT("entity.player.hurt_sweet_berry_bush") : TEXT("entity.player.hurt"), 1.0f, RandPitch()); return;
-	}
-	PlayPlayer(Burning.Contains(T) ? TEXT("entity.player.hurt_on_fire") : T == TEXT("drown") ? TEXT("entity.player.hurt_drown") : T == TEXT("freeze") ? TEXT("entity.player.hurt_freeze")
-		: T == TEXT("sweet_berry_bush") ? TEXT("entity.player.hurt_sweet_berry_bush") : TEXT("entity.player.hurt"), 1.0f, RandPitch());
+	static const TSet<FString> Hot = { TEXT("campfire"), TEXT("fireball"), TEXT("hot_floor"), TEXT("in_fire"), TEXT("lava"), TEXT("on_fire"), TEXT("sulfur_cube_hot"), TEXT("unattributed_fireball") }; const FNbtTag* Data = MCReg_Find(TEXT("damage_type"), DamageType); const FString Type = MCSound_Type(DamageType); FString How = Data ? MCReg_Str(Data, TEXT("effects")) : Hot.Contains(Type) ? TEXT("burning") : Type == TEXT("drown") ? TEXT("drowning") : Type == TEXT("freeze") ? TEXT("freezing") : Type == TEXT("sweet_berry_bush") ? TEXT("poking") : TEXT("");
+	static const TMap<FString, const TCHAR*> Ends = { { TEXT("burning"), TEXT("_on_fire") }, { TEXT("drowning"), TEXT("_drown") }, { TEXT("freezing"), TEXT("_freeze") }, { TEXT("poking"), TEXT("_sweet_berry_bush") } }; const TCHAR* const* End = Ends.Find(How); PlayPlayer(FString(TEXT("entity.player.hurt")) + (End ? *End : TEXT("")), 1, RandPitch());
 }
 
-void OnTakeItem(const FMCEntityRecord* Item, bool bCollectorSilent) // handleTakeItemEntity
+void OnTakeItem(const FMCEntityRecord* Item, bool bCollectorSilent)
 {
 	if (!Item || bCollectorSilent) return;
 	if (const FMCMetaValue* V = Item->Metadata.Find(4)) if (V->IntVal != 0) return;
@@ -250,7 +221,7 @@ void OnTakeItem(const FMCEntityRecord* Item, bool bCollectorSilent) // handleTak
 	else Play(TEXT("entity.item.pickup"), EMCSoundSource::Players, Item->GetRenderPos(), 0.2f, (A - B) * 1.4f + 2.0f);
 }
 
-void OnGameEvent(int32 Type, float Param) // handleGameEvent
+void OnGameEvent(int32 Type, float Param)
 {
 	const FVector& P = GMCPlayer.Pos;
 	if (Type == 6) Play(TEXT("entity.arrow.hit_player"), EMCSoundSource::Players, FVector(P.X, P.Y + GMCPlayer.CamEye, P.Z), 0.18f, 0.45f);
@@ -260,7 +231,7 @@ void OnGameEvent(int32 Type, float Param) // handleGameEvent
 
 // ------------------------------------------------------------------ predicted block use
 
-static FString WoodSet(const FString& Block) // BlockSetType / WoodType -> prefix of its sound events
+static FString WoodSet(const FString& Block)
 {
 	if (Block.StartsWith(TEXT("cherry"))) return TEXT("cherry_wood");
 	if (Block.StartsWith(TEXT("crimson")) || Block.StartsWith(TEXT("warped"))) return TEXT("nether_wood");
@@ -269,119 +240,44 @@ static FString WoodSet(const FString& Block) // BlockSetType / WoodType -> prefi
 	return TEXT("wooden");
 }
 
-bool BlockUse(const FIntVector& At, uint32 State)
+bool BlockUse(const FIntVector& At, uint32 State) // levers and most others are heard through the server, by the player too
 {
-	const FMCBlockState* S = StateOf(State); if (!S) return false;
-	const FString& N = S->Name;
-	if (N.EndsWith(TEXT("_door")) || N.EndsWith(TEXT("_trapdoor")) || N.EndsWith(TEXT("_fence_gate")))
-	{
-		if (N.StartsWith(TEXT("iron_"))) return false;
-		const TCHAR* Do = PropIs(*S, TEXT("open"), TEXT("true")) ? TEXT("close") : TEXT("open");
-		FString Set = WoodSet(N); const bool bGate = N.EndsWith(TEXT("_fence_gate"));
-		const FString Event = bGate ? (Set == TEXT("wooden") ? FString(TEXT("block.fence_gate.")) : TEXT("block.") + Set + TEXT("_fence_gate.")) : TEXT("block.") + Set + (N.EndsWith(TEXT("_trapdoor")) ? TEXT("_trapdoor.") : TEXT("_door."));
-		Play(Event + Do, EMCSoundSource::Blocks, Centre(At), 1.0f, Rand() * 0.1f + 0.9f); return true;
-	}
-	if (N.EndsWith(TEXT("_button")))
-	{
-		if (PropIs(*S, TEXT("powered"), TEXT("true"))) return false;
-		const FString Set = N == TEXT("stone_button") || N == TEXT("polished_blackstone_button") ? FString(TEXT("stone")) : WoodSet(N);
-		Play(TEXT("block.") + Set + TEXT("_button.click_on"), EMCSoundSource::Blocks, Centre(At)); return true;
-	}
-	if (N == TEXT("comparator")) { Play(TEXT("block.comparator.click"), EMCSoundSource::Blocks, Centre(At), 0.3f, PropIs(*S, TEXT("mode"), TEXT("subtract")) ? 0.5f : 0.55f); return true; }
-	if (N == TEXT("candle") || N.EndsWith(TEXT("_candle")) || N == TEXT("candle_cake") || N.EndsWith(TEXT("_candle_cake")))
-	{
-		if (PropIs(*S, TEXT("lit"), TEXT("true"))) { Play(TEXT("block.candle.extinguish"), EMCSoundSource::Blocks, Centre(At), 1.0f, 1.0f); return true; }
-		return false;
-	}
-	return false; // a lever is heard through the server, also by the player who pulled it
+	const FMCBlockState* S = StateOf(State); if (!S) return false; const FString& N = S->Name; const auto Say = [&](const FString& Event, float Volume = 1, float Pitch = 1) { Play(TEXT("block.") + Event, EMCSoundSource::Blocks, Centre(At), Volume, Pitch); return true; }; const FString Yes = TEXT("true"); if (N == TEXT("comparator")) return Say(TEXT("comparator.click"), 0.3f, Is(*S, TEXT("mode"), TEXT("subtract")) ? 0.5f : 0.55f);
+	if (N.EndsWith(TEXT("candle")) || N.EndsWith(TEXT("candle_cake"))) return Is(*S, TEXT("lit"), *Yes) && Say(TEXT("candle.extinguish")); if (N.EndsWith(TEXT("_button"))) return !Is(*S, TEXT("powered"), *Yes) && Say((N.Contains(TEXT("stone_")) ? FString(TEXT("stone")) : WoodSet(N)) + TEXT("_button.click_on"));
+	for (const TCHAR* Kind : { TEXT("_trapdoor"), TEXT("_door"), TEXT("_fence_gate") }) if (N.EndsWith(Kind) && !N.StartsWith(TEXT("iron_"))) { const FString Set = WoodSet(N); return Say((Set == TEXT("wooden") && Kind[1] == 'f' ? FString(TEXT("fence_gate")) : Set + Kind) + (Is(*S, TEXT("open"), *Yes) ? TEXT(".close") : TEXT(".open")), 1, 0.9f + Rand() * 0.1f); } return false;
 }
 
-// ------------------------------------------------------------------ time
+// ---- twenty times a second ----
 
-static void TickOwnPlayer(UMCConnection& C)
+static void TickOwnPlayer(UMCConnection& C) // what the player's own feet make; the server does not send that back
 {
-	FMCPlayerPhysics& P = GMCPlayer;
-	auto StateAt = [&](const FIntVector& B) { return C.GetBlockStateAt(B.X, B.Y, B.Z); };
-	auto Step = [&](const FMCBlockSounds& S, float V, float Pitch) { if (!S.Step.IsEmpty()) PlayPlayer(S.Step, S.Volume * V, S.Pitch * Pitch); };
-	auto Swim = [&](float Speed, float Factor) { PlayPlayer(TEXT("entity.player.swim"), FMath::Min(1.0f, Speed * Factor), RandPitch(0.4f)); };
-	for (const FMCPlayerPhysics::FStepSound& E : P.StepSounds)
+	FMCPlayerPhysics& P = GMCPlayer; enum : uint8 { Through = 1, Both = 2, Chimes = 4 }; const auto At = [&C](const FIntVector& B) { return C.GetBlockStateAt(B.X, B.Y, B.Z); }; const auto Of = [](const FString& Event, const FMCBlockSounds& S, float V, float Pitch) { if (!Event.IsEmpty()) PlayPlayer(Event, S.Volume * V, S.Pitch * Pitch); }; const auto Tread = [&](uint32 On, bool bSoft) { const FMCBlockSounds& S = MCBlockSound_Set(On); Of(S.Step, S, bSoft ? 0.05f : 0.15f, bSoft ? 0.8f : 1); }; const auto Land = [&](uint32 On) { const FMCBlockSounds& S = MCBlockSound_Set(On); Of(S.Fall, S, 0.5f, 0.75f); };
+	for (const auto& Step : P.StepSounds)
 	{
-		if (E.bSwim) { Swim(E.SwimSpeed, 0.35f); continue; }
-		const uint32 On = StateAt(E.At);
-		if (P.bInWater) { Swim(E.SwimSpeed, 0.35f); Step(MCBlockSound_Set(On), 0.05f, 0.8f); }
-		else
-		{
-			const uint32 Above = StateAt(E.At + FIntVector(0, 1, 0)); const uint8 F = MCBlockSound_State(Above).Flags;
-			if (F & 2) { Step(MCBlockSound_Set(Above), 0.15f, 1.0f); Step(MCBlockSound_Set(On), 0.05f, 0.8f); }
-			else Step(MCBlockSound_Set((F & 1) ? Above : On), 0.15f, 1.0f);
-		}
-		if ((MCBlockSound_State(On).Flags & 4) && Ticks >= LastCrystal + 20) // playAmethystStepSound
-		{
-			CrystalIntensity = FMath::Min(1.0f, CrystalIntensity * FMath::Pow(0.997f, (float)(Ticks - LastCrystal)) + 0.07f);
-			PlayPlayer(TEXT("block.amethyst_block.chime"), 0.1f + CrystalIntensity * 1.2f, 0.5f + CrystalIntensity * Rand() * 1.2f); LastCrystal = Ticks;
-		}
+		const bool bWet = Step.bSwim || P.bInWater; if (bWet) PlayPlayer(TEXT("entity.player.swim"), FMath::Min(1.0f, Step.SwimSpeed * 0.35f), RandPitch(0.4f)); if (Step.bSwim) continue; const uint32 On = At(Step.At), Over = At(Step.At + FIntVector(0, 1, 0)); const uint8 Lies = bWet ? 0 : MCBlockSound_State(Over).Flags; // carpets, snow, plants that one walks through
+		if (Lies & Both) Tread(Over, false); if (bWet || Lies & Both) Tread(On, true); else Tread(Lies & Through ? Over : On, false);
+		static float Hum = 0; static int32 Last = 0; if (MCBlockSound_State(On).Flags & Chimes && Ticks >= Last + 20) { Hum = FMath::Min(1.0f, Hum * FMath::Pow(0.997f, (float)(Ticks - Last)) + 0.07f); Last = Ticks; PlayPlayer(TEXT("block.amethyst_block.chime"), 0.1f + 1.2f * Hum, 0.5f + 1.2f * Hum * Rand()); } // louder the longer one walks on it
 	}
-	P.StepSounds.Reset();
-	if (P.SplashSpeed >= 0.0f)
-	{
-		const float V = FMath::Min(1.0f, P.SplashSpeed * 0.2f);
-		PlayPlayer(V < 0.25f ? TEXT("entity.player.splash") : TEXT("entity.player.splash.high_speed"), V, RandPitch(0.4f)); P.SplashSpeed = -1.0f;
-	}
-	if (P.LandedFall > 0.0 && !P.bSpectator)
-	{
-		const uint32 On = StateAt(P.LandedOn); const FMCBlockSoundState& S = MCBlockSound_State(On);
-		auto Damage = [&](double Dist, double Mod)
-		{
-			if (P.bMayFly) return false;
-			const int32 Dmg = FMath::FloorToInt32((Dist + 1.0e-6 - P.AttrSafeFall) * Mod * P.AttrFallDamageMult); if (Dmg <= 0) return false;
-			PlayPlayer(Dmg > 4 ? TEXT("entity.player.big_fall") : TEXT("entity.player.small_fall"));
-			const uint32 Under = StateAt(FIntVector(FMath::FloorToInt32(P.Pos.X), FMath::FloorToInt32(P.Pos.Y - (double)0.2f), FMath::FloorToInt32(P.Pos.Z)));
-			if (Under != 0) { const FMCBlockSounds& B = MCBlockSound_Set(Under); if (!B.Fall.IsEmpty()) PlayPlayer(B.Fall, B.Volume * 0.5f, B.Pitch * 0.75f); }
-			return true;
-		};
-		const double D = P.LandedFall;
-		switch (S.FallKind)
-		{
-		case 1: Damage(D, 0.2); break;
-		case 2: PlayPlayer(TEXT("block.honey_block.slide")); if (Damage(D, 0.2)) { const FMCBlockSounds& B = MCBlockSound_Set(On); if (!B.Fall.IsEmpty()) PlayPlayer(B.Fall, B.Volume * 0.5f, B.Pitch * 0.75f); } break;
-		case 3: break;
-		case 4: Damage(D + 2.5, 2.0); break;
-		case 5: if (D >= 4.0 && !P.bMayFly) PlayPlayer(D < 7.0 ? TEXT("entity.player.small_fall") : TEXT("entity.player.big_fall")); break;
-		default: Damage(D * (1.0 - S.FallReduction), 1.0); break;
-		}
-	}
-	P.LandedFall = 0.0;
+	P.StepSounds.Reset(); if (P.SplashSpeed >= 0) { const float V = FMath::Min(1.0f, P.SplashSpeed / 5); PlayPlayer(V < 0.25f ? TEXT("entity.player.splash") : TEXT("entity.player.splash.high_speed"), V, RandPitch(0.4f)); P.SplashSpeed = -1; }
+	const double Deep = P.LandedFall; P.LandedFall = 0; if (Deep <= 0 || P.bSpectator) return; enum EOnto : uint8 { Ground, Soft, Honey, Slime, Tip, Powder }; const uint32 On = At(P.LandedOn); const FMCBlockSoundState& S = MCBlockSound_State(On); if (S.FallKind == Slime) return; if (S.FallKind == Honey) PlayPlayer(TEXT("block.honey_block.slide"));
+	const auto Hurt = [](bool bBadly) { PlayPlayer(bBadly ? TEXT("entity.player.big_fall") : TEXT("entity.player.small_fall")); }; if (S.FallKind == Powder) { if (Deep >= 4 && !P.bMayFly) Hurt(Deep >= 7); return; }
+	const double Times = S.FallKind == Tip ? 2 : S.FallKind == Ground ? 1 : 0.2, Counts = S.FallKind == Tip ? Deep + 2.5 : S.FallKind == Ground ? Deep * (1 - S.FallReduction) : Deep; const int32 Damage = P.bMayFly ? 0 : FMath::FloorToInt32((Counts + 1e-6 - P.AttrSafeFall) * Times * P.AttrFallDamageMult); if (Damage <= 0) return;
+	Hurt(Damage > 4); const FVector Under = P.Pos - FVector(0, 0.2, 0); if (const uint32 Is = At(FIntVector(FMath::FloorToInt32(Under.X), FMath::FloorToInt32(Under.Y), FMath::FloorToInt32(Under.Z)))) Land(Is); if (S.FallKind == Honey) Land(On);
 }
 
 void Tick(UMCConnection* C, bool bInPlay)
 {
 	++Ticks; Conn = bInPlay ? C : nullptr;
-	Placements.RemoveAll([](const FPending& P) { return Ticks > P.Until; });
-	if (bInPlay && C)
-		for (auto It = GMCParrotParty.CreateIterator(); It; ++It)
-		{
-			FMCEntityRecord* R = C->EntityStore.Find(It.Key());
-			if (!R) { It.RemoveCurrent(); continue; } // entity removed
-			if (It.Value().bHasJukebox)
-			{
-				const FIntVector& J = It.Value().Jukebox;
-				const FMCBlockState* S = StateOf(C->GetBlockStateAt(J.X, J.Y, J.Z));
-				if (FVector::DistSquared(Centre(J), R->Pos) >= 3.46 * 3.46 || !S || S->Name != TEXT("jukebox"))
-				{
-					It.Value().bParty = false; It.Value().bHasJukebox = false;
-				}
-			}
-			if (!It.Value().bParty) It.RemoveCurrent();
-		}
+	Placements.RemoveAll([](const FPlaced& P) { return Ticks > P.Until; }); if (bInPlay && C) for (auto It = Dancers.CreateIterator(); It; ++It) { const FMCEntityRecord* Bird = C->EntityStore.Find(It->Key); const FIntVector& Box = It->Value; const FMCBlockState* S = StateOf(C->GetBlockStateAt(Box.X, Box.Y, Box.Z)); if (!Bird || !S || S->Name != TEXT("jukebox") || FVector::Dist(Centre(Box), Bird->Pos) >= 3.46) It.RemoveCurrent(); }
 	UMCWorldManager* WM = C && C->GetWorld() ? C->GetWorld()->GetSubsystem<UMCWorldManager>() : nullptr;
 	if (bInPlay && C && GMCPlayer.bValid) { TickOwnPlayer(*C); MCBlockAmbience::Tick(*C, WM, MCSound_Random()); }
 	MCSoundLoops::Tick(C, WM, bInPlay && C);
 	FMCSoundEngine::Get().Tick();
 }
 
-void Frame(const FVector& Camera, float Yaw, float Pitch) // ListenerTransform from the camera
+void Frame(const FVector& Camera, float Yaw, float Pitch)
 {
-	Cam = Camera;
+	Ear = Camera;
 	const double Y = FMath::DegreesToRadians((double)Yaw), X = FMath::DegreesToRadians((double)Pitch);
 	const FVector Fwd(-FMath::Sin(Y) * FMath::Cos(X), -FMath::Sin(X), FMath::Cos(Y) * FMath::Cos(X)), Up(-FMath::Sin(Y) * FMath::Sin(X), FMath::Cos(X), FMath::Cos(Y) * FMath::Sin(X));
 	FMCSoundEngine::Get().SetListener(Camera, Fwd, Up); MCSoundRoom_Tick(Camera);
@@ -389,9 +285,9 @@ void Frame(const FVector& Camera, float Yaw, float Pitch) // ListenerTransform f
 
 void StopAll()
 {
-	Jukeboxes.Reset(); Placements.Reset(); GMCParrotParty.Reset(); Conn = nullptr;
+	Jukeboxes.Reset(); Placements.Reset(); Dancers.Reset(); Conn = nullptr;
 	MCSoundLoops::Reset(); FMCSoundEngine::Get().StopAll();
 }
 }
 
-bool MCParrot_IsParty(int32 Eid) { const FMCParrotParty* P = GMCParrotParty.Find(Eid); return P && P->bParty; }
+bool MCParrot_IsParty(int32 Eid) { return Dancers.Contains(Eid); }

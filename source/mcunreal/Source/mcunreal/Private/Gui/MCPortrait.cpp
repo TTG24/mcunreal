@@ -16,9 +16,9 @@ void FMCPortrait::Show(FMCGuiList& L, const FIntRect& At, int32 Scale, uint32 St
 	}
 	if (bDrawn) L.Texture(Name, At.Min.X, At.Min.Y, 0, 0, At.Width(), At.Height(), At.Width(), At.Height());
 }
-void FMCPortrait::Watch(FMCGuiList& L, const FIntRect& At, int32 Scale, float Size, float Lift, const FVector2D& Mouse, float High, float Eyes, uint32 Stamp, bool bHeadLevel, FEmit Emit)
+void FMCPortrait::Watch(FMCGuiList& L, const FIntRect& At, int32 Scale, float Size, float Lift, const FVector2D& Mouse, float High, float Eyes, uint32 Stamp, bool bHeadLevel, FEmit Emit, float Follow)
 {
-	FVector3f Turn; const FMCPose Pose = MCGuiEntity_FollowMouse(At.Min.X, At.Min.Y, At.Max.X, At.Max.Y, Size, Lift, Mouse.X, Mouse.Y, 0.025f, High, Eyes, Scale, Turn.X, Turn.Y, Turn.Z); if (bHeadLevel) Turn.Z = 0;
+	FVector3f Turn; const FMCPose Pose = MCGuiEntity_FollowMouse(At.Min.X, At.Min.Y, At.Max.X, At.Max.Y, Size, Lift, Mouse.X, Mouse.Y, Follow, High, Eyes, Scale, Turn.X, Turn.Y, Turn.Z); if (bHeadLevel) Turn.Z = 0;
 	Show(L, At, Scale, HashCombineFast(HashCombineFast(Stamp, GetTypeHash(Mouse - FVector2D(At.Min))), GetTypeHash(High)), Pose, Turn, Emit);
 }
 void FMCPortrait::Stand(FMCGuiList& L, const FIntRect& At, int32 Scale, float Size, float Lift, float Roll, float Pitch, uint32 Stamp, const FVector3f& Turn, FEmit Emit)

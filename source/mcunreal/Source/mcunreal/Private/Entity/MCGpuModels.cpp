@@ -11,6 +11,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInterface.h"
 
 static TAutoConsoleVariable<int32> CVarGpuModels(TEXT("mc.render.gpumodels"), 1, TEXT("1: mobs, dropped items, particles and rain are placed by the graphics card and drawn together (module MCTerrainGpu); set at the start"));
 bool MCGpuModels::On() { static const bool b = CVarGpuModels.GetValueOnAnyThread() != 0; return b; }
@@ -74,7 +75,7 @@ static void Part(FMCGpuModelFrame& F, TArray<FUintVector2>& Quads, const mcm::Mo
 		O.X = Row(0, At.X); O.Y = Row(2, At.Y); O.Z = Row(1, At.Z); if (GHeads.Num() && GWho && P.Def->Name == "head") if (FHeadAt* Hd = GHeads.Find(GWho)) { Hd->X = FVector4(O.X); Hd->Y = FVector4(O.Y); Hd->Z = FVector4(O.Z); Hd->At = F.Origin; Hd->bSeen = true; } O.Tint = Tint; O.Light = Light; O.Lift = Lift; if (MCLook_On()) { O.Pad = GHue | (Hollow(*P.Def) ? 256u : 0u); GTrails[GLayer].Parts.Add(NextKey()); } for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)Index));
 		if (GFur > 0) { const FMCGpuModelPart Skin = F.Parts[Index]; for (int32 k = 1; k <= GFur; ++k) { const int32 At2 = F.Parts.Add(Skin); F.Parts[At2].Lift = Lift + GFurStep * k; F.Parts[At2].Pad |= (uint32)(k | GFur << 4) << 16; GTrails[GLayer].Parts.Add(NextKey()); for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)At2)); } } // layers of fur over the skin
 	}
-	for (auto& C : P.Children) Part(F, Quads, *C, Ps, Tint, Light, Lift, At);
+	for (mcm::ModelPart& C : P.Kids()) Part(F, Quads, C, Ps, Tint, Light, Lift, At);
 }
 
 void MCGpuModels::Model(const mcm::ModelPart& Root, const FMCPose& Pose, const FColor& Tint, uint8 Overlay, double Lift, const FVector2D& Light, UMaterialInterface* M, const FVector& At)

@@ -32,24 +32,24 @@ void FMCDoer::Break(const FIntVector& B) const
 	const FMCClicked Old = Clicked(B); if (!Old.State || !ToolBreaks(Stack(0), bFree) || (!C.IsGameMaster() && OnlyForOperators(Old.Name))) return; static const uint32 Water = MCPlace_StateOf(TEXT("water"), {}); // what stood in water leaves water
 	Put(B, Old.Name == TEXT("water") || Old.Name == TEXT("lava") ? Old.State : FMCPhysicsData::Get().State(Old.State).Fluid == 1 ? Water : 0); MCSoundManager::OnLevelEvent(2001, (int32)Old.State, B.X, B.Y, B.Z, false, Old.State);
 }
-void FMCDoer::StopDigging() { if (!Act.bDestroying) return; Tell(MC264::PA_ABORT_DESTROY_BLOCK, { Act.X, Act.Y, Act.Z }); Act.bDestroying = false; Act.Progress = 0; GMCHand.ResetAttackStrength(); }
+void FMCDoer::StopDigging() { if (!Act.bDestroying) return; Tell(MCWire::DigStop, { Act.X, Act.Y, Act.Z }); Act.bDestroying = false; Act.Progress = 0; GMCHand.ResetAttackStrength(); }
 void FMCDoer::Strike(const FMCBlockHit& H)
 {
 	const FIntVector B(H.PosX, H.PosY, H.PosZ), Was(Act.X, Act.Y, Act.Z); const uint32 State = At(B); const FStack& Held = Stack(0); if ((bAdventure && !MCStack_WorksOn(Held, State, false)) || !MCAct_WithinBorder(B.X, B.Y, B.Z)) return;
-	if (bFree) { const int32 Number = C.BeginPredictedAction(); Break(B); Tell(MC264::PA_START_DESTROY_BLOCK, B, H.Face, Number); Act.DestroyDelay = Pause; return; } if (Act.bDestroying && B == Was && Held.ItemId == Act.DestroyItem) return;
-	if (Act.bDestroying) Tell(MC264::PA_ABORT_DESTROY_BLOCK, Was, H.Face); const int32 Number = C.BeginPredictedAction(); if (Clicked(B).Name.EndsWith(TEXT("redstone_ore"))) MCAmbientParticles::BlockUse(B.X, B.Y, B.Z, State); const float Share = FMCGameplayData::Get().DigShare(State, Held);
+	if (bFree) { const int32 Number = C.BeginPredictedAction(); Break(B); Tell(MCWire::DigStart, B, H.Face, Number); Act.DestroyDelay = Pause; return; } if (Act.bDestroying && B == Was && Held.ItemId == Act.DestroyItem) return;
+	if (Act.bDestroying) Tell(MCWire::DigStop, Was, H.Face); const int32 Number = C.BeginPredictedAction(); if (Clicked(B).Name.EndsWith(TEXT("redstone_ore"))) MCAmbientParticles::BlockUse(B.X, B.Y, B.Z, State); const float Share = FMCGameplayData::Get().DigShare(State, Held);
 	if (State && Share >= 1) Break(B); // at the first touch
 	else
 	{
 		Act.bDestroying = true; Act.X = B.X; Act.Y = B.Y; Act.Z = B.Z; Act.Direction = H.Face; Act.DestroyItem = Held.ItemId; Act.Progress = 0;
 		if (State) { if (const FMCBlockSounds& Of = MCBlockSound_Set(State); !Of.Hit.IsEmpty()) MCSoundManager::Play(Of.Hit, EMCSoundSource::Blocks, FVector(B) + 0.5, (Of.Volume + 1) / 8, Of.Pitch / 2); MCParticles::HitBlock(B, H.Face, State); }
 	}
-	Tell(MC264::PA_START_DESTROY_BLOCK, B, H.Face, Number); UE_LOG(LogMCNoise, Log, TEXT("MINE start (%s) state=%u share=%.5f"), *B.ToString(), State, Share);
+	Tell(MCWire::DigStart, B, H.Face, Number); UE_LOG(LogMCNoise, Log, TEXT("MINE start (%s) state=%u share=%.5f"), *B.ToString(), State, Share);
 }
 bool FMCDoer::Dig(const FMCBlockHit& H)
 {
 	const FIntVector B(H.PosX, H.PosY, H.PosZ); if (Act.DestroyDelay > 0) { --Act.DestroyDelay; return true; } const FStack& Held = Stack(0); if ((bFree && MCAct_WithinBorder(B.X, B.Y, B.Z)) || !Act.bDestroying || B != FIntVector(Act.X, Act.Y, Act.Z) || Held.ItemId != Act.DestroyItem) { Strike(H); return true; }
 	const uint32 State = At(B); if (!State) { Act.bDestroying = false; return false; } Act.Progress += FMCGameplayData::Get().DigShare(State, Held);
-	if (Act.Progress >= 1) { const int32 Number = C.BeginPredictedAction(); Act.bDestroying = false; Act.Progress = 0; Act.DestroyDelay = Pause; Break(B); Tell(MC264::PA_STOP_DESTROY_BLOCK, B, H.Face, Number); UE_LOG(LogMCNoise, Log, TEXT("MINE done (%s)"), *B.ToString()); }
-	else if (Act.Direction != H.Face) { Act.Direction = H.Face; Tell(MC264::PA_CHANGE_DESTROY_DIRECTION, B, H.Face); } return true;
+	if (Act.Progress >= 1) { const int32 Number = C.BeginPredictedAction(); Act.bDestroying = false; Act.Progress = 0; Act.DestroyDelay = Pause; Break(B); Tell(MCWire::DigDone, B, H.Face, Number); UE_LOG(LogMCNoise, Log, TEXT("MINE done (%s)"), *B.ToString()); }
+	else if (Act.Direction != H.Face) { Act.Direction = H.Face; Tell(MCWire::DigOtherSide, B, H.Face); } return true;
 }

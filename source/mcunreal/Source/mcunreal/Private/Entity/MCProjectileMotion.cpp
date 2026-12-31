@@ -26,7 +26,7 @@ struct FShot // one projectile in one tick
 
 	int32 Int(int32 Key) const { const FMCMetaValue* V = E.Metadata.Find(Key); return V ? V->IntVal : 0; }
 	void Set(int32 Key, int32 V) const { E.Metadata.FindOrAdd(Key).IntVal = V; }
-	void Go(const FVector& To) const { if (!E.IsInterpolating()) E.Pos = To; } // while the server moves it, only the server does
+	void Go(const FVector& To) const { if (!E.Glide.Goes()) E.Pos = To; } // while the server moves it, only the server does
 	double Fall() const { return Int(MCKey::Entity::DATA_NO_GRAVITY) ? 0 : How.Fall; }
 	void Point(const FVector& V, float Speed, bool bNoseFirst = true) const // turns towards where it flies; the driven ones are modelled the other way round
 	{

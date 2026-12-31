@@ -25,7 +25,7 @@ private:
 
 	void TickSwing(const FMCEntityRecord& R); void TickTurn(const FVector& Moved, float Yaw); void TickWalk(const FMCEntityRecord& R, const FVector& Moved);
 	void Show(float Pt, mcm::RenderState& S); void ShowArms(float Pt, mcm::RenderState& S) const; int32 ArmOf(const mcm::RenderState& S, int32 Hand) const; // MCMobArms.cpp
-	FString Skin(const mcm::RenderState& S) const; mcm::Model* Shape(bool bBaby); void Layers(const mcm::RenderState& S, TArray<FLayer>& Out);             // MCMobLook.cpp
+	FString Skin(const mcm::RenderState& S) const; FString UsualSkin(const mcm::RenderState& S) const; mcm::Model* Shape(bool bBaby); void Layers(const mcm::RenderState& S, TArray<FLayer>& Out);             // MCMobLook.cpp
 	int32 Copies(const mcm::RenderState& S) const; void EachCopy(const mcm::RenderState& S, float Pt, TFunctionRef<void(const FMCPose&)> Do) const; void Emit(const mcm::RenderState& S, const FMCPose& P, FVector2D Light, FSink Draw, FMCItemMeshes& Gear);
 	mcm::Model* Extra(const char* Kind, const FString& Layer); mcm::Model* Mine(const char* Kind, const char* Layer);                                       // another model, kept for next time
 

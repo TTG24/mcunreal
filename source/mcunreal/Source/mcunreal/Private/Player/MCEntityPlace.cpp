@@ -1,91 +1,52 @@
 #include "Player/MCEntityPlace.h"
-#include "Entity/MCBabyDims.h"   // MCEntity_WorldBox, MCEntity_Box
-#include "Entity/MCHangingVisual.h"
+#include "Entity/MCBabyDims.h"
 #include "Entity/MCEntityKeys.generated.h"
+#include "Entity/MCHangingVisual.h"
 #include "Net/MCConnection.h"
 #include "Net/MCTagStore.h"
 #include "Player/MCActions.h"
-#include "Player/MCBlockRules.h"
-#include "Player/MCPhysics.h"
-#include "Player/MCPlaceState.h"
 #include "Player/MCBlockInteractor.h"
-#include "World/MCBlockRegistry.h"
+#include "Player/MCBlockRules.h"
+#include "World/MCBlock.h"
 
+using namespace MCBlk;
 extern bool GMCMinecartImprovements; // Entity/MCEntityStore.cpp
 
 namespace
 {
-	const FIntVector GEntPlaceStep[6] = { { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } };
-	bool EntPlaceMeets(const FBox3d& A, const FBox3d& B) { return A.Min.X < B.Max.X && A.Max.X > B.Min.X && A.Min.Y < B.Max.Y && A.Max.Y > B.Min.Y && A.Min.Z < B.Max.Z && A.Max.Z > B.Min.Z; } // AABB.intersects
-	FBox3d EntPlaceBoxOf(const FMCEntityRecord& E)
-	{
-		FVector Lo, Hi; if (MCEntity_WorldBox(E, Lo, Hi)) return FBox3d(Lo, Hi); const FVector2f S = MCEntity_Box(E); const FVector P = E.GetRenderPos(); return FBox3d(FVector(P.X - S.X * 0.5, P.Y, P.Z - S.X * 0.5), FVector(P.X + S.X * 0.5, P.Y + S.Y, P.Z + S.X * 0.5));
-	}
-	bool EntPlaceAnyEntity(const UMCConnection& C, const FBox3d& Box, TFunctionRef<bool(const FMCEntityRecord&, const FString&)> Counts)
-	{
-		const FVector Mid = Box.GetCenter();
-		for (const TPair<int32, FMCEntityRecord>& KV : C.EntityStore.Entities)
-		{
-			if (FVector::DistSquared(KV.Value.GetRenderPos(), Mid) > 4096.0) continue; const FString T = KV.Value.TypeName.Replace(TEXT("minecraft:"), TEXT("")); if (Counts(KV.Value, T) && EntPlaceMeets(EntPlaceBoxOf(KV.Value), Box)) return true;
-		}
-		return false;
-	}
-	bool EntPlaceBlocks(const UMCConnection& C, const FBox3d& Box)
-	{
-		const FBox3d In(Box.Min + 1.0e-7, Box.Max - 1.0e-7);
-		for (int32 y = FMath::FloorToInt32(In.Min.Y) - 1; y <= FMath::FloorToInt32(In.Max.Y); ++y) for (int32 z = FMath::FloorToInt32(In.Min.Z); z <= FMath::FloorToInt32(In.Max.Z); ++z) for (int32 x = FMath::FloorToInt32(In.Min.X); x <= FMath::FloorToInt32(In.Max.X); ++x)
-			if (const uint32 S = C.GetBlockStateAt(x, y, z); S && MCAct_CollidesWithState(S, FIntVector(x, y, z), In)) return true;
-		return false;
-	}
-	bool EntPlaceInBorder(const FBox3d& B) { return MCAct_WithinBorder(FMath::FloorToInt32(B.Min.X), 0, FMath::FloorToInt32(B.Min.Z)) && MCAct_WithinBorder(FMath::FloorToInt32(B.Max.X), 0, FMath::FloorToInt32(B.Max.Z)); }
+constexpr double E = 1e-7;
+bool Meets(const FBox3d& A, const FBox3d& B) { for (int32 I = 0; I < 3; ++I) if (A.Min[I] >= B.Max[I] || A.Max[I] <= B.Min[I]) return false; return true; }
+FBox3d Around(const FVector& Feet, double Wide, double High) { return FBox3d(Feet - FVector(Wide / 2, 0, Wide / 2), Feet + FVector(Wide / 2, High, Wide / 2)); }
+FBox3d BodyOf(const FMCEntityRecord& R) { FVector Lo, Hi; if (MCEntity_WorldBox(R, Lo, Hi)) return FBox3d(Lo, Hi); const FVector2f S = MCEntity_Box(R); return Around(R.GetRenderPos(), S.X, S.Y); }
 
-	bool EntPlaceHangs(const UMCConnection& C, const FString& Type, const FIntVector& Pos, int32 Dir, int32 Variant)
+template<typename F> bool EveryBlock(const FBox3d& B, F Do) { for (int32 Y = FMath::FloorToInt32(B.Min.Y + E); Y <= FMath::FloorToInt32(B.Max.Y - E); ++Y) for (int32 Z = FMath::FloorToInt32(B.Min.Z + E); Z <= FMath::FloorToInt32(B.Max.Z - E); ++Z) for (int32 X = FMath::FloorToInt32(B.Min.X + E); X <= FMath::FloorToInt32(B.Max.X - E); ++X) if (!Do(FIntVector(X, Y, Z))) return false; return true; }
+
+struct FRoom // a place that something wants to have
+{
+	const UMCConnection& C; const FBox3d Box;
+	bool InWorld() const { for (const FVector& P : { Box.Min, Box.Max }) if (!MCAct_WithinBorder(FMath::FloorToInt32(P.X), 0, FMath::FloorToInt32(P.Z))) return false; return true; }
+	bool NoBlocks() const { const FBox3d Reach(Box.Min - FVector(0, 1, 0), Box.Max), In = Box.ExpandBy(-E); return EveryBlock(Reach, [&](const FIntVector& P) { const uint32 S = C.GetBlockStateAt(P.X, P.Y, P.Z); return !S || !MCAct_CollidesWithState(S, P, In); }); } // fences and walls reach up from one below
+	bool Nobody(TFunctionRef<bool(const FMCEntityRecord&, const FString& Type)> Counts) const
 	{
-		FMCEntityRecord R; R.TypeName = Type; R.Pos = FVector(Pos.X, Pos.Y, Pos.Z); R.ObjectData = Dir; if (Variant >= 0) { FMCMetaValue V; V.IntVal = Variant; R.Metadata.Add(MCKey::Painting::DATA_PAINTING_VARIANT_ID, V); }
-		FVector Lo, Hi; if (!MCEntity_WorldBox(R, Lo, Hi)) return false; const FBox3d Box(Lo, Hi); if (!EntPlaceInBorder(Box) || EntPlaceBlocks(C, Box)) return false;
-		const auto Diode = [](uint32 S) { const FMCBlockState* B = GMCBlockRegistry.GetState(S); return B && (B->Name == TEXT("repeater") || B->Name == TEXT("comparator")); }; const FIntVector D = GEntPlaceStep[Dir];
-		if (Type != TEXT("painting"))
-		{
-			const uint32 S = C.GetBlockStateAt(Pos.X - D.X, Pos.Y - D.Y, Pos.Z - D.Z); if (!MCBlockRules::Solid(S) && !(Dir >= 2 && Diode(S))) return false;
-		}
-		else // every block behind it (calculateSupportBox: half a block back)
-		{
-			const FVector Back = FVector(D.X, D.Y, D.Z) * -0.5, A = Lo + Back + 1.0e-7, B = Hi + Back - 1.0e-7;
-			for (int32 y = FMath::FloorToInt32(A.Y); y <= FMath::FloorToInt32(B.Y); ++y) for (int32 z = FMath::FloorToInt32(A.Z); z <= FMath::FloorToInt32(B.Z); ++z) for (int32 x = FMath::FloorToInt32(A.X); x <= FMath::FloorToInt32(B.X); ++x)
-				if (const uint32 S = C.GetBlockStateAt(x, y, z); !MCBlockRules::Solid(S) && !Diode(S)) return false;
-		}
-		return !EntPlaceAnyEntity(C, Box, [&](const FMCEntityRecord& E, const FString& T) // canCoexist: frames may cross frames, a painting no painting, nothing what hangs the same way
-		{
-			if (T != TEXT("painting") && T != TEXT("item_frame") && T != TEXT("glow_item_frame")) return false; const FMCMetaValue* F = E.Metadata.Find(MCKey::HangingEntity::DATA_DIRECTION); return (Type == TEXT("painting") && T == Type) || (F ? F->IntVal : E.ObjectData) == Dir;
-		});
+		for (const auto& P : C.EntityStore.Entities) if (FVector::DistSquared(P.Value.GetRenderPos(), Box.GetCenter()) < 4096) { FString T = P.Value.TypeName; T.RemoveFromStart(TEXT("minecraft:")); if (Counts(P.Value, T) && Meets(BodyOf(P.Value), Box)) return false; } return true;
 	}
+};
+
+bool Hangs(const UMCConnection& C, const FString& Type, const FIntVector& P, int32 Way, int32 Picture = -1)
+{
+	const bool bPainting = Picture >= 0; FMCEntityRecord R; R.TypeName = Type; R.Pos = FVector(P); R.ObjectData = Way; if (bPainting) { FMCMetaValue V; V.IntVal = Picture; R.Metadata.Add(MCKey::Painting::DATA_PAINTING_VARIANT_ID, V); }
+	FVector Lo, Hi; if (!MCEntity_WorldBox(R, Lo, Hi)) return false; const FRoom Room{ C, FBox3d(Lo, Hi) }; if (!Room.InWorld() || !Room.NoBlocks()) return false; const auto Of = [&C](const FIntVector& Q) { return FB{ C.GetBlockStateAt(Q.X, Q.Y, Q.Z) }; };
+	if (!bPainting) { const FB B = Of(P - Step[Way]); if (!B.Solid() && !(Way > Up && B.Is(EF::Diode))) return false; } else if (!EveryBlock(Room.Box.ShiftBy(FVector(Step[Way]) * -0.5), [&Of](const FIntVector& Q) { const FB B = Of(Q); return B.Solid() || B.Is(EF::Diode); })) return false; // a painting needs the whole wall behind it
+	return Room.Nobody([&](const FMCEntityRecord& O, const FString& T) { const bool bPicture = T == TEXT("painting"); if (!bPicture && !T.EndsWith(TEXT("item_frame"))) return false; const FMCMetaValue* D = O.Metadata.Find(MCKey::HangingEntity::DATA_DIRECTION); return (bPainting && bPicture) || (D ? D->IntVal : O.ObjectData) == Way; }); // frames that look elsewhere may share the place
+}
 }
 
 EMCEntityPlace MCEntityPlace_UseOn(const UMCConnection& C, const FString& Item, const FMCBlockHit& H)
 {
-	using E = EMCEntityPlace; const FIntVector Pos(H.PosX, H.PosY, H.PosZ); const int32 Face = FMath::Clamp((int32)H.Face, 0, 5);
-	if (Item == TEXT("debug_stick")) return E::Success;
-	if (Item == TEXT("firework_rocket")) return GMCPlayer.bFallFlying ? E::Pass : E::Success;
-	if (Item == TEXT("item_frame") || Item == TEXT("glow_item_frame") || Item == TEXT("painting"))
-	{
-		const FIntVector At = Pos + GEntPlaceStep[Face]; if (Item == TEXT("painting") ? Face < 2 : !MCBlockRules::World(C, nullptr).Inside(At.Y)) return E::Stop; // mayPlace; ItemFrameItem: anywhere inside the world, also on floors and ceilings
-		if (Item != TEXT("painting")) return EntPlaceHangs(C, Item, At, Face, -1) ? E::SuccessShrink : E::Stop;
-		const TArray<int32>* All = GMCTags.Find(TEXT("minecraft:painting_variant"), TEXT("minecraft:placeable")); if (All) for (const int32 V : *All) if (EntPlaceHangs(C, Item, At, Face, V)) return E::SuccessShrink; return E::Stop;
-	}
-	if (Item == TEXT("armor_stand"))
-	{
-		if (Face == 0) return E::Stop; const FIntVector At = MCPlace_Replaces(C.GetBlockStateAt(Pos.X, Pos.Y, Pos.Z)) ? Pos : Pos + GEntPlaceStep[Face]; const FBox3d Box(FVector(At.X + 0.25, At.Y, At.Z + 0.25), FVector(At.X + 0.75, At.Y + 1.975, At.Z + 0.75)); // EntityTypes: sized(0.5, 1.975)
-		const bool bFree = EntPlaceInBorder(Box) && !EntPlaceBlocks(C, Box) && (GMCPlayer.bSpectator || !EntPlaceMeets(GMCPlayer.Bounds(), Box)) && !EntPlaceAnyEntity(C, Box, [](const FMCEntityRecord&, const FString&) { return true; }); return bFree ? E::SuccessShrink : E::Stop;
-	}
-	if (Item.EndsWith(TEXT("minecart")))
-	{
-		const uint32 S = C.GetBlockStateAt(Pos.X, Pos.Y, Pos.Z); const FMCBlockState* B = GMCBlockRegistry.GetState(S); if (!B || !MCBlockRules::HasTag(S, TEXT("rails"))) return E::Stop;
-		if (GMCMinecartImprovements)
-		{
-			const FString* Shape = B->Props.Find(TEXT("shape")); const double Y = Pos.Y + 0.0625 + (Shape && Shape->StartsWith(TEXT("ascending")) ? 0.5 : 0.0); const FBox3d Box(FVector(Pos.X + 0.01, Y, Pos.Z + 0.01), FVector(Pos.X + 0.99, Y + 0.7, Pos.Z + 0.99)); // sized(0.98, 0.7)
-			if (EntPlaceAnyEntity(C, Box, [](const FMCEntityRecord&, const FString& T) { return T.EndsWith(TEXT("minecart")); })) return E::Stop;
-		}
-		return E::SuccessShrink;
-	}
-	return E::Pass;
+	using R = EMCEntityPlace; const FIntVector P(H.PosX, H.PosY, H.PosZ); const int32 Face = FMath::Clamp((int32)H.Face, 0, 5); const FIntVector Beside = P + Step[Face]; const FB B{ C.GetBlockStateAt(P.X, P.Y, P.Z) }; const auto Placed = [](bool b) { return b ? R::SuccessShrink : R::Stop; };
+	if (Item == TEXT("debug_stick")) return R::Success; if (Item == TEXT("firework_rocket")) return GMCPlayer.bFallFlying ? R::Pass : R::Success;
+	if (Item.EndsWith(TEXT("item_frame"))) return Placed(MCBlockRules::World(C, nullptr).Inside(Beside.Y) && Hangs(C, Item, Beside, Face)); // on floors and ceilings too
+	if (Item == TEXT("painting")) { const TArray<int32>* All = Face > Up ? GMCTags.Find(TEXT("minecraft:painting_variant"), TEXT("minecraft:placeable")) : nullptr; return Placed(All && All->ContainsByPredicate([&](int32 V) { return Hangs(C, Item, Beside, Face, V); })); } // any that fits; which one the server chooses
+	if (Item == TEXT("armor_stand")) { if (Face == Down) return R::Stop; const FRoom Room{ C, Around(FVector(B.GivesWay() ? P : Beside) + FVector(0.5, 0, 0.5), 0.5, 1.975) }; return Placed(Room.InWorld() && Room.NoBlocks() && (GMCPlayer.bSpectator || !Meets(GMCPlayer.Bounds(), Room.Box)) && Room.Nobody([](const FMCEntityRecord&, const FString&) { return true; })); }
+	if (!Item.EndsWith(TEXT("minecart"))) return R::Pass; if (!B.Tag(TEXT("rails"))) return R::Stop; const double Slope = B.Get(TEXT("shape")).StartsWith(TEXT("ascending")) ? 0.5 : 0; return Placed(!GMCMinecartImprovements || FRoom{ C, Around(FVector(P) + FVector(0.5, 0.0625 + Slope, 0.5), 0.98, 0.7) }.Nobody([](const FMCEntityRecord&, const FString& T) { return T.EndsWith(TEXT("minecart")); }));
 }

@@ -1,0 +1,1 @@
+{ "schemaVersion": 1, "id": "mcunreal", "version": "1.0.0", "name": "MCUnreal", "description": "Opens worlds for MCUnreal.", "environment": "*", "mixins": [ "mcunreal.mixins.json" ], "depends": { "fabricloader": ">=0.16", "minecraft": "26.4.1" } }

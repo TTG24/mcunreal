@@ -3,14 +3,14 @@
 
 #include "CoreMinimal.h"
 
-class FMCSessionCrypto // SessionKeyExchange (client = side B) + SessionKeys + StreamCryptoUtils
+class FMCSessionCrypto // (client = side B)
 {
 public:
 	~FMCSessionCrypto() { Reset(); }
 	bool Exchange(const FString& ClientName, int32 Protocol, int64 Salt, bool bAuth, const FString& ServerName, const TArray<uint8>& ServerKeyDer);
 	const TArray<uint8>& PublicKeyDer() const { return OwnDer; }
 	const TArray<uint8>& Integrity() const { return Signature; }       // .signature, 32 bytes
-	const FString& AuthDigest() const { return Digest; }                // the server id of joinServer
+	const FString& AuthDigest() const { return Digest; }
 	void EnableInbound(); void EnableOutbound(); void Reset();
 	void Decrypt(uint8* Data, int32 Num); void Encrypt(uint8* Data, int32 Num); // nothing before Enable
 private:

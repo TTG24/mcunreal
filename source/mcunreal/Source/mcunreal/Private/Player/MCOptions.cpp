@@ -299,6 +299,6 @@ void FMCOptions::Load(const FString& File)
 }
 void FMCOptions::Save(const FString& File) const // into a new file first: a crash in between leaves the old one
 {
-	FString Out = FString::Printf(TEXT("version:%d\n"), MC264::DataVersion); auto Put = [&](int32 From, int32 To) { for (int32 I = From; I < To; ++I) Out += List[I].Key + TEXT(":") + Written(List[I]) + TEXT("\n"); }; Put(0, KeysAfter); for (const FMCKeyMapping& K : Keys) Out += TEXT("key_") + K.Name + TEXT(":") + K.Key + TEXT("\n"); Put(KeysAfter, List.Num());
+	FString Out = FString::Printf(TEXT("version:%d\n"), MCWire::World); auto Put = [&](int32 From, int32 To) { for (int32 I = From; I < To; ++I) Out += List[I].Key + TEXT(":") + Written(List[I]) + TEXT("\n"); }; Put(0, KeysAfter); for (const FMCKeyMapping& K : Keys) Out += TEXT("key_") + K.Name + TEXT(":") + K.Key + TEXT("\n"); Put(KeysAfter, List.Num());
 	if (const FString Mode = Strings.FindRef(TEXT("fullscreenResolution")); Mode.Len()) Out += TEXT("fullscreenResolution:") + Mode + TEXT("\n"); const FString New = File + TEXT(".new"); IFileManager& Files = IFileManager::Get(); if (FFileHelper::SaveStringToFile(Out, *New) && Files.Move(*File, *New, true, true)) return; Files.Delete(*New, false, true, true); if (!FFileHelper::SaveStringToFile(Out, *File)) UE_LOG(LogMCUnreal, Warning, TEXT("OPTIONS: %s could not be written"), *File);
 }

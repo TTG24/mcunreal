@@ -62,10 +62,10 @@ struct FOwn final : FSource // on the sheet of the menus; a pack may have change
 };
 struct FGrid final : FSource // a picture of a pack with rows of letters
 {
-	FString File; int32 High = 8, Ascent = 0; TArray<TArray<uint32>> Rows; TMap<uint32, FIntPoint> Where; FMCGPackTexture Pic; int32 Page = -1; // Where: column, row
+	FString File; int32 High = 8, Ascent = 0; TArray<TArray<uint32>> Rows; TMap<uint32, FIntPoint> Where; FMCPackTexture Pic; int32 Page = -1; // Where: column, row
 	bool Open()
 	{
-		FString Ns, Path; Split(File, Ns, Path); const FString Key = TEXT("assets/") + Ns + TEXT("/textures/") + Path; if (const FMCGPackTexture* P = GMCServerPackTextures.Find(Key)) Pic = *P; else if (!MCPackVanilla_Picture(Key, Pic)) return false; if (Pic.W < Rows[0].Num() || Pic.H < Rows.Num()) return false;
+		FString Ns, Path; Split(File, Ns, Path); const FString Key = TEXT("assets/") + Ns + TEXT("/textures/") + Path; if (const FMCPackTexture* P = GMCServerPackTextures.Find(Key)) Pic = *P; else if (!MCPackVanilla_Picture(Key, Pic)) return false; if (Pic.W < Rows[0].Num() || Pic.H < Rows.Num()) return false;
 		for (int32 Y = 0; Y < Rows.Num(); ++Y) for (int32 X = 0; X < Rows[Y].Num(); ++X) if (Rows[Y][X] && !Where.Contains(Rows[Y][X])) Where.Add(Rows[Y][X], FIntPoint(X, Y)); return true;
 	}
 	virtual bool Has(uint32 C) const override { return Where.Contains(C); } virtual void All(TFunctionRef<void(uint32)> Do) const override { for (const auto& W : Where) Do(W.Key); }
@@ -82,7 +82,7 @@ struct FDots final : FSource
 	const FBits* Of(uint32 C) const { const FBits* B = Before ? Before->Find(C) : nullptr; if (!B) B = Letters->Find(C); return B && B->Wide > 0 ? B : nullptr; } virtual bool Has(uint32 C) const override { return Of(C) != nullptr; } virtual void All(TFunctionRef<void(uint32)> Do) const override { for (const auto& L : *Letters) if (Has(L.Key)) Do(L.Key); }
 	virtual bool Make(uint32 C, FMCGlyph& Out) override { const FBits& B = *Of(C); Out.W = B.Wide; Out.H = 16; Out.Scale = Out.Bold = Out.Shadow = 0.5f; Out.Ascent = 7; Out.Advance = B.Wide / 2 + 1; return Print(Out, [&B](int32 X, int32 Y) { const int32 Bit = 31 - B.Left - X; return (uint8)(Bit >= 0 && Bit < 32 && B.Row[Y] >> Bit & 1 ? 255 : 0); }); }
 };
-struct FCurves final : FSource // TrueType
+struct FCurves final : FSource
 {
 	FString File; float Size = 11, Finer = 1, ShiftX = 0, ShiftY = 0; TSet<uint32> Skip; TArray<uint8> Bytes; FT_Face Face = nullptr; virtual ~FCurves() override { if (Face) FT_Done_Face(Face); }
 	static FT_Library Engine() { static FT_Library L = nullptr; if (!L && FT_Init_FreeType(&L)) L = nullptr; return L; }

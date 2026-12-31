@@ -1,4 +1,5 @@
 #include "Entity/MCBabyDims.h"
+#include "Net/MCMods.h"
 #include "Entity/MCEntityKeys.generated.h"
 #include "Entity/MCHangingVisual.h"
 #include "Entity/MCMobMemory.h"
@@ -39,7 +40,7 @@ FVector2f MCEntity_Box(const FMCEntityRecord& R, const FString& T)
 {
 	enum EPose { Sleeps = 2, Leaps = 6, Sits = 10, Emerges = 13, Digs = 14 }; enum class ERule : uint8 { None, Asked, Cloud, Stand, Camel, Goat, Warden, Sniffer, Phantom, Puffer, Salmon, Shulker, Cube };
 	static const TMap<FString, ERule> Rules = { { TEXT("interaction"), ERule::Asked }, { TEXT("area_effect_cloud"), ERule::Cloud }, { TEXT("armor_stand"), ERule::Stand }, { TEXT("camel"), ERule::Camel }, { TEXT("camel_husk"), ERule::Camel }, { TEXT("goat"), ERule::Goat }, { TEXT("warden"), ERule::Warden }, { TEXT("sniffer"), ERule::Sniffer }, { TEXT("phantom"), ERule::Phantom }, { TEXT("pufferfish"), ERule::Puffer }, { TEXT("salmon"), ERule::Salmon }, { TEXT("shulker"), ERule::Shulker }, { TEXT("slime"), ERule::Cube }, { TEXT("magma_cube"), ERule::Cube }, { TEXT("sulfur_cube"), ERule::Cube } };
-	const ERule Rule = Rules.FindRef(T); if (Rule == ERule::Asked) return FVector2f(Num(R, MCKey::Interaction::DATA_WIDTH_ID, 1), Num(R, MCKey::Interaction::DATA_HEIGHT_ID, 1)); if (Rule == ERule::Cloud) return FVector2f(Num(R, MCKey::AreaEffectCloud::DATA_RADIUS, 3) * 2, 0.5f); if (Rule == ERule::Stand && IsMarker(R)) return FVector2f::ZeroVector;
+	if (R.Mod) return FVector2f(R.Mod->Wide, R.Mod->High) * (float)FMath::Clamp(R.AttrOr(30, 1), 0.0625, 16.0) * (R.IsLiving() && MCEntity_IsBaby(R, T) ? 0.5f : 1.0f); const ERule Rule = Rules.FindRef(T); if (Rule == ERule::Asked) return FVector2f(Num(R, MCKey::Interaction::DATA_WIDTH_ID, 1), Num(R, MCKey::Interaction::DATA_HEIGHT_ID, 1)); if (Rule == ERule::Cloud) return FVector2f(Num(R, MCKey::AreaEffectCloud::DATA_RADIUS, 3) * 2, 0.5f); if (Rule == ERule::Stand && IsMarker(R)) return FVector2f::ZeroVector;
 	const int32 Pose = MCMob_Int(R, MCKey::Entity::DATA_POSE); if (Pose == Sleeps) return FVector2f(0.2f, 0.2f); const bool bBaby = MCEntity_IsBaby(R, T); const FMCBabyDims* Own = bBaby ? MCBabyDims_Find(T) : nullptr; const float Size = R.Scale(), Age = bBaby ? MCBabyDims_AgeScale(T) : 1; const FVector2f Box = (Own ? FVector2f(Own->Width, Own->Height) : FMCGameplayData::Get().EntitySize(T) * Age) * Size; auto Int = [&R](int32 Key, int32 Otherwise = 0) { return MCMob_Int(R, Key, Otherwise); };
 	switch (Rule)
 	{
@@ -63,7 +64,7 @@ bool MCEntity_WorldBox(const FMCEntityRecord& R, FVector& Lo, FVector& Hi)
 		const int32 Side = FMath::Clamp(MCMob_Int(R, MCKey::Shulker::DATA_ATTACH_FACE_ID), 0, 5) ^ 1; const double Size = R.Scale(), Open = (0.5 - FMath::Sin((0.5 + MCSolids_ShulkerPeek(R.Eid)) * UE_PI) / 2) * Size; const FVector P = R.GetRenderPos(), Half(Size / 2, 0, Size / 2); Lo = P - Half; Hi = P + Half + FVector(0, Size, 0); if (Side & 1) Hi[Axis(Side)] += Open; else Lo[Axis(Side)] -= Open; return true;
 	}
 	if (!bPainting && !T.EndsWith(TEXT("item_frame"))) return false; const int32 Side = MCMob_Int(R, MCKey::HangingEntity::DATA_DIRECTION, R.ObjectData), A = Axis(Side); if (Side < 0 || Side > 5) return false; FVector Out = FVector::ZeroVector; Out[A] = Side & 1 ? 1 : -1;
-	FVector Size, Mid = FVector(FMath::FloorToDouble(R.Pos.X), FMath::FloorToDouble(R.Pos.Y), FMath::FloorToDouble(R.Pos.Z)) + 0.5 - Out * 0.46875; if (!bPainting) { const FMCMetaValue* I = R.Metadata.Find(MCKey::ItemFrame::DATA_ITEM); Size = FVector(I && I->ItemCount > 0 && I->MapId >= 0 ? 1 : 0.75); } // a map fills the whole block
+	FVector Size, Mid = FVector(FMath::FloorToDouble(R.Pos.X), FMath::FloorToDouble(R.Pos.Y), FMath::FloorToDouble(R.Pos.Z)) + 0.5 - Out * 0.46875; if (!bPainting) { const FMCMetaValue* I = R.Metadata.Find(MCKey::ItemFrame::DATA_ITEM); Size = FVector(I && I->Stack() && I->Item->MapId >= 0 ? 1 : 0.75); } // a map fills the whole block
 	else { FIntPoint Blocks = MCPainting_Size(MCEntity_RegistryName(TEXT("minecraft:painting_variant"), MCMob_Int(R, MCKey::Painting::DATA_PAINTING_VARIANT_ID)).Replace(TEXT("minecraft:"), TEXT(""))); if (Blocks.X <= 0) Blocks = FIntPoint(1, 1); Size = FVector(Blocks.X, Blocks.Y, Blocks.X); Mid += FVector(Out.Z, 0, -Out.X) * (Blocks.X & 1 ? 0 : 0.5) + FVector(0, Blocks.Y & 1 ? 0 : 0.5, 0); } // an even size does not hang in the middle of a block
 	Size[A] = 0.0625; Lo = Mid - Size / 2; Hi = Mid + Size / 2; return true;
 }

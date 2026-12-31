@@ -1,4 +1,4 @@
-// MCIme.h: typing with an input method (Chinese, Japanese, Korean ...): IMEPreeditOverlay + TextInputManager of the 26.4 client over Unreal's ITextInputMethodSystem.
+// MCIme.h: typing with an input method (Chinese, Japanese, Korean ...)
 #pragma once
 
 #include "CoreMinimal.h"

@@ -1,18 +1,21 @@
-**New in 1.0.7**
+**New in 1.0.8**
 
-- **All parts of our code that followed Minecraft's own are written new, in C++ and with a design of our own.** That was most of the work of this version. The game should look and play as before. If something is different, please tell us.
-- Fixed: the game could crash when many enchanted things came into view.
-- Fixed: horse armour was sometimes black under a saddle.
-- Fixed: after a change of the resource pack, some menu pictures stayed the old ones.
-- Fixed: Tab and Enter on the title page could press "Quit Game" after coming back from the options.
-- The first start after the update takes a little longer, because the game prepares its files once more.
+- **Mods, as a beta: Fabric (with Fabric API), NeoForge and Forge.** Choose one in the launcher (Settings) and put the mods into the folder. New blocks, items, creatures, fluids, effects, particles and sounds work, and so do the pages, keys, maps and displays that mods bring.
+- How: your own Minecraft runs unseen beside MCUnreal and shows what the mods draw. It needs about 1.3 GB of memory more, and only when a mod wants it. Without mods nothing of it runs.
+- Seen working: JEI, Jade, Xaero's Minimap, AppleSkin and Mod Menu with Fabric; JEI, Jade and Xaero's Minimap with NeoForge; Xaero's Minimap with Forge. Most other mods have not been tried.
+- **Servers with mods can be joined** when you have the same mods in your folder.
+- Will not work: mods that replace the renderer (Sodium, Iris, OptiFine), shader packs, and mods that change how Minecraft's own world or the player's hands look.
+- **Fixed: Windows no longer asks whether MCUnreal may be reached from the network.** The game engine opened a port for its own measuring tools in every version so far. Now it can only be reached from your own computer.
+- **Fixed: rain and snow could not be seen**, always in Performance Mode, and otherwise when you joined a world before the title screen was done preparing shaders.
+- **Now all of our code that followed Minecraft's is written new. We said that about 1.0.7, and it was wrong:** more than a quarter was still open then. It is done now, the shaders included.
+- Fixed: a small test hill (stone, dirt, gold) was drawn into every world near -470 70 263. It was never really there.
+- Fixed: a crash with resource packs whose new models only use Minecraft's own pictures.
+- Fixed: far land looks sharper, and the picture filter needs half as much work.
 
-**New in 1.0.6** (the version before)
+**New in 1.0.7** (the version before)
 
-- **MCUnreal can only be played with an account that owns Minecraft: Java Edition.** The launcher asks Mojang before every start, and the game asks again itself. Without a yes there is no title screen, no singleplayer and no server. Playing without the internet is no longer possible: the check needs it at the start.
-- You play under the name of your account, never under another one.
-- MCUnreal shows its own name instead of the Minecraft and Mojang Studios logos. It is an unofficial project, and now it looks like one.
-- Minecraft's texts are no longer inside our program. Like the pictures and sounds, they come from your own copy of Minecraft.
+- Fixed: a crash when many enchanted things came into view, black horse armour under a saddle, old menu pictures after a change of the resource pack, Tab and Enter pressing "Quit Game".
+- Since 1.0.6 MCUnreal can only be played with an account that owns Minecraft: Java Edition.
 
 New in 1.0.5: NVIDIA DLSS as a beta (Video Settings, Upscaler), for the realistic looks. NVIDIA and NVIDIA RTX are trademarks of NVIDIA Corporation. MCUnreal is not sponsored or endorsed by NVIDIA.
 

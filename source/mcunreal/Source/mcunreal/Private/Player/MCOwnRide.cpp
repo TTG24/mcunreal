@@ -16,13 +16,13 @@ struct FCart { int32 Eid = -1; float Turned = 0, Given = 0, Yaw = 0; FVector Pos
 
 FMCEntityRecord* Under(UMCConnection& C, int32& Seat) { for (auto& E : C.EntityStore.Entities) if ((Seat = E.Value.Passengers.Find(C.JoinGamePlayerId)) >= 0) return &E.Value; return nullptr; }
 void HoldInHand(UMCConnection& C) { if (!GMCHudState.bInventoryEverArrived) return; for (int32 I = 0; I < 2; ++I) { const auto& S = GMCHudState.Inventory[I ? 45 : 36 + FMath::Clamp(GMCHudState.SelectedSlot, 0, 8)]; C.Self.Equip[I].ItemId = S.Count > 0 ? S.ItemId : -1; C.Self.Equip[I].Count = S.Count; } } // pigs and striders look for a stick in it
-void Place(FMCEntityRecord& V, const FVector& Pos, const FVector& Delta, float Yaw, float Pitch) { V.Pos = Pos; V.Delta = Delta; V.Yaw = Yaw; V.Pitch = Pitch; V.bInterpolating = false; V.RemainingTicks = 0; V.Steps.Empty(); }
+void Place(FMCEntityRecord& V, const FVector& Pos, const FVector& Delta, float Yaw, float Pitch) { V.Pos = Pos; V.Delta = Delta; V.Yaw = Yaw; V.Pitch = Pitch; V.Glide.Stop(); }
 
 void TurnView(const FMCEntityRecord& V, bool bBoat, bool bSteers)
 {
-	float& Yaw = GMCPlayer.YRot; if (bBoat) { if (bSteers) Yaw += Ride.Boat.DeltaRotation; const float Off = mcm::Mth::wrapDegrees(Yaw - V.Yaw); Yaw += FMath::Clamp(Off, -105.0f, 105.0f) - Off; return; } if (!V.TypeName.EndsWith(TEXT("minecart"))) return; // in a boat one can not look back
+	float& Yaw = GMCPlayer.YRot; if (bBoat) { if (bSteers) Yaw += Ride.Boat.DeltaRotation; const float Off = mcm::WrapDeg(Yaw - V.Yaw); Yaw += FMath::Clamp(Off, -105.0f, 105.0f) - Off; return; } if (!V.TypeName.EndsWith(TEXT("minecart"))) return; // in a boat one can not look back
 	if (Cart.Eid != V.Eid) { Cart = FCart(); Cart.Eid = V.Eid; Cart.Yaw = V.Yaw; Cart.Pos = V.Pos; } if (FVector::Dist(V.Pos, Cart.Pos) > 0.01) Cart.Turned = FMath::Fmod(Cart.Turned + FMath::Fmod(V.Yaw - Cart.Yaw, 360.0f), 360.0f); Cart.Yaw = V.Yaw; Cart.Pos = V.Pos;
-	if (GMCMinecartImprovements && GMCOptions.Get(TEXT("rotateWithMinecart")) != 0) { const float Now = mcm::Mth::rotLerp(0.5f, Cart.Given, Cart.Turned); Yaw -= Now - Cart.Given; Cart.Given = Now; }
+	if (GMCMinecartImprovements && GMCOptions.Get(TEXT("rotateWithMinecart")) != 0) { const float Now = mcm::MixDeg(0.5f, Cart.Given, Cart.Turned); Yaw -= Now - Cart.Given; Cart.Given = Now; }
 }
 }
 
@@ -42,5 +42,5 @@ bool MCOwnRide_Tick(UMCConnection& C, const FMCKeys& In)
 	else if (bRides) { M.GameTime = FMCEnvironment::Get().GetGameTime(); M.bRiderSprint = P.bSprinting; M.Tick(MCEntity_World(), *V, Ride.Way.X, Ride.Way.Y, In.bJump, P.YRot, P.XRot); if (M.FiredJump >= 0) C.SendPlayerCommand(UMCConnection::CMD_START_RIDING_JUMP, M.FiredJump); GMCOwnRideHud.bJumpable = M.Jumpable(); GMCOwnRideHud.JumpScale = M.RidingScale(); GMCOwnRideHud.Cooldown = M.Cooldown(); Place(*V, M.Pos, M.Delta, M.YRot, M.XRot); bGround = M.bOnGround; }
 	Ride.Keys = In; Ride.Way = Way; const FVector Now = MCRiders_Position(*V, V->TypeName, C.Self, TEXT("player"), Seat); TurnView(*V, bBoat, bRows); P.Delta = FVector::ZeroVector; P.PrevPos = Ride.Seat; P.Pos = Ride.Seat = Now;
 
-	enum { MoveVehicle = 0x22, Paddles = 0x23 }; C.SendMovePlayerRot(P.YRot, P.XRot, P.bOnGround); if (bSteers) { FMCWriter W; for (int32 I = 0; I < 3; ++I) W.WriteDouble(V->Pos[I]); W.WriteFloat(V->Yaw); W.WriteFloat(V->Pitch); W.WriteBool(bGround); C.SendPlayPacket(MoveVehicle, W.Data); } if (bRows) { FMCWriter W; W.WriteBool(B.bPaddleLeft); W.WriteBool(B.bPaddleRight); C.SendPlayPacket(Paddles, W.Data); } C.SendPlayPacket(MC264::PLAY_SB_CLIENT_TICK_END, TArray<uint8>()); return true;
+	enum { MoveVehicle = 0x22, Paddles = 0x23 }; C.SendMovePlayerRot(P.YRot, P.XRot, P.bOnGround); if (bSteers) { FMCWriter W; for (int32 I = 0; I < 3; ++I) W.WriteDouble(V->Pos[I]); W.WriteFloat(V->Yaw); W.WriteFloat(V->Pitch); W.WriteBool(bGround); C.SendPlayPacket(MoveVehicle, W.Data); } if (bRows) { FMCWriter W; W.WriteBool(B.bPaddleLeft); W.WriteBool(B.bPaddleRight); C.SendPlayPacket(Paddles, W.Data); } C.SendPlayPacket(MCWire::Out::TickEnd, TArray<uint8>()); return true;
 }

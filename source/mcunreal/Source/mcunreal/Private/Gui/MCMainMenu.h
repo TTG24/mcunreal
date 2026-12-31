@@ -22,13 +22,13 @@ class UMCConnection;
 UENUM()
 enum class EMCMenuScreen : uint8 { Title, ServerList, WorldList, CreateWorld, EditWorld }; // where the player is; other pages may lie over it
 extern EMCMenuScreen GMCMenuScreen; extern UMCConnection* GMCMenuConnection; extern FMCOptionsScreens GMCMenuOptions; extern FMCKeyBindsScreen GMCMenuKeyBinds; extern FMCFriendsScreen GMCMenuFriends; extern FMCManageServerScreen GMCMenuAddScreen; extern FMCDirectJoinScreen GMCMenuDirect; extern FMCDisconnectScreen GMCMenuDisconnect; extern FMCLoadingOverlay GMCMenuLoading;
-extern bool GMCMenuOptionsOpen, GMCMenuWarningOpen, GMCMenuCodeOfConductOpen, GMCMenuDisconnectOpen, GMCMenuJoinWasTransfer, GMCChatOpen; extern FString GMCConnectStatusKey; // JoinWasTransfer: the server had sent the player on to the one that failed; ConnectStatusKey: what the joining page says
+extern bool GMCMenuOptionsOpen, GMCMenuWarningOpen, GMCMenuCodeOfConductOpen, GMCMenuDisconnectOpen, GMCMenuJoinWasTransfer, GMCChatOpen; extern FString GMCConnectStatusKey; // the server had sent the player on to the one that failed; what the joining page says
 
 void MCMenu_Wait(const TCHAR* Key, TFunction<void()> Then); // says what is done now, and does it once that has been seen
 void MCMenu_OpenCodeOfConduct(const FString& Text); void MCMenu_RequestConnect(const FString& Host, int32 Port);
 void MCMenu_Dragged(double Mx, double My, double Dx, double Dy); void MCMenu_Released(double Mx, double My); bool MCMenu_Wheel(double By); bool MCMenu_WantsKeys(); // from the player controller
 bool MCChatTakesInput(); void MCMenu_OpenChat(const FString& Initial); void MCMenu_CloseChat(); void MCMenu_ChatSubmit(const FString& Line);
-TSharedPtr<class SWidget> MCMenu_KeyLeaf(); bool MCMenu_TestKey(const FKey& Key); bool MCMenu_TestChars(const FString& Text); // KeyLeaf: has the keyboard while the menu or the chat is open; the others press keys in it
+TSharedPtr<class SWidget> MCMenu_KeyLeaf(); bool MCMenu_TestKey(const FKey& Key); bool MCMenu_TestChars(const FString& Text); // has the keyboard while the menu or the chat is open; the others press keys in it
 
 UCLASS()
 class UMCMainMenuWidget : public UUserWidget

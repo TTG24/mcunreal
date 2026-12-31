@@ -1,72 +1,64 @@
 #include "Player/MCBlockTouch.h"
-#include "Gui/MCMenuRules.h" // MCMenu_PropertySet
+#include "Gui/MCMenuRules.h"
 #include "Net/MCConnection.h"
-#include "Net/MCTagStore.h"
 #include "Player/MCBlockInteractor.h"
 #include "Player/MCHand.h"
-#include "Player/MCPhysics.h"
 #include "Player/MCPlaceState.h"
+#include "World/MCBlock.h"
 #include "World/MCItemModels.h"
 
-FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id); // Net/MCConnection.cpp
+using namespace MCBlk;
+using ER = EMCBlockTouch;
+FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id); // Net/MCPlayPlayer.cpp
 
-static int32 MCBlockT_Slot(const FMCBlockHit& H, const FString& Facing, int32 Rows, int32 Columns)
+namespace
 {
-	static const TCHAR* const D[6] = { TEXT("down"), TEXT("up"), TEXT("north"), TEXT("south"), TEXT("west"), TEXT("east") }; const int32 F = FMath::Clamp((int32)H.Face, 0, 5); if (F < 2 || Facing != D[F]) return -1;
-	const float X = F == 2 ? 1.0f - H.CursorX : F == 3 ? H.CursorX : F == 4 ? H.CursorZ : 1.0f - H.CursorZ; const auto Part = [](float V, int32 N) { return FMath::Clamp(FMath::FloorToInt32(V * 16.0f / (16.0f / N)), 0, N - 1); };
-	return Part(X, Columns) + Part(1.0f - H.CursorY, Rows) * Columns;
+struct FTouch
+{
+	const UMCConnection& C; const FB B; const FMCHudState::FSlot& S; const FMCBlockHit& H; const bool bMain, bMayBuild, bPlaces; FString With; // With: the item, or nothing
+
+	bool Group(const TCHAR* Tag) const { return !With.IsEmpty() && GMCTags.Has(TEXT("minecraft:item"), FString(TEXT("minecraft:")) + Tag, S.ItemId); } FB Next(int32 D) const { const FIntVector P = FIntVector(H.PosX, H.PosY, H.PosZ) + Step[D]; return { C.GetBlockStateAt(P.X, P.Y, P.Z) }; }
+	ER Hand(ER R) const { return bMain ? R : ER::Pass; } ER Hand(bool bDoes) const { return Hand(bDoes ? ER::Success : ER::Pass); } // what a bare hand does as well: only the main one is asked
+	int32 Field(int32 Rows, int32 Columns) const // which part of its front was clicked, from the left, the top row first; -1: another side
+	{
+		const int32 D = B.Way(); if (D < North || H.Face != D) return -1; const float X = Line(D) == 1 ? H.CursorX : H.CursorZ, Across = D == South || D == West ? X : 1 - X; return FMath::Clamp((int32)(Across * Columns), 0, Columns - 1) + Columns * FMath::Clamp((int32)((1 - H.CursorY) * Rows), 0, Rows - 1);
+	}
+};
+ER Does(bool b) { return b ? ER::Success : ER::Pass; }
+
+ER Cauldron(const FTouch& T)
+{
+	const FString& I = T.With; const bool bWater = T.B.Is(TEXT("water_cauldron")), bEmpty = T.B.Is(TEXT("cauldron")), bLava = T.B.Is(TEXT("lava_cauldron")), bFull = T.B.Num(TEXT("level")) == 3; if (I == TEXT("bucket")) return Does(bLava || bFull);
+	if (I.EndsWith(TEXT("_bucket"))) return I == TEXT("water_bucket") ? ER::Success : I != TEXT("lava_bucket") && I != TEXT("powder_snow_bucket") ? ER::Pass : T.Next(Up).Water() ? ER::Consume : ER::Success; // under water nothing else gets in
+	if (I == TEXT("potion")) { const int32 Id = T.S.Ext.PotionId; const FString Kind = MCEntity_RegistryName(TEXT("minecraft:potion"), Id); return Does((bEmpty || (bWater && !bFull)) && (Kind.IsEmpty() ? Id == 0 : Kind == TEXT("minecraft:water"))); }
+	return Does(bWater && (I == TEXT("glass_bottle") || (T.Group(TEXT("cauldron_can_remove_dye")) ? T.S.Ext.Dye >= 0 : I.EndsWith(TEXT("_banner")) ? T.S.Ext.BannerPatterns.Num() > 0 : I.EndsWith(TEXT("_shulker_box"))))); // washes the colour off
+}
+ER Anchor(const FTouch& T)
+{
+	const int32 Charge = T.B.Num(TEXT("charges")); const bool bMore = Charge < 4; const TCHAR* const Fuel = TEXT("glowstone"); if (bMore && T.With == Fuel) return ER::Success; const auto& Other = MCHandItem(1); if (bMore && T.bMain && Other.ItemId > 0 && Other.Count > 0 && MCItemModels::NameOf(Other.ItemId) == Fuel) return ER::Pass; return T.Hand(Charge ? ER::Consume : ER::Pass); // the other hand has the fuel
+}
+ER Bell(const FTouch& T) // it has to be hit from a side that it can swing to
+{
+	if (T.H.Face < North || T.H.CursorY > 0.8124f) return ER::Pass; const FString& Hangs = T.B.Get(TEXT("attachment")); const bool bAlong = Line(T.B.Way()) == Line(T.H.Face); return T.Hand(Hangs == TEXT("ceiling") || bAlong == (Hangs == TEXT("floor")));
 }
 
-EMCBlockTouch MCBlockTouch(const UMCConnection& C, const FString& B, const TMap<FString, FString>& P, const FMCHudState::FSlot& S, int32 Hand, const FMCBlockHit& H, bool bMayBuild, bool bItemPlaces)
+using FDoes = ER (*)(const FTouch&); const struct FRule { const TCHAR* Names; FDoes Does; } Rules[] = // a later row wins; what is in none of them has a menu, turns or opens, and does so with a hand
 {
-	using E = EMCBlockTouch; const bool bEmpty = S.ItemId <= 0 || S.Count <= 0, bMain = Hand == 0; const FString N = bEmpty ? FString() : MCItemModels::NameOf(S.ItemId);
-	const auto Is = [&](const TCHAR* Tag) { return !bEmpty && GMCTags.Has(TEXT("minecraft:item"), FString(TEXT("minecraft:")) + Tag, S.ItemId); }; const auto Num = [&P](const TCHAR* K) { return FCString::Atoi(*P.FindRef(K)); }; const auto On = [&P](const TCHAR* K) { return P.FindRef(K) == TEXT("true"); };
-	const auto Bare = [bMain](E R) { return bMain ? R : E::Pass; }; // useWithoutItem: only asked for the main hand
+	{ TEXT("cauldron *_cauldron"), Cauldron }, { TEXT("respawn_anchor"), Anchor }, { TEXT("bell"), Bell }, { TEXT("*_fence"), [](const FTouch&) { return ER::Pass; } }, { TEXT("decorated_pot"), [](const FTouch&) { return ER::Success; } }, { TEXT("light"), [](const FTouch& T) { return T.Hand(ER::Consume); } },
+	{ TEXT("bee_nest beehive"), [](const FTouch& T) { return Does(T.With == TEXT("glass_bottle") && T.B.Num(TEXT("honey_level")) >= 5); } }, { TEXT("campfire soul_campfire"), [](const FTouch& T) { return !T.With.IsEmpty() && MCMenu_PropertySet(TEXT("campfire_input"), T.S.ItemId) ? ER::Consume : ER::Pass; } },
+	{ TEXT("chiseled_bookshelf"), [](const FTouch& T) { const int32 I = T.Field(2, 3); if (I < 0) return ER::Pass; const bool bBook = T.B.On(*FString::Printf(TEXT("slot_%d_occupied"), I)); return !bBook && T.Group(TEXT("bookshelf_books")) ? ER::Success : T.Hand(bBook ? ER::Success : ER::Consume); } },
+	{ TEXT("*_shelf"), [](const FTouch& T) { return T.bMain && !T.With.IsEmpty() && T.Field(1, 3) >= 0 ? ER::Consume : ER::Pass; } }, { TEXT("vault"), [](const FTouch& T) { return !T.With.IsEmpty() && T.B.Says(TEXT("vault_state"), TEXT("active")) ? ER::Server : ER::Pass; } },
+	{ TEXT("*copper_golem_statue"), [](const FTouch& T) { const bool bWaxed = T.B.Name().StartsWith(TEXT("waxed_")); return Does(T.Group(TEXT("axes")) ? T.B.Is(TEXT("copper_golem_statue")) : bWaxed || T.With != TEXT("honeycomb")); } },
+	{ TEXT("lectern"), [](const FTouch& T) { if (T.B.On(TEXT("has_book"))) return T.Hand(ER::Success); return T.Group(TEXT("lectern_books")) ? ER::Success : T.Hand(T.With.IsEmpty() ? ER::Pass : ER::Consume); } }, { TEXT("note_block"), [](const FTouch& T) { return T.H.Face == Up && T.Group(TEXT("noteblock_top_instruments")) ? ER::Pass : T.Hand(true); } },
+	{ TEXT("pumpkin"), [](const FTouch& T) { return Does(T.With == TEXT("shears")); } }, { TEXT("tnt"), [](const FTouch& T) { return Does(T.With == TEXT("flint_and_steel") || T.With == TEXT("fire_charge")); } }, { TEXT("cave_vines cave_vines_plant"), [](const FTouch& T) { return T.Hand(T.B.On(TEXT("berries"))); } },
+	{ TEXT("sweet_berry_bush"), [](const FTouch& T) { const int32 Age = T.B.Num(TEXT("age")); return T.Hand(Age == 3 || (Age == 2 && T.With != TEXT("bone_meal"))); } }, { TEXT("*redstone_ore"), [](const FTouch& T) { return Does(!T.bPlaces || !MCPlace_Replaces(T.Next(T.H.Face).Id)); } }, // glows, unless a block goes on it
+	{ TEXT("daylight_detector"), [](const FTouch& T) { return T.Hand(T.bMayBuild); } }, { TEXT("redstone_wire"), [](const FTouch& T) { int32 To = 0; for (const int32 D : Round) To += !T.B.Says(Named[D], TEXT("none")); return T.Hand(T.bMayBuild && To % 4 == 0); } }, // a cross becomes a dot and back; a line stays
+	{ TEXT("*command_block jigsaw structure_block test_block test_instance_block"), [](const FTouch& T) { return T.Hand(T.C.IsGameMaster()); } },
+};
+}
 
-	if (B == TEXT("cauldron") || B.EndsWith(TEXT("_cauldron")))
-	{
-		const bool bWater = B == TEXT("water_cauldron"), bSnow = B == TEXT("powder_snow_cauldron"), bFull = Num(TEXT("level")) == 3;
-		if (N == TEXT("water_bucket")) return E::Success; if (N == TEXT("lava_bucket") || N == TEXT("powder_snow_bucket")) return FMCPhysicsData::Get().State(C.GetBlockStateAt(H.PosX, H.PosY + 1, H.PosZ)).Fluid == 1 ? E::Consume : E::Success; // isUnderWater
-		if (N == TEXT("bucket")) return B == TEXT("lava_cauldron") || ((bWater || bSnow) && bFull) ? E::Success : E::Pass;
-		if (N == TEXT("potion")) { const FString Kind = MCEntity_RegistryName(TEXT("minecraft:potion"), S.Ext.PotionId); return (B == TEXT("cauldron") || (bWater && !bFull)) && S.Ext.PotionId >= 0 && (Kind.IsEmpty() ? S.Ext.PotionId == 0 : Kind == TEXT("minecraft:water")) ? E::Success : E::Pass; }
-		if (!bWater) return E::Pass; if (N == TEXT("glass_bottle")) return E::Success; if (Is(TEXT("cauldron_can_remove_dye"))) return S.Ext.Dye >= 0 ? E::Success : E::Pass;
-		if (N.EndsWith(TEXT("_banner"))) return S.Ext.BannerPatterns.Num() ? E::Success : E::Pass; return N.EndsWith(TEXT("_shulker_box")) ? E::Success : E::Pass;
-	}
-	if (B == TEXT("bee_nest") || B == TEXT("beehive")) return Num(TEXT("honey_level")) >= 5 && N == TEXT("glass_bottle") ? E::Success : E::Pass; // the shears work on the server only
-	if (B == TEXT("campfire") || B == TEXT("soul_campfire")) return !bEmpty && MCMenu_PropertySet(TEXT("campfire_input"), S.ItemId) ? E::Consume : E::Pass; // a shovel that puts it out: MCToolUse_On
-	if (B == TEXT("chiseled_bookshelf"))
-	{
-		const int32 Slot = MCBlockT_Slot(H, P.FindRef(TEXT("facing")), 2, 3); if (Slot < 0) return E::Pass; const bool bBook = On(*FString::Printf(TEXT("slot_%d_occupied"), Slot)); if (Is(TEXT("bookshelf_books")) && !bBook) return E::Success; return Bare(bBook ? E::Success : E::Consume);
-	}
-	if (B.EndsWith(TEXT("copper_golem_statue"))) { const bool bWaxed = B.StartsWith(TEXT("waxed_")); if (Is(TEXT("axes"))) return !bWaxed && B == TEXT("copper_golem_statue") ? E::Success : E::Pass; return !bWaxed && N == TEXT("honeycomb") ? E::Pass : E::Success; }
-	if (B == TEXT("decorated_pot")) return E::Success;
-	if (B == TEXT("lectern")) { if (On(TEXT("has_book"))) return Bare(E::Success); if (Is(TEXT("lectern_books"))) return E::Success; return bEmpty && bMain ? E::Pass : Bare(E::Consume); }
-	if (B == TEXT("note_block")) return Is(TEXT("noteblock_top_instruments")) && H.Face == 1 ? E::Pass : Bare(E::Success);
-	if (B == TEXT("pumpkin")) return N == TEXT("shears") ? E::Success : E::Pass;
-	if (B.EndsWith(TEXT("redstone_ore"))) // a block that has room beside it is placed, everything else only makes the ore glow
-	{
-		static const FIntVector Step[6] = { { 0, -1, 0 }, { 0, 1, 0 }, { 0, 0, -1 }, { 0, 0, 1 }, { -1, 0, 0 }, { 1, 0, 0 } }; const FIntVector D = Step[FMath::Clamp((int32)H.Face, 0, 5)]; return bItemPlaces && MCPlace_Replaces(C.GetBlockStateAt(H.PosX + D.X, H.PosY + D.Y, H.PosZ + D.Z)) ? E::Pass : E::Success;
-	}
-	if (B == TEXT("respawn_anchor"))
-	{
-		const int32 Charge = Num(TEXT("charges")); if (N == TEXT("glowstone") && Charge < 4) return E::Success; const FMCHudState::FSlot& Off = MCHandItem(1); if (bMain && Charge < 4 && Off.ItemId > 0 && Off.Count > 0 && MCItemModels::NameOf(Off.ItemId) == TEXT("glowstone")) return E::Pass; return Bare(Charge ? E::Consume : E::Pass);
-	}
-	if (B.EndsWith(TEXT("_shelf"))) return !bMain || bEmpty || MCBlockT_Slot(H, P.FindRef(TEXT("facing")), 1, 3) < 0 ? E::Pass : E::Consume;
-	if (B == TEXT("sweet_berry_bush")) { const int32 Age = Num(TEXT("age")); return (Age != 3 && N == TEXT("bone_meal")) || Age <= 1 ? E::Pass : Bare(E::Success); }
-	if (B == TEXT("tnt")) return N == TEXT("flint_and_steel") || N == TEXT("fire_charge") ? E::Success : E::Pass;
-	if (B == TEXT("vault")) return !bEmpty && P.FindRef(TEXT("vault_state")) == TEXT("active") ? E::Server : E::Pass;
-	if (B == TEXT("bell"))
-	{
-		if (H.Face < 2 || H.CursorY > 0.8124f) return E::Pass; const FString F = P.FindRef(TEXT("facing")), A = P.FindRef(TEXT("attachment")); const bool bSame = (F == TEXT("north") || F == TEXT("south")) == (H.Face == 2 || H.Face == 3); return Bare(A == TEXT("ceiling") || (A == TEXT("floor") ? bSame : !bSame) ? E::Success : E::Pass);
-	}
-	if (B.StartsWith(TEXT("cave_vines"))) return On(TEXT("berries")) ? Bare(E::Success) : E::Pass;
-	if (B == TEXT("daylight_detector")) return bMayBuild ? Bare(E::Success) : E::Pass;
-	if (B.EndsWith(TEXT("_fence"))) return E::Pass; // the leads in the hand are the server's
-	if (B == TEXT("light")) return Bare(E::Consume);
-	if (B == TEXT("redstone_wire")) // a cross becomes a dot and the other way round; a line stays
-	{
-		int32 Sides = 0; for (const TCHAR* K : { TEXT("north"), TEXT("south"), TEXT("west"), TEXT("east") }) Sides += P.FindRef(K) != TEXT("none"); return bMayBuild && (Sides == 0 || Sides == 4) ? Bare(E::Success) : E::Pass;
-	}
-	if (B.EndsWith(TEXT("command_block")) || B == TEXT("jigsaw") || B == TEXT("structure_block") || B == TEXT("test_block") || B == TEXT("test_instance_block")) return C.IsGameMaster() ? Bare(E::Success) : E::Pass;
-	return Bare(E::Success); // everything with a menu, levers, dragon eggs
+EMCBlockTouch MCBlockTouch(const UMCConnection& C, uint32 State, const FMCHudState::FSlot& S, int32 Hand, const FMCBlockHit& H, bool bMayBuild, bool bItemPlaces)
+{
+	static TArray<FDoes> By; if (!By.Num()) { By.SetNumZeroed(FKinds::Get().All.Num()); for (const FRule& R : Rules) FKinds::Get().Find(R.Names, [&R](int32 Nr) { By[Nr] = R.Does; }); }
+	FMCBlockHit Hit = H; Hit.Face = FMath::Clamp((int32)H.Face, 0, 5); const FTouch T{ C, { State }, S, Hit, Hand == 0, bMayBuild, bItemPlaces, S.ItemId > 0 && S.Count > 0 ? MCItemModels::NameOf(S.ItemId) : FString() }; const FDoes Does = By.IsValidIndex(T.B.Nr()) ? By[T.B.Nr()] : nullptr; return Does ? Does(T) : T.Hand(true);
 }

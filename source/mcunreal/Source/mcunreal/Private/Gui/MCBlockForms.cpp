@@ -22,7 +22,7 @@ TArray<FMCFormPart>& FMCBlockForm::Lay()
 }
 void FMCBlockForm::Draw(FMCGuiList& L, int32 Wide, int32 High, double Mx, double My, double NowMs)
 {
-	GuiW = Wide; GuiH = High; KeyFocus.Mouse(Mx, My); L.InGameBackground(GuiW, GuiH); for (const FMCFormPart& P : Lay()) if (P.Box) P.Box->Draw(L, NowMs); else if (P.Slider) P.Slider->Draw(L, (int32)Mx, (int32)My, NowMs); else { FMCButton B; B.X = P.X; B.Y = P.Y; B.W = P.W; B.Text = MCPlainText(P.Text); B.bActive = P.bActive; KeyFocus.Mark(B); B.Draw(L, (int32)Mx, (int32)My, NowMs); } Words(L, GuiW / 2, (int32)Mx, (int32)My);
+	GuiW = Wide; GuiH = High; KeyFocus.Mouse(Mx, My); L.InGameBackground(GuiW, GuiH); for (const FMCFormPart& P : Lay()) if (P.Box) P.Box->Draw(L, NowMs); else if (P.Slider) P.Slider->Draw(L, (int32)Mx, (int32)My, NowMs); else { FMCButton B; B.X = P.X; B.Y = P.Y; B.W = P.W; B.Text = MCPlainText(P.Text); B.bActive = P.bActive; B.bKeyboard = KeyFocus.bOn; B.bFocused = B.bKeyboard && P.Id == Focus; B.Draw(L, (int32)Mx, (int32)My, NowMs); } Words(L, GuiW / 2, (int32)Mx, (int32)My);
 }
 bool FMCBlockForm::Click(double Mx, double My, bool bShift)
 {
@@ -35,7 +35,7 @@ bool FMCBlockForm::Key(const FKey& K, bool bShift, bool bCtrl, double Mx, double
 {
 	Lay(); if (FirstKey(K, bShift)) return true; const FMCFormPart* P = Part(Focus); FMCEditBox* B = P ? P->Box : nullptr; const bool bEnter = K == EKeys::Enter, bSpace = K == EKeys::SpaceBar; const int32 Way = K == EKeys::Up ? 0 : K == EKeys::Down ? 1 : K == EKeys::Left ? 2 : K == EKeys::Right ? 3 : -1;
 	if (P && P->Slider && P->Slider->KeyPress(bEnter || bSpace, Way == 2, Way == 3)) { Slid(); return true; } if (B && B->TakeSelection(bEnter || bSpace)) return true;
-	if (K == EKeys::Tab || (Way >= 0 && (Way < 2 || !B || B->NavMode()))) { FMCFocusNav N; N.ScreenW = GuiW; N.ScreenH = GuiH; for (const FMCFormPart& I : Now) { if (I.Id == Focus) N.Focused = N.Items.Num(); N.Items.Add({ I.X, I.Y, I.W, 20, I.bActive, I.Id }); } if (Way < 0) N.Tab(!bShift); else N.Arrow(Way); if (N.Has()) { const FMCFocusItem& To = N.Items[N.Focused]; Focus = To.Payload; KeyFocus.Key(To.X, To.Y, Mx, My); } return true; }
+	if (K == EKeys::Tab || (Way >= 0 && (Way < 2 || !B || B->NavMode()))) { FMCFocusNav N; N.ScreenW = GuiW; N.ScreenH = GuiH; for (const FMCFormPart& I : Now) { if (I.Id == Focus) N.Focused = N.Items.Num(); N.Items.Add({ I.X, I.Y, I.W, 20, I.bActive, I.Id }); } if (Way < 0) N.Tab(!bShift); else N.Arrow(Way); if (N.Has()) { const FMCFocusItem& To = N.Items[N.Focused]; Focus = To.Payload; KeyFocus.Key(Mx, My); } return true; }
 	if (bEnter || (bSpace && !B)) { if (P && !B) { if (P->bActive && !P->Slider) { MCUi_Mark(); Do(Focus, bShift ? -1 : 1); } } else Enter(); return true; } if (!B || !B->Press(K, bShift, bCtrl)) return false; Edited(); return true;
 }
 bool FMCBlockForm::Char(TCHAR C) { Lay(); const FMCFormPart* P = Part(Focus); if (!P || !P->Box) return false; P->Box->Char(C); Edited(); return true; }

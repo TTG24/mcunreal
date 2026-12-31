@@ -5,15 +5,13 @@
 #include "MCMat.h"
 #include "MaterialDomain.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionConstant.h"
-#include "Materials/MaterialExpressionCustom.h"
-#include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Net/MCConnection.h"
 #include "ProceduralMeshComponent.h"
 #include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
 #include "Render/MCLook.h"
 #include "Render/MCPlainView.h"
 #include "Render/MCSectionGraph.h"
@@ -44,30 +42,10 @@ EMCSpecial KindOfName(const FString& Name) { for (const FNameKind& N : Names) if
 enum class EHead : uint8 { Still, Tame, Powered }; // only heads of dragons and piglins move, and only with power
 EHead HeadOf(uint32 State) { static TMap<uint32, EHead> All; if (const EHead* H = All.Find(State)) return *H; const FMCBlockState* S = GMCBlockRegistry.GetState(State); const FString* Power = S && (S->Name.StartsWith(TEXT("dragon_")) || S->Name.StartsWith(TEXT("piglin_"))) ? S->Props.Find(TEXT("powered")) : nullptr; return All.Add(State, !Power ? EHead::Still : *Power == TEXT("true") ? EHead::Powered : EHead::Tame); }
 
-// ------------------------------------------------------------ cracks over them
-UTexture2D* CrackTexture()
-{
-	static UTexture2D* T = nullptr; if (T && IsValid(T)) return T; if ((T = FindObject<UTexture2D>(nullptr, TEXT("mcdestroy")))) return T; TArray<uint8> Png, Px, Turned; int32 W = 0, H = 0; if (!FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/mcdestroy.png"))) || !MCDecodePngToBGRA(Png, W, H, Px)) return nullptr;
-	Turned.Reserve(Px.Num()); for (int32 Y = H - 1; Y >= 0; --Y) Turned.Append(&Px[(int64)Y * W * 4], W * 4); return T = MCCreateTextureFromBGRA(TEXT("mcbecracks"), MCVecTexPathFromCVar(), Turned.GetData(), W, H, false, &Png);
-}
-UMaterialInterface* CrackMaterial() // it darkens and brightens what is behind it, in the picture itself: after the smoothing of FABULOUS and ULTRA the engine leaves this blend out
-{
-	static UMaterialInterface* M = nullptr; if (M && IsValid(M)) return M; M = nullptr;
-#if WITH_EDITOR
-	UTexture2D* Texture = CrackTexture(); if (!Texture) return nullptr; UMaterial* New = NewObject<UMaterial>(GetTransientPackage(), FName(TEXT("MC_BECrackMat"))); New->MaterialDomain = MD_Surface; New->SetShadingModel(MSM_Unlit); New->TwoSided = true; New->BlendMode = BLEND_Modulate; New->TranslucencyPass = MTP_BeforeDOF;
-	auto* Sample = NewObject<UMaterialExpressionTextureSampleParameter2D>(New); Sample->ParameterName = TEXT("DestroyTex"); Sample->Texture = Texture; Sample->SamplerType = Texture->SRGB ? SAMPLERTYPE_Color : SAMPLERTYPE_LinearColor; auto* Ink = NewObject<UMaterialExpressionCustom>(New); Ink->OutputType = CMOT_Float3; Ink->Inputs[0].InputName = TEXT("T"); Ink->Inputs[0].Input.Expression = Sample; Ink->Inputs[0].Input.OutputIndex = 5;
-	Ink->Code = Texture->SRGB ? TEXT("return T.a < 0.1 ? float3(1, 1, 1) : T.rgb * 4.5948;") : TEXT("return T.a < 0.1 ? float3(1, 1, 1) : pow(T.rgb * 2.0, 2.2);"); auto* Full = NewObject<UMaterialExpressionConstant>(New); Full->R = 1; UMaterialEditorOnlyData* Editor = New->GetEditorOnlyData(); for (UMaterialExpression* E : TArray<UMaterialExpression*>{ Sample, Ink, Full }) Editor->ExpressionCollection.AddExpression(E);
-	if (FExpressionInput* In = New->GetExpressionInputForProperty(MP_EmissiveColor)) { In->Expression = Ink; In->OutputIndex = 0; } if (FExpressionInput* In = New->GetExpressionInputForProperty(MP_Opacity)) { In->Expression = Full; In->OutputIndex = 0; } New->PreEditChange(nullptr); FPropertyChangedEvent Changed(nullptr); New->PostEditChangeProperty(Changed); New->AddToRoot(); MCMat::Keep(New, TEXT("MC_BECrackMat")); M = New;
-#else
-	if (UMaterialInstanceDynamic* I = MCMat::Use(MCMat::Baked(TEXT("MC_BECrackMat")))) { I->SetTextureParameterValue(TEXT("DestroyTex"), CrackTexture()); I->AddToRoot(); M = I; }
-#endif
-	return M;
-}
-
 // ------------------------------------------------------------ the meshes of a chunk
 UMaterialInterface* MaterialOf(FString Key) // the letters behind a texture's name say how it is drawn: |t see-through, |a fading, |s through walls, |g glowing
 {
-	if (Key == TEXT("mcdestroy")) return CrackMaterial(); if (Key[0] == '@') return MCBlockFx::PortalMaterial(Key == TEXT("@gateway")); const bool bGlow = Key.RemoveFromEnd(TEXT("|g")), bThrough = Key.RemoveFromEnd(TEXT("|s")), bFade = Key.RemoveFromEnd(TEXT("|a")) || bGlow || bThrough, bClear = Key.RemoveFromEnd(TEXT("|t")) || bFade; return MCWorldTextureMaterial(Key, bClear, bFade, bThrough, bGlow);
+	if (Key == TEXT("mcdestroy")) return MCBlockCracks(); if (Key[0] == '@') return MCBlockFx::PortalMaterial(Key == TEXT("@gateway")); const bool bGlow = Key.RemoveFromEnd(TEXT("|g")), bThrough = Key.RemoveFromEnd(TEXT("|s")), bFade = Key.RemoveFromEnd(TEXT("|a")) || bGlow || bThrough, bClear = Key.RemoveFromEnd(TEXT("|t")) || bFade; return MCWorldTextureMaterial(Key, bClear, bFade, bThrough, bGlow);
 }
 void Upload(UProceduralMeshComponent* Mesh, const TArray<FMCSpecialBlock>& Blocks, const TArray<int32>& Which, const UMCWorldManager& World, const AMCChunkActor* Chunk, float Partial, int32& Sections)
 {
@@ -82,7 +60,6 @@ void Upload(UProceduralMeshComponent* Mesh, const TArray<FMCSpecialBlock>& Block
 }
 TAutoConsoleVariable<int32> AllAnew(TEXT("mc.test.specials.anew"), 0, TEXT("Test: 1 builds all special blocks of a chunk anew as soon as one of them moves"));
 }
-UMaterialInterface* MCSpecial_CrackMaterial() { return CrackMaterial(); }
 EMCSpecial MCSpecial_KindOf(uint32 State)
 {
 	static const TArray<EMCSpecial> All = [] { TArray<EMCSpecial> A; for (uint32 I = 0; I < 40000; ++I) { const FMCBlockState* S = GMCBlockRegistry.GetState(I); A.Add(S ? KindOfName(S->Name) : EMCSpecial::None); } return A; }(); return All.IsValidIndex((int32)State) ? All[(int32)State] : EMCSpecial::None;

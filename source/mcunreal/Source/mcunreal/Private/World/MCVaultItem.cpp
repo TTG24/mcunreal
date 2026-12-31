@@ -20,5 +20,5 @@ void MCVault_Emit(const FMCVaultClient& C, const FNbtTag& Data, float Partial, c
 }
 void MCOminousSpawner_Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out) // grows and whirls
 {
-	const FMCMetaValue* V = Ctx.R ? Ctx.R->Metadata.Find(MCKey::OminousItemSpawner::DATA_ITEM) : nullptr; if (!V || V->ItemId <= 0) return; const FMCItemTints Tint = MCPackItem_Tints(*V); const float S = FMath::Min(Ctx.Age / 50, 1.0f); FMCPose P; P.Scale(S, S, S); P.Deg(YP, FMath::Fmod(Ctx.Age * 40, 360.0f)); MCItem_Pile(V->ItemId, (int32)V->LongVal, V->ItemCount, LyingBox(V->ItemId, Tint), P, FVector2D(240, 240), Out, &Tint);
+	const FMCMetaValue* Has = Ctx.R ? Ctx.R->Metadata.Find(MCKey::OminousItemSpawner::DATA_ITEM) : nullptr; const FMCEquipItem* V = Has ? Has->Stack() : nullptr; if (!V) return; const FMCItemTints Tint = MCPackItem_Tints(*V); const float S = FMath::Min(Ctx.Age / 50, 1.0f); FMCPose P; P.Scale(S, S, S); P.Deg(YP, FMath::Fmod(Ctx.Age * 40, 360.0f)); MCItem_Pile(V->ItemId, (int32)V->Damage, V->Count, LyingBox(V->ItemId, Tint), P, FVector2D(240, 240), Out, &Tint);
 }

@@ -31,6 +31,8 @@
 #include "Render/MCSkyRenderer.h"
 #include "Sound/MCSoundManager.h"
 #include "Util/MCDice.h"
+#include "Render/MCBlockSheet.h"
+#include "GameFramework/Pawn.h"
 #include "World/MCAmbientParticles.h"
 #include "World/MCBlockFx.h"
 #include "World/MCBlockRegistry.h"
@@ -83,7 +85,7 @@ void AMCUnrealPlayerController::TickMcPhysics()
 	if (const FMCEntityRecord* E = P.CameraEntityId && P.CameraEntityId != C.JoinGamePlayerId ? C.EntityStore.Find(P.CameraEntityId) : nullptr) { constexpr int32 Swims = 16; V.bHasEntity = true; V.EntityEyeHeight = MCEntity_EyeHeight(*E); V.CamTBob = E->TypeName.EndsWith(TEXT("player")) && E->bOnGround && E->Health() > 0 && !(MCMob_Int(*E, MCKey::Entity::DATA_SHARED_FLAGS_ID) & Swims) ? Sway(E->Delta) : 0; } CamFx.Tick(V); CamFx.TickSpinning(GMCHud.Portal, GMCHud.Nausea);
 
 	if (const uint8 Now = K.Packed(); Now != McSentInput) { C.SendPlayerInput(Now); McSentInput = Now; } if (P.bAbilitiesChanged) C.SendPlayerAbilities(P.bFlying); if (P.bSprinting != bMcSentSprint) { bMcSentSprint = P.bSprinting; C.SendPlayerCommand(bMcSentSprint ? UMCConnection::CMD_START_SPRINTING : UMCConnection::CMD_STOP_SPRINTING); }
-	if (P.bSendStartFallFlying) { P.bSendStartFallFlying = false; C.SendPlayerCommand(UMCConnection::CMD_START_FALL_FLYING); Flags |= Gliding; } C.bExternalMoveTick = true; C.bClientHorizontalCollision = P.bHorizontalCollision;
+	if (P.bSendStartFallFlying) { P.bSendStartFallFlying = false; C.SendPlayerCommand(UMCConnection::CMD_START_FALL_FLYING); Flags |= Gliding; } C.bClientHorizontalCollision = P.bHorizontalCollision;
 	if (!bRides) { if (P.bOnGround && !P.bCrouching) { const FIntVector On(FMath::FloorToInt32(P.Pos.X), FMath::FloorToInt32(P.Pos.Y - 0.2), FMath::FloorToInt32(P.Pos.Z)); const uint32 S = C.GetBlockStateAt(On.X, On.Y, On.Z); const FMCBlockState* B = GMCBlockRegistry.GetState(S); if (B && B->Name.EndsWith(TEXT("redstone_ore"))) MCAmbientParticles::BlockUse(On.X, On.Y, On.Z, S); } C.SetClientTransform(P.Pos.X, P.Pos.Y, P.Pos.Z, McYaw, McPitch, P.bOnGround); C.TickSendPosition(); } // the ore glows where one steps on it
 	MCBlockFx::Tick(C, P, W); McX = P.Pos.X; McY = P.Pos.Y; McZ = P.Pos.Z; for (auto& Pair : C.EntityStore.Entities) if (Pair.Value.TypeName.EndsWith(TEXT("firework_rocket")) && MCMob_Int(Pair.Value, MCKey::FireworkRocketEntity::DATA_ATTACHED_TO_TARGET) == C.JoinGamePlayerId + 1) // a rocket that pulls the player along
 	{
@@ -100,7 +102,7 @@ void AMCUnrealPlayerController::TickMcPhysics()
 // ---- the world
 void AMCUnrealPlayerController::TickMcGame()
 {
-	if (!Connection || !bMcStateValid) return; UMCConnection& C = *Connection; UMCWorldManager* M = GetWorld()->GetSubsystem<UMCWorldManager>(); FMCEnvironment& Env = FMCEnvironment::Get(); GMC264TickRateManager.Tick(); const bool bRuns = GMC264TickRateManager.RunsNormally(); const int32 Mode = C.JoinGameGameType; if (Mode != McLastSeenGameMode) { McPrevGameMode = McLastSeenGameMode >= 0 ? McLastSeenGameMode : C.JoinGamePrevType; McLastSeenGameMode = Mode; }
+	if (!Connection || !bMcStateValid) return; UMCConnection& C = *Connection; UMCWorldManager* M = GetWorld()->GetSubsystem<UMCWorldManager>(); FMCEnvironment& Env = FMCEnvironment::Get(); GMCPace.Tick(); const bool bRuns = GMCPace.RunsNormally(); const int32 Mode = C.JoinGameGameType; if (Mode != McLastSeenGameMode) { McPrevGameMode = McLastSeenGameMode >= 0 ? McLastSeenGameMode : C.JoinGamePrevType; McLastSeenGameMode = Mode; }
 	GMCCrashKeys.Tick(); if (GMCOptions.Get(TEXT("joinedFirstServer")) <= 0 && GMCServerPacks.ServerKey != MCOwnWorldKey()) { GMCHud.Toasts.AddSocialInteractionsToast(); GMCOptions.Set(TEXT("joinedFirstServer"), 1); GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt")); } MCTutorialTick(this, Act);
 
 	const FVector Eye(McX, McY + GMCPlayer.EyeHeight(), McZ); const FIntVector At(FMath::FloorToInt32(Eye.X), FMath::FloorToInt32(Eye.Y), FMath::FloorToInt32(Eye.Z)); const TArray<TPair<FString, FNbtTag>>* Biomes = C.Registries.Find(TEXT("minecraft:worldgen/biome")); if (Biomes)
@@ -119,7 +121,7 @@ void AMCUnrealPlayerController::TickMcGame()
 // ---- creatures and things
 void AMCUnrealPlayerController::TickEntities()
 {
-	UMCConnection& C = *Connection; FMCEntityStore& S = C.EntityStore; S.TickManager = &GMC264TickRateManager; S.PlayerEid = C.JoinGamePlayerId; S.PlayerRideChain.Reset(); for (const FMCEntityRecord* E = &C.Self; E && E->Vehicle && S.PlayerRideChain.Num() < 16;) { E = S.Find(E->Vehicle); if (E) S.PlayerRideChain.Add(E->Eid); } S.TickInterpolation(); // what the player rides, and what that rides
+	UMCConnection& C = *Connection; FMCEntityStore& S = C.EntityStore; S.TickManager = &GMCPace; S.PlayerEid = C.JoinGamePlayerId; S.PlayerRideChain.Reset(); for (const FMCEntityRecord* E = &C.Self; E && E->Vehicle && S.PlayerRideChain.Num() < 16;) { E = S.Find(E->Vehicle); if (E) S.PlayerRideChain.Add(E->Eid); } S.TickInterpolation(); // what the player rides, and what that rides
 	const FMCPhysWorld& W = MCEntity_World(); const FVector Eye(McX, McY + GMCPlayer.EyeHeight(), McZ); const FVector* Attracts = GMCPlayer.bDead || GMCPlayer.bSpectator ? nullptr : &Eye; static FMCDice Dice; auto Chance = [] { return (double)FMath::FRand(); }; auto Bell = [] { return Dice.Bell(); }; auto Short = [](const FMCEntityRecord& E) { return E.TypeName.StartsWith(TEXT("minecraft:")) ? E.TypeName.Mid(10) : E.TypeName; };
 	for (auto& Pair : S.Entities)
 	{
@@ -134,7 +136,7 @@ void AMCUnrealPlayerController::TickEntities()
 	if (Traced > 0) --Traced; for (auto It = EntTickStates.CreateIterator(); It; ++It) if (!S.Entities.Contains(It.Key())) It.RemoveCurrent();
 	for (const auto& Pair : EntityActors)
 	{
-		AMCEntityActor* A = Pair.Value; FMCEntityRecord* E = A ? S.Find(Pair.Key) : nullptr; if (!E) continue; A->TickVisual(*E); E->Events.Reset(); if (A->HasVisual()) continue; A->MoveItem(E->GetRenderPos()); const FMCMetaValue* I = E->TypeName.EndsWith(TEXT("item")) ? E->Metadata.Find(MCKey::ItemEntity::DATA_ITEM) : nullptr; if (I && I->ItemId > 0) A->SetItemStack(I->ItemId, I->ItemCount);
+		AMCEntityActor* A = Pair.Value; FMCEntityRecord* E = A ? S.Find(Pair.Key) : nullptr; if (!E) continue; A->TickVisual(*E); E->Events.Reset(); if (A->HasVisual()) continue; A->MoveItem(E->GetRenderPos()); const FMCMetaValue* I = E->TypeName.EndsWith(TEXT("item")) ? E->Metadata.Find(MCKey::ItemEntity::DATA_ITEM) : nullptr; if (I && I->Stack()) A->SetItemStack(I->Item->ItemId, I->Item->Count);
 	}
 	MCOwnBody_Tick(C);
 }

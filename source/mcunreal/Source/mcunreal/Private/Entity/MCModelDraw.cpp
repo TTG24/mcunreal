@@ -7,7 +7,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
-#include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
 #include "Render/MCTextureUtil.h"
 #include "Net/MCServerPacks.h"
 
@@ -41,7 +41,7 @@ static bool ReadWorldTexture(const FString& Name, int32& W, int32& H, TArray<uin
 {
 	if (Name.StartsWith(TEXT("pk/"))) { bPack = true; FString N = Name.Mid(3); const int32 S = N.Find(TEXT("/")); if (S >= 0) N[S] = TEXT(':'); return MCPackItem_Picture(N, W, H, Px); } // "pk/<namespace>/<path>": the picture of a pack model
 	if (MCSkin_Picture(Name, W, H, Px)) { bPack = false; return true; }
-	const FMCGPackTexture* O = GMCServerPackTextures.Num() ? MCPackWorldTexture(Name) : nullptr;
+	const FMCPackTexture* O = GMCServerPackTextures.Num() ? MCPackWorldTexture(Name) : nullptr;
 	bPack = O != nullptr; if (O) { W = O->W; H = O->H; Px = O->BGRA; return true; }
 	if (Name.Contains(TEXT(":")) || Name.StartsWith(TEXT("mob/@"))) return MCPackItem_Picture(TEXT("mcunreal:missing"), W, H, Px); // another namespace has no files here: the missing picture (black and purple) until a pack brings it
 	TArray<uint8> Png; return FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures") / Name + TEXT(".png"))) && MCDecodePngToBGRA(Png, W, H, Px);
@@ -124,30 +124,22 @@ UMaterialInterface* MCWorldTextureMaterial(const FString& Name, bool bTranslucen
 
 FVector GMCModelLight[2] = { FVector(0.2, 1.0, -0.7).GetSafeNormal(), FVector(-0.2, 1.0, 0.7).GetSafeNormal() };
 
-void MCModel_CrackUV(FMCModelMesh& O, int32 First, int32 Stage)
+void MCModel_CrackUV(FMCModelMesh& M, int32 First, int32 Stage) // the picture lies on every block of a face once, so a larger face is cut along the blocks
 {
-	struct FPt { FVector P; double U, V; }; const int32 Num = (O.P.Num() - First) / 4; if (Num <= 0) return; const TArray<FVector> P(O.P.GetData() + First, Num * 4), Ns(O.N.GetData() + First, Num * 4); const TArray<FColor> Cs(O.C.GetData() + First, Num * 4); const bool bLight = O.L.Num() >= O.P.Num(); TArray<FVector2D> Ls; if (bLight) Ls.Append(O.L.GetData() + First, Num * 4);
-	while (O.T.Num() && O.T.Last() >= First) O.T.Pop(EAllowShrinking::No); O.P.SetNum(First); O.N.SetNum(First); O.C.SetNum(First); O.UV.SetNum(First); if (bLight) O.L.SetNum(First);
-	for (int32 Q = 0; Q < Num; ++Q)
+	struct FAt { FVector P; double U, V; }; using FPiece = TArray<FAt, TInlineAllocator<12>>; constexpr double Hair = 0.02; constexpr int32 Most = 8; const int32 Faces = (M.P.Num() - First) / 4; const bool bLit = M.L.Num() >= M.P.Num(); FMCModelMesh New; bool bCut = false; // a face that is a hair wider than its block still is one piece
+	const auto Along = [](const FAt& A, const FAt& B, double T) { return FAt{ FMath::Lerp(A.P, B.P, T), FMath::Lerp(A.U, B.U, T), FMath::Lerp(A.V, B.V, T) }; }; const auto Keep = [&Along](FPiece& Of, double FAt::* What, double Edge, double Way) { FPiece Left; for (int32 I = 0; I < Of.Num(); ++I) { const FAt &A = Of[I], &B = Of[(I + 1) % Of.Num()]; const double Da = (A.*What - Edge) * Way, Db = (B.*What - Edge) * Way; if (Da >= 0) Left.Add(A); if ((Da >= 0) != (Db >= 0)) Left.Add(Along(A, B, Da / (Da - Db))); } Of = Left; }; // what lies on that side of the edge
+	for (int32 F = 0; F < Faces; ++F)
 	{
-		const int32 B = Q * 4; const FVector N(Ns[B].X, Ns[B].Z, Ns[B].Y); const double D[6] = { -N.Y, N.Y, -N.Z, N.Z, -N.X, N.X }; int32 F = 0; for (int32 i = 1; i < 6; ++i) if (D[i] > D[F] + 1e-6) F = i;
-		FPt K[4]; double U0 = 1e9, V0 = 1e9, U1 = -1e9, V1 = -1e9;
-		for (int32 k = 0; k < 4; ++k)
+		const int32 V0 = First + F * 4; const FVector N = M.N[V0], Size = N.GetAbs(); const int32 Axis = Size.Z >= Size.X - 1e-6 && Size.Z >= Size.Y - 1e-6 ? 2 : Size.Y >= Size.X - 1e-6 ? 1 : 0; const double To = N[Axis] > 0 ? 1 : -1; FPiece Whole; FBox2D Box(ForceInit); // seen from outside, upright
+		for (int32 K = 0; K < 4; ++K) { const FVector P = M.P[V0 + K] / 100; const FVector2D Uv = Axis == 2 ? FVector2D(P.X, P.Y * To) : Axis == 1 ? FVector2D(P.X * To, -P.Z) : FVector2D(P.Y * To, -P.Z); Whole.Add({ M.P[V0 + K], Uv.X, Uv.Y }); Box += Uv; }
+		const FIntPoint From(FMath::FloorToInt32(Box.Min.X + Hair), FMath::FloorToInt32(Box.Min.Y + Hair)), Last(FMath::Clamp(FMath::CeilToInt32(Box.Max.X - Hair) - 1, From.X, From.X + Most - 1), FMath::Clamp(FMath::CeilToInt32(Box.Max.Y - Hair) - 1, From.Y, From.Y + Most - 1)); bCut |= From != Last;
+		for (int32 V = From.Y; V <= Last.Y; ++V) for (int32 U = From.X; U <= Last.X; ++U)
 		{
-			const double X = P[B + k].X / 100.0, Y = P[B + k].Z / 100.0, Z = P[B + k].Y / 100.0; K[k] = { P[B + k], F <= 1 ? X : F == 2 ? -X : F == 3 ? X : F == 4 ? -Z : Z, F == 0 ? -Z : F == 1 ? Z : -Y };
-			U0 = FMath::Min(U0, K[k].U); V0 = FMath::Min(V0, K[k].V); U1 = FMath::Max(U1, K[k].U); V1 = FMath::Max(V1, K[k].V);
-		}
-		const int32 Ua = FMath::FloorToInt32(U0 + 0.02), Va = FMath::FloorToInt32(V0 + 0.02), Ub = FMath::Max(Ua, FMath::CeilToInt32(U1 - 0.02) - 1), Vb = FMath::Max(Va, FMath::CeilToInt32(V1 - 0.02) - 1); // a face that is a hair wider than the block still is one piece
-		for (int32 v = Va; v <= FMath::Min(Vb, Va + 7); ++v) for (int32 u = Ua; u <= FMath::Min(Ub, Ua + 7); ++u)
-		{
-			TArray<FPt, TInlineAllocator<12>> Poly(K, 4), Next; const auto Cut = [&](auto Side) // keeps what lies where Side >= 0
-			{
-				Next.Reset(); for (int32 i = 0; i < Poly.Num(); ++i) { const FPt &A = Poly[i], &C = Poly[(i + 1) % Poly.Num()]; const double a = Side(A), c = Side(C); if (a >= 0) Next.Add(A); if ((a >= 0) != (c >= 0)) { const double t = a / (a - c); Next.Add({ A.P + (C.P - A.P) * t, A.U + (C.U - A.U) * t, A.V + (C.V - A.V) * t }); } } Poly = Next;
-			};
-			if (u > Ua) Cut([&](const FPt& A) { return A.U - u; }); if (u < Ub) Cut([&](const FPt& A) { return u + 1 - A.U; }); if (v > Va) Cut([&](const FPt& A) { return A.V - v; }); if (v < Vb) Cut([&](const FPt& A) { return v + 1 - A.V; }); if (Poly.Num() < 3) continue;
-			const int32 V = O.P.Num(); for (const FPt& A : Poly) { O.P.Add(A.P); O.N.Add(Ns[B]); O.C.Add(Cs[B]); if (bLight) O.L.Add(Ls[B]); O.UV.Add(FVector2D((Stage + FMath::Clamp(A.U - u, 0.0, 1.0)) * 0.1, 1.0 - FMath::Clamp(A.V - v, 0.0, 1.0))); } for (int32 i = 2; i < Poly.Num(); ++i) O.T.Append({ V, V + i - 1, V + i });
+			FPiece Piece = Whole; if (U > From.X) Keep(Piece, &FAt::U, U, 1); if (U < Last.X) Keep(Piece, &FAt::U, U + 1, -1); if (V > From.Y) Keep(Piece, &FAt::V, V, 1); if (V < Last.Y) Keep(Piece, &FAt::V, V + 1, -1); if (Piece.Num() < 3) continue; const int32 At = First + New.P.Num();
+			for (const FAt& A : Piece) { New.P.Add(A.P); New.N.Add(N); New.C.Add(M.C[V0]); if (bLit) New.L.Add(M.L[V0]); New.UV.Add(FVector2D((Stage + FMath::Clamp(A.U - U, 0.0, 1.0)) / 10, 1 - FMath::Clamp(A.V - V, 0.0, 1.0))); } for (int32 I = 2; I < Piece.Num(); ++I) New.T.Append({ At, At + I - 1, At + I }); // ten pictures side by side
 		}
 	}
+	if (!bCut) { for (int32 I = 0; I < New.UV.Num(); ++I) M.UV[First + I] = New.UV[I]; return; } while (M.T.Num() && M.T.Last() >= First) M.T.Pop(EAllowShrinking::No); const auto Swap = [First](auto& Old, const auto& With) { Old.SetNum(First, EAllowShrinking::No); Old.Append(With); }; Swap(M.P, New.P); Swap(M.N, New.N); Swap(M.C, New.C); Swap(M.UV, New.UV); if (bLit) Swap(M.L, New.L); M.T.Append(New.T);
 }
 
 void MCModel_Emit(const mcm::ModelPart& P, FMCPose Ps, const FColor& Tint, uint8 Overlay, double Lift, FMCModelMesh& O, const FVector& Origin)
@@ -173,6 +165,6 @@ void MCModel_Emit(const mcm::ModelPart& P, FMCPose Ps, const FColor& Tint, uint8
 		for (const mcm::Vertex& V : G.V) { const FVector W = Ps.Point(V.x / 16.0, V.y / 16.0, V.z / 16.0) + Grow[VI++ & 3]; O.P.Add(FVector(W.X, W.Z, W.Y) * 100.0 + Origin); O.N.Add(FVector(N.X, N.Z, N.Y)); O.UV.Add(FVector2D(V.u, 1.0 - V.v)); O.C.Add(C); }
 		O.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
 	}
-	for (auto& C : P.Children) MCModel_Emit(*C, Ps, Tint, Overlay, Lift, O, Origin);
+	for (mcm::ModelPart& C : P.Kids()) MCModel_Emit(C, Ps, Tint, Overlay, Lift, O, Origin);
 }
 

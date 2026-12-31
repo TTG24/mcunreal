@@ -55,7 +55,7 @@ void FrameBox(FMCModelMesh& M, const FMCPose& P, const FVector& Lo, const FVecto
 }
 void ItemFrame(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 {
-	const int32 Way = Ctx.Int(MCKey::HangingEntity::DATA_DIRECTION, 3); if (Way < 0 || Way > 5) return; const bool bGlows = Ctx.Type == TEXT("glow_item_frame"), bUnseen = (Ctx.Int(MCKey::Entity::DATA_SHARED_FLAGS_ID) & 32) != 0; const FMCMetaValue* In = Ctx.R->Metadata.Find(MCKey::ItemFrame::DATA_ITEM); if (In && In->ItemCount <= 0) In = nullptr; const FMCMap* Map = In && In->MapId >= 0 ? MCMap_Find(In->MapId) : nullptr;
+	const int32 Way = Ctx.Int(MCKey::HangingEntity::DATA_DIRECTION, 3); if (Way < 0 || Way > 5) return; const bool bGlows = Ctx.Type == TEXT("glow_item_frame"), bUnseen = (Ctx.Int(MCKey::Entity::DATA_SHARED_FLAGS_ID) & 32) != 0; const FMCMetaValue* Has = Ctx.R->Metadata.Find(MCKey::ItemFrame::DATA_ITEM); const FMCEquipItem* In = Has ? Has->Stack() : nullptr; const FMCMap* Map = In && In->MapId >= 0 ? MCMap_Find(In->MapId) : nullptr;
 	static const float Turned[6][2] = { { 90, 180 }, { -90, 180 }, { 0, 0 }, { 0, 180 }, { 0, 90 }, { 0, -90 } }; FMCPose P; const FVector Back = Ways[Way] * OffWall; P.Translate(Back.X, Back.Y, Back.Z); P.Deg(XP, Turned[Way][0]); P.Deg(YP, Turned[Way][1]);
 	if (!bUnseen) // four bars around a leather; with a map they are as wide as the block
 	{

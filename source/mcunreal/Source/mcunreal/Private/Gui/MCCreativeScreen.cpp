@@ -1,4 +1,5 @@
 #include "Gui/MCCreativeScreen.h"
+#include "Net/MCMods.h"
 #include "Generated/MCItemIcons.generated.h"
 #include "Gui/MCCreativeClicks.h"
 #include "Gui/MCCreativeStacks.h"
@@ -33,6 +34,12 @@ const FTab Tabs[] = {
 #undef MC_ENTRY
 };
 static_assert(UE_ARRAY_COUNT(Tabs) == FScreen::NUM_TABS);
+constexpr int32 OnPage = 10; // so many tabs of mods stand on a page, five above and five below; the four on the right stay
+int32 AllTabs() { return FScreen::NUM_TABS + MCCreative_ModTabs().Num(); } int32 Pages() { return 1 + FMath::DivideAndRoundUp(MCCreative_ModTabs().Num(), OnPage); } int32 PageOf(int32 T) { return T < FScreen::NUM_TABS ? 0 : 1 + (T - FScreen::NUM_TABS) / OnPage; }
+FTab TabOf(int32 T) { if (T < FScreen::NUM_TABS) return Tabs[T]; const int32 I = (T - FScreen::NUM_TABS) % OnPage; return { TEXT(""), TEXT(""), I / 5, I % 5, false, Tabs[FScreen::BUILDING_BLOCKS].Back }; }
+FString TitleOf(int32 T) { return T < FScreen::NUM_TABS ? MCLang(Tabs[T].Title) : MCCreative_ModTabs()[T - FScreen::NUM_TABS].Title; }
+bool Shows(int32 T, int32 Page, bool bOps) { return (T != FScreen::OP_BLOCKS || bOps) && (PageOf(T) == Page || (T < FScreen::NUM_TABS && Tabs[T].bRight)); }
+int32 ArrowAt(FIntPoint M) { return Pages() < 2 || M.Y < 4 || M.Y >= 15 ? 0 : M.X >= 166 && M.X < 177 ? -1 : M.X >= 178 && M.X < 189 ? 1 : 0; } // to the page before, to the next
 FIntPoint Corner(int32 W, int32 H) { return FIntPoint((W - FScreen::Wide) / 2, (H - FScreen::High) / 2); } bool Has(const FSlot& S) { return S.ItemId >= 0 && S.Count > 0; }
 bool IsOut(FIntPoint M) { const bool bBars = (M.Y >= -28 && M.Y < -28 + TabH || M.Y >= 132 && M.Y < 132 + TabH) && (M.X >= 0 && M.X < 134 || M.X >= 142 && M.X < FScreen::Wide); return (M.X < 0 || M.Y < 0 || M.X >= FScreen::Wide || M.Y >= FScreen::High) && !bBars; }
 bool Over(const FScreen::FPlace& P, FIntPoint M) { return M.X >= P.X - 1 && M.X < P.X + 17 && M.Y >= P.Y - 1 && M.Y < P.Y + 17; }
@@ -41,7 +48,7 @@ bool Over(const FScreen::FPlace& P, FIntPoint M) { return M.X >= P.X - 1 && M.X 
 FString File() { return FPaths::ProjectSavedDir() / TEXT("hotbar.nbt"); }
 void ToTag(FNbtTag& Out, const FSlot& S)
 {
-	FMCTagIn T(Out); if (!Has(S)) return; T.Text(TEXT("id"), UTF8_TO_TCHAR(MCItemIcons::GItemNames[S.ItemId])); T.Whole(TEXT("count"), S.Count); if (S.Ext.Patch.Num()) T.Bytes(TEXT("mcunreal_patch"), S.Ext.Patch); if (!S.Damage && !S.MaxDamage && S.CustomName.IsEmpty()) return;
+	FMCTagIn T(Out); if (!Has(S)) return; T.Text(TEXT("id"), *MCItemModels::NameOf(S.ItemId)); T.Whole(TEXT("count"), S.Count); if (S.Ext.Patch.Num()) T.Bytes(TEXT("mcunreal_patch"), S.Ext.Patch); if (!S.Damage && !S.MaxDamage && S.CustomName.IsEmpty()) return;
 	FMCTagIn C(T.New(TEXT("components"), ENbtType::Compound)); if (S.Damage) C.Whole(TEXT("minecraft:damage"), S.Damage); if (S.MaxDamage) C.Whole(TEXT("minecraft:max_damage"), S.MaxDamage); if (!S.CustomName.IsEmpty()) C.Text(TEXT("minecraft:custom_name"), S.CustomName);
 }
 FSlot FromTag(const FNbtTag& T)
@@ -54,7 +61,7 @@ FBars& Saved()
 {
 	static FBars All; static bool bRead = false; if (!bRead) { bRead = true; FNbtTag Root; if (MCTag_Load(File(), Root)) for (int32 B = 0; B < Lines; ++B) if (const FNbtTag* G = Root.Find(*FString::FromInt(B)); G && G->Type == ENbtType::List && G->List.Num() == Lines) for (int32 I = 0; I < Lines; ++I) if (G->List[I]) All[B][I] = FromTag(*G->List[I]); } return All;
 }
-void Save() { FNbtTag Root; FMCTagIn T(Root); T.Whole(TEXT("DataVersion"), MC264::DataVersion); for (int32 B = 0; B < Lines; ++B) { FNbtTag& G = T.New(*FString::FromInt(B), ENbtType::List); for (const FSlot& S : Saved()[B]) ToTag(*G.List.Add_GetRef(MakeUnique<FNbtTag>()), S); } MCTag_Save(File(), Root); }
+void Save() { FNbtTag Root; FMCTagIn T(Root); T.Whole(TEXT("DataVersion"), MCWire::World); for (int32 B = 0; B < Lines; ++B) { FNbtTag& G = T.New(*FString::FromInt(B), ENbtType::List); for (const FSlot& S : Saved()[B]) ToTag(*G.List.Add_GetRef(MakeUnique<FNbtTag>()), S); } MCTag_Save(File(), Root); }
 bool IsFree(int32 B) { for (const FSlot& S : Saved()[B]) if (Has(S)) return false; return true; }
 FString Said(const TCHAR* Key, const TCHAR* With, int32 B) // which keys to press
 {
@@ -65,10 +72,10 @@ FIntPoint Weight(const FSlot& S) { int64 N = 0, D = 1; if (!MCScr_IsBundleItem(S
 void Item(FMCGuiList& L, int32 X, int32 Y, const FSlot& S, int32 Count, int32 Seed, bool bHeld)
 {
 	const auto& E = S.Ext; L.Item(S.ItemId, X, Y, MCPackItem_With(MCItemModels::TintsOf(E.Dye, E.bHasPotion, E.PotionColor, E.FireworkExplosion, E.bFoil, E.BannerPatterns, E.BaseColor), S, false, bHeld), Seed); const FIntPoint W = Weight(S); const FString& Name = MCItemModels::NameOf(S.ItemId);
-	const int32 Lasts = S.MaxDamage > 0 ? S.MaxDamage : S.ItemId < (int32)MCItemIcons::GItemCount ? MCItemIcons::GItemMaxDamage[S.ItemId] : 0; MCItemDecor_Draw(L, X, Y, Count, S.Damage, Lasts, GMCHud.Cooldowns.Percent(MCItemCooldownGroup(Name.Contains(TEXT(":")) ? Name : TEXT("minecraft:") + Name, MCItemCooldownPatchGroup(E.Patch)), GScrPartial), FString(), W.X, W.Y);
+	const int32 Lasts = S.MaxDamage > 0 ? S.MaxDamage : MCItem_Wear(S.ItemId); MCItemDecor_Draw(L, X, Y, Count, S.Damage, Lasts, GMCHud.Cooldowns.Percent(MCItemCooldownGroup(Name.Contains(TEXT(":")) ? Name : TEXT("minecraft:") + Name, MCItemCooldownPatchGroup(E.Patch)), GScrPartial), FString(), W.X, W.Y);
 }
 int32 IconOf(int32 T) { static int32 Ids[FScreen::NUM_TABS]; static bool bFound = false; if (!bFound) { bFound = true; for (int32 I = 0; I < FScreen::NUM_TABS; ++I) Ids[I] = MCItemModels::IdOf(Tabs[I].Icon); } return Ids[T]; }
-void DrawTab(FMCGuiList& L, FIntPoint At, int32 T, bool bOn) { const FTab& B = Tabs[T]; const int32 X = At.X + B.X(), Y = At.Y + B.Y(); L.Sprite(FString::Printf(TEXT("container/creative_inventory/tab_%s_%s_%d"), B.Row ? TEXT("bottom") : TEXT("top"), bOn ? TEXT("selected") : TEXT("unselected"), FMath::Clamp(B.Column, 0, 6) + 1), X, Y, TabW, TabH); if (IconOf(T) >= 0) L.Item(IconOf(T), X + 5, Y + (B.Row ? 7 : 9)); }
+void DrawTab(FMCGuiList& L, FIntPoint At, int32 T, bool bOn) { const FTab B = TabOf(T); const int32 X = At.X + B.X(), Y = At.Y + B.Y(); L.Sprite(FString::Printf(TEXT("container/creative_inventory/tab_%s_%s_%d"), B.Row ? TEXT("bottom") : TEXT("top"), bOn ? TEXT("selected") : TEXT("unselected"), FMath::Clamp(B.Column, 0, 6) + 1), X, Y, TabW, TabH); const int32 Iy = Y + (B.Row ? 7 : 9); if (T >= FScreen::NUM_TABS) { const FSlot& I = MCCreative_ModTabs()[T - FScreen::NUM_TABS].Icon; if (Has(I)) Item(L, X + 5, Iy, I, 1, 0, false); } else if (IconOf(T) >= 0) L.Item(IconOf(T), X + 5, Iy); }
 }
 using namespace MCCreativeUi;
 
@@ -81,22 +88,23 @@ const FMCCreativeScreen::FPlace* FMCCreativeScreen::PlaceOf(int32 Id) const { re
 const FMCHudState::FSlot* FMCCreativeScreen::StackAt(const FPlace& P) const { const FSlot* S = nullptr; if (P.Inv >= 0) S = &GMCHudState.Inventory[P.Inv]; else if (P.Kind == CK_CREATIVE_SLOT) if (const TArray<FSlot>& All = Shown(); All.IsValidIndex(P.Id + FirstRow() * GridW)) S = &All[P.Id + FirstRow() * GridW]; return S && Has(*S) ? S : nullptr; }
 FMCCreativeScreen::FHit FMCCreativeScreen::HitTest(int32 Mx, int32 My, int32 GuiW, int32 GuiH) const
 {
-	const FIntPoint M = FIntPoint(Mx, My) - Corner(GuiW, GuiH); for (int32 T = 0; T < NUM_TABS; ++T) if ((T != OP_BLOCKS || bOpTab) && M.X >= Tabs[T].X() && M.X < Tabs[T].X() + TabW && M.Y >= Tabs[T].Y() && M.Y < Tabs[T].Y() + TabH) return { CK_TAB, T, -1 }; for (const FPlace& P : Places()) if (Over(P, M)) return { P.Kind, -1, P.Id }; return FHit();
+	const FIntPoint M = FIntPoint(Mx, My) - Corner(GuiW, GuiH); if (const int32 By = ArrowAt(M)) return { CK_PAGE, By, -1 }; for (int32 T = 0; T < AllTabs(); ++T) if (const FTab B = TabOf(T); Shows(T, Page, bOpTab) && M.X >= B.X() && M.X < B.X() + TabW && M.Y >= B.Y() && M.Y < B.Y() + TabH) return { CK_TAB, T, -1 }; for (const FPlace& P : Places()) if (Over(P, M)) return { P.Kind, -1, P.Id }; return FHit();
 }
 
 void FMCCreativeScreen::SelectTab(int32 T)
 {
-	Tab = T; QuickCraftSlots.Reset(); Search.Value.Empty(); Search.Cursor = Search.Highlight = Search.DisplayPos = 0; Search.bFocused = T == SEARCH; ScrollOffs = 0; FocusedCreativeSlot = -1; bTabAnimPending = true; if (T != HOTBAR) return; HotbarMenuItems.Reset();
+	if (T >= AllTabs()) T = BUILDING_BLOCKS; Tab = T; if (T >= NUM_TABS || !Tabs[T].bRight) Page = PageOf(T); QuickCraftSlots.Reset(); Search.Value.Empty(); Search.Cursor = Search.Highlight = Search.DisplayPos = 0; Search.bFocused = T == SEARCH; ScrollOffs = 0; FocusedCreativeSlot = -1; bTabAnimPending = true; if (T != HOTBAR) return; HotbarMenuItems.Reset();
 	for (int32 B = 0; B < Lines; ++B) { const bool bFree = IsFree(B); for (int32 I = 0; I < Lines; ++I) { FSlot S = Saved()[B][I]; if (bFree && I == B) { S = FSlot(); S.ItemId = MCItemModels::IdOf(TEXT("paper")); S.Count = 1; S.CustomName = Said(TEXT("inventory.hotbarInfo"), TEXT("key.saveToolbarActivator"), B); } HotbarMenuItems.Add(S); } } // a paper says how to fill an empty one
 }
 
 void FMCCreativeScreen::Draw(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, int32 My, double NowMs)
 {
-	if (bTabAnimPending) { TabAnimMs = NowMs; bTabAnimPending = false; } const FIntPoint At = Corner(GuiW, GuiH), M = FIntPoint(Mx, My) - At; L.Gradient(0, 0, GuiW, GuiH, 0xC0101010, 0xD0101010); for (int32 T = 0; T < NUM_TABS; ++T) if (T != Tab && (T != OP_BLOCKS || bOpTab)) DrawTab(L, At, T, false); if (const FHit H = HitTest(Mx, My, GuiW, GuiH); H.Kind == CK_TAB && H.Tab != Tab && !GMCursorHidden) MCGui_RequestCursor(EMCCursor::PointingHand);
-	L.Texture(Tabs[Tab].Back, At.X, At.Y, 0, 0, Wide, High); if (Tab != INVENTORY_TAB) L.Sprite(CanScroll() ? TEXT("container/creative_inventory/scroller") : TEXT("container/creative_inventory/scroller_disabled"), At.X + 175, At.Y + 18 + (int32)(95 * ScrollOffs), 12, 15); if (OnBar(M.X, M.Y)) MCGui_RequestCursor(!CanScroll() ? EMCCursor::NotAllowed : bScrolling ? EMCCursor::ResizeNS : EMCCursor::PointingHand);
-	constexpr double Bounce = 750; const double Since = NowMs - TabAnimMs; const bool bBounce = Since >= 0 && Since < Bounce; if (bBounce) L.Pivot(At.X + Tabs[Tab].X() + TabW / 2, At.Y + Tabs[Tab].Y() + TabH / 2, 1, 1 + 0.1 * FMath::Sin(Since / Bounce * UE_DOUBLE_PI)); DrawTab(L, At, Tab, true); if (bBounce) L.Restore(); // a tab stretches a little when it opens
+	if (bTabAnimPending) { TabAnimMs = NowMs; bTabAnimPending = false; } const FIntPoint At = Corner(GuiW, GuiH), M = FIntPoint(Mx, My) - At; L.Gradient(0, 0, GuiW, GuiH, 0xC0101010, 0xD0101010); for (int32 T = 0; T < AllTabs(); ++T) if (T != Tab && Shows(T, Page, bOpTab)) DrawTab(L, At, T, false); if (const FHit H = HitTest(Mx, My, GuiW, GuiH); ((H.Kind == CK_TAB && H.Tab != Tab) || H.Kind == CK_PAGE) && !GMCursorHidden) MCGui_RequestCursor(EMCCursor::PointingHand);
+	const FTab Here = TabOf(Tab); L.Texture(Here.Back, At.X, At.Y, 0, 0, Wide, High); if (Tab != INVENTORY_TAB) L.Sprite(CanScroll() ? TEXT("container/creative_inventory/scroller") : TEXT("container/creative_inventory/scroller_disabled"), At.X + 175, At.Y + 18 + (int32)(95 * ScrollOffs), 12, 15); if (OnBar(M.X, M.Y)) MCGui_RequestCursor(!CanScroll() ? EMCCursor::NotAllowed : bScrolling ? EMCCursor::ResizeNS : EMCCursor::PointingHand);
+	constexpr double Bounce = 750; const double Since = NowMs - TabAnimMs; const bool bBounce = Since >= 0 && Since < Bounce; if (bBounce) L.Pivot(At.X + Here.X() + TabW / 2, At.Y + Here.Y() + TabH / 2, 1, 1 + 0.1 * FMath::Sin(Since / Bounce * UE_DOUBLE_PI)); if (Shows(Tab, Page, bOpTab)) DrawTab(L, At, Tab, true); if (bBounce) L.Restore(); // a tab stretches a little when it opens
 	if (Tab == SEARCH) { Search.X = At.X + 82; Search.Y = At.Y + 6; Search.W = 80; Search.H = 9; Search.MaxLength = 50; Search.bBordered = false; Search.Width = [](const FString& S) { return MCGui_Width(MCPlainText(S)); }; Search.Draw(L, NowMs); if (!GMCursorHidden && M.X >= 82 && M.X < 162 && M.Y >= 6 && M.Y < 15) MCGui_RequestCursor(Search.bEditable ? EMCCursor::IBeam : EMCCursor::NotAllowed); }
-	if (Tab != INVENTORY_TAB) L.String(MCPlainText(MCLang(Tabs[Tab].Title)), At.X + 8, At.Y + 6, 0xFF404040, false);
+	if (Tab != INVENTORY_TAB) L.String(MCPlainText(TitleOf(Tab)), At.X + 8, At.Y + 6, 0xFF404040, false);
+	if (Pages() > 1) for (const int32 By : { -1, 1 }) { const bool bCan = Page + By >= 0 && Page + By < Pages(); L.String(MCPlainText(By < 0 ? TEXT("<") : TEXT(">")), At.X + (By < 0 ? 169 : 181), At.Y + 6, !bCan ? 0xFFA0A0A0 : ArrowAt(M) == By ? 0xFF2020C0 : 0xFF404040, false); }
 
 	const FSlot& Hand = GMCHudState.CarriedItem; const bool bShare = bQuickCrafting && QuickCraftSlots.Num() > 1 && Has(Hand); int32 Left = Hand.Count; for (const FPlace& P : Places())
 	{
@@ -111,12 +119,12 @@ void FMCCreativeScreen::Draw(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, in
 void FMCCreativeScreen::DrawTooltip(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, int32 My)
 {
 	auto Show = [&](const TArray<FMCRichText>& Text, const FMCBundleView* In = nullptr) { TArray<FMCRichText> All; int32 Head = 0; for (const FMCRichText& T : Text) { TArray<FMCRichText> R; MCGui_SplitLine(T, 170, R); if (!Head) Head = R.Num(); All.Append(R); } if (!All.Num()) return; if (In) MCTooltip_DrawBundle(L, GuiW, GuiH, Mx, My, All, *In, FString(), Head); else MCTooltip_Draw(L, GuiW, GuiH, Mx, My, All, FString(), Head); };
-	const FHit H = HitTest(Mx, My, GuiW, GuiH); if (H.Kind == CK_TAB) { Show({ MCPlainText(MCLang(Tabs[H.Tab].Title)) }); return; } if (H.Kind == CK_DESTROY_SLOT) { Show({ MCPlainText(MCLang(TEXT("inventory.binSlot"))) }); return; } const FPlace* P = H.IsSlot() ? PlaceOf(H.Slot) : nullptr; const FSlot* S = P ? StackAt(*P) : nullptr; if (!S || Has(GMCHudState.CarriedItem)) return;
+	const FHit H = HitTest(Mx, My, GuiW, GuiH); if (H.Kind == CK_TAB) { Show({ MCPlainText(TitleOf(H.Tab)) }); return; } if (H.Kind == CK_PAGE) { Show({ MCPlainText(FString::Printf(TEXT("%d / %d"), Page + 1, Pages())) }); return; } if (H.Kind == CK_DESTROY_SLOT) { Show({ MCPlainText(MCLang(TEXT("inventory.binSlot"))) }); return; } const FPlace* P = H.IsSlot() ? PlaceOf(H.Slot) : nullptr; const FSlot* S = P ? StackAt(*P) : nullptr; if (!S || Has(GMCHudState.CarriedItem)) return;
 	const bool bGrid = P->Inv < 0, bMixed = Tab == HOTBAR || Tab == SEARCH || Tab == INVENTORY_TAB; TArray<FMCRichText> Text = MCItemTooltip_Lines(*S, GMCOptions.Get(TEXT("advancedItemTooltips")) != 0, bGrid);
 	if (Text.Num() && (bMixed || !bGrid)) // which tabs it is in, and which tags were searched for
 	{
 		auto Add = [&Text](const FString& Line, int32 Ink, int32 At) { FMCRichText T = MCPlainText(Line); for (FMCTextRun& R : T) { R.bHasColor = true; R.Color = Ink; } Text.Insert(T, At); }; if (Tab == SEARCH && bGrid) for (const FString& Tag : MCCreative_VisibleTags(Search.Value)) if (GMCTags.Has(TEXT("minecraft:item"), Tag, S->ItemId)) Add(TEXT("#") + Tag, 0xAA00AA, 1);
-		int32 At = 1; for (int32 T = 0; T < NUM_TABS; ++T) if (T != SEARCH && T != HOTBAR && T != INVENTORY_TAB && (T != OP_BLOCKS || bOpTab) && MCCreative_Holds(T, *S)) Add(MCLang(Tabs[T].Title), 0x5555FF, At++);
+		int32 At = 1; for (int32 T = 0; T < AllTabs(); ++T) if (T != SEARCH && T != HOTBAR && T != INVENTORY_TAB && (T != OP_BLOCKS || bOpTab) && MCCreative_Holds(T, *S)) Add(TitleOf(T), 0x5555FF, At++);
 	}
 	if (!MCScr_IsBundleItem(S->ItemId)) { Show(Text); return; } FMCBundleView V; for (const auto& E : S->Ext.BundleItems) V.Items.Emplace(E.ItemId, E.Count); V.Selected = S->Ext.BundleSelected; const FIntPoint W = Weight(*S); V.WeightNum = W.X; V.WeightDen = W.Y; Show(Text, &V);
 }
@@ -128,7 +136,7 @@ void FMCCreativeScreen::Do(int32 SlotId, int32 Button, EClickInput Input, bool b
 }
 FMCCreativeScreen::EClickKind FMCCreativeScreen::Click(int32 Mx, int32 My, int32 Button, bool bShift, bool bCtrl, bool bDouble, int32 GuiW, int32 GuiH) // bCtrl: the button that copies
 {
-	const FIntPoint M = FIntPoint(Mx, My) - Corner(GuiW, GuiH); if (Button == 0 && !bCtrl && OnBar(M.X, M.Y)) { bScrolling = CanScroll(); return CK_SCROLLER; } const FHit H = HitTest(Mx, My, GuiW, GuiH); const int32 Id = H.IsSlot() ? H.Slot : -1; bDoubleClick = bDouble && Id >= 0 && Id == LastClickSlot; LastClickSlot = Id; bSkipNextRelease = false; if (H.Kind == CK_TAB) { SelectTab(H.Tab); return CK_TAB; }
+	const FIntPoint M = FIntPoint(Mx, My) - Corner(GuiW, GuiH); if (Button == 0 && !bCtrl && OnBar(M.X, M.Y)) { bScrolling = CanScroll(); return CK_SCROLLER; } const FHit H = HitTest(Mx, My, GuiW, GuiH); const int32 Id = H.IsSlot() ? H.Slot : -1; bDoubleClick = bDouble && Id >= 0 && Id == LastClickSlot; LastClickSlot = Id; bSkipNextRelease = false; if (H.Kind == CK_TAB) { SelectTab(H.Tab); return CK_TAB; } if (H.Kind == CK_PAGE) { if (const int32 To = Page + H.Tab; To >= 0 && To < Pages()) SelectTab(To ? NUM_TABS + (To - 1) * OnPage : 0); return CK_TAB; }
 	if (Tab == SEARCH && M.X >= 82 && M.X < 162 && M.Y >= 6 && M.Y < 15) { Search.bFocused = true; Search.Click(Mx, bShift); return CK_NONE; } bKeyboardFocus = Search.bFocused = false; if (H.Kind == CK_CREATIVE_SLOT) FocusedCreativeSlot = Id; const bool bOut = IsOut(M); if (bQuickCrafting || (Id < 0 && !bOut)) return CK_NONE;
 	const int32 With = bCtrl ? 1 : Button; if (Has(GMCHudState.CarriedItem)) { bQuickCrafting = true; QuickCraftButton = With; QuickCraftSlots.Reset(); QuickCraftType = bCtrl ? 2 : Button == 1 ? 1 : 0; return CK_NONE; } bSkipNextRelease = true; Do(bOut ? Outside : Id, With, bCtrl ? CI_CLONE : bOut ? CI_THROW : bShift ? CI_QUICK_MOVE : CI_PICKUP, bOut); return bOut ? CK_OUTSIDE : H.Kind;
 }

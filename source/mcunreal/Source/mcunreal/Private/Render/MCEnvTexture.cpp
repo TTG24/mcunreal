@@ -1,5 +1,5 @@
 #include "Render/MCEnvTexture.h"
-#include "Player/MCOptions.h" // improvedFog
+#include "Player/MCOptions.h"
 #include "MCUnreal.h"
 #include "Render/MCLook.h"
 #include "Engine/Texture2D.h"
@@ -43,22 +43,22 @@ void MCEnvTexture_Update(const FVector3f& Look, const FVector& Eye, bool bWater,
 	const int32 Mode = !bSkyVisible || E.Skybox() == TEXT("none") ? 0 : E.Skybox() == TEXT("end") ? 2 : 1;
 	const bool bOccluder = E.Float(TEXT("has_sky_occluder")) > 0.5f, bBelow = Eye.Y < E.MinY();
 	R[0] = V4(F.Color, (float)Mode);
-	R[1] = FLinearColor(F.EnvStart, F.EnvEnd, F.RenderStart, F.RenderEnd);
-	R[2] = FLinearColor(F.SkyEnd, F.CloudEnd, bOccluder ? 1.0f : 0.0f, GMCOptions.Get(TEXT("improvedFog")) > 0.0 ? 1.0f : 0.0f);
+	R[1] = FLinearColor(F.EnvStart, F.EnvEnd, F.RenderStart, F.RenderEnd); // for the realistic look; the shaders get factors, see below
+	const auto One = [](float V) { return 1 / FMath::Max(V, 1e-4f); }; R[2] = FLinearColor(One(F.SkyEnd), One(F.CloudEnd), bOccluder ? 1.0f : 0.0f, GMCOptions.Get(TEXT("improvedFog")) > 0.0 ? 1.0f : 0.0f);
 	R[3] = V4(E.Rgb(TEXT("sky_color")), 1.0f - E.RainLevel());
 	R[4] = V4(E.Argb(TEXT("sunrise_sunset_color")));
-	R[5] = FLinearColor(FMath::DegreesToRadians(E.Float(TEXT("sun_angle"))), FMath::DegreesToRadians(E.Float(TEXT("moon_angle"))), FMath::DegreesToRadians(E.Float(TEXT("star_angle"))), E.Float(TEXT("star_brightness")));
-	R[6] = FLinearColor((float)E.MoonPhase(), bBelow ? 15.0f : bWater ? 40.0f : -1.0f, bBelow ? 10.0f : bWater ? 20.0f : -8.0f, 0.0f);
+	const auto Turn = [](float A, float B) { float Sa, Ca, Sb, Cb; FMath::SinCos(&Sa, &Ca, FMath::DegreesToRadians(A)); FMath::SinCos(&Sb, &Cb, FMath::DegreesToRadians(B)); return FLinearColor(Ca, Sa, Cb, Sb); }; R[5] = Turn(E.Float(TEXT("sun_angle")), E.Float(TEXT("moon_angle")));
+	R[6] = FLinearColor((float)E.MoonPhase(), bBelow ? 15.0f : bWater ? 40.0f : -1.0f, bBelow ? 10.0f : bWater ? 20.0f : -8.0f, FMath::Square(E.Float(TEXT("star_brightness"))));
 	const FVector3f Flash = E.EndFlash();
-	R[7] = FLinearColor(Flash.X, FMath::DegreesToRadians(Flash.Y), FMath::DegreesToRadians(Flash.Z), 0.0f);
+	R[7] = Turn(Flash.Y, Flash.Z);
 	R[8] = V4(E.Argb(TEXT("cloud_color")));
 	{
 		const FMCCloudFog& C = GMCCloudFog; const bool bIn = C.Kind > 0 && C.Bits.Num() == 2048 && GMCOptions.Get(TEXT("improvedTransparency")) > 0.0 && GMCOptions.Get(TEXT("improvedFog")) > 0.0;
-		R[9] = FLinearColor(C.Bottom, C.X, C.Z, bIn ? (float)C.Kind : 0.0f); R[10] = FLinearColor(C.Reach, 0, 0, 0);
+		R[9] = FLinearColor(C.Bottom, C.X, C.Z, bIn ? (float)C.Kind : 0.0f); R[10] = FLinearColor(C.Reach, Flash.X, 0, 0);
 		if (bIn) for (int32 i = 0; i < 1024; ++i) { const uint32 A = C.Bits[i * 2], B = C.Bits[i * 2 + 1]; GTexels[CloudRow * W + i] = FLinearColor((float)(A & 0xffff), (float)(A >> 16), (float)(B & 0xffff), (float)(B >> 16)); }
 	}
 
-	MCLook_Env(GTexels, R);
+	MCLook_Env(GTexels, R); R[1] = FLinearColor(One(R[1].G - R[1].R), R[1].R, One(R[1].A - R[1].B), R[1].B);
 	UTexture2D* T = MCEnvTexture();
 	static FUpdateTextureRegion2D Region(0, 0, 0, 0, W, H);
 	uint8* Copy = (uint8*)FMemory::Malloc(sizeof(GTexels)); FMemory::Memcpy(Copy, GTexels, sizeof(GTexels));

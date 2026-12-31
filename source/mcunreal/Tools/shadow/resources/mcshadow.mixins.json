@@ -1,0 +1,39 @@
+{
+ "required": true,
+ "minVersion": "0.8",
+ "package": "mcunreal.shadow.door",
+ "compatibilityLevel": "JAVA_21",
+ "client": [
+  "FrameDoor",
+  "PictureDoor",
+  "HudDoor",
+  "PageDoor",
+  "OverDoor",
+  "LoadDoor",
+  "WalkDoor",
+  "BarDoor",
+  "LevelDoor",
+  "GhostDoor",
+  "PieceDoor",
+  "AddedDoor",
+  "LayersDoor",
+  "RenderersDoor",
+  "TypeDoor",
+  "SetupDoor",
+  "BindingDoor",
+  "SpritesDoor",
+  "FeatureDoor",
+  "CornerDoor",
+  "TextureDoor",
+  "LayerDoor",
+  "PlaceDoor",
+  "PixelsDoor",
+  "MoteDoor",
+  "SoundDoor",
+  "ServerSoundDoor",
+  "BlockLifeDoor"
+ ],
+ "injectors": {
+  "defaultRequire": 1
+ }
+}

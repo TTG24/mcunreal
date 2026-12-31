@@ -1,4 +1,5 @@
 #include "Gui/MCHudWidget.h"
+#include "Net/MCShadow.h"
 #include "Render/MCUpscale.h"
 #include "Net/MCProtocol.h"
 #include "Gui/MCServerDebug.h"
@@ -21,7 +22,7 @@
 #include "Misc/EngineVersion.h"
 #include "Net/MCConnection.h"
 #include "Net/MCRecipeBook.h"
-#include "Player/MCOptions.h" // GMCOptions.Get(TEXT("reducedDebugInfo"))
+#include "Player/MCOptions.h"
 #include "Player/MCPhysics.h"
 #include "RHI.h"
 #include "UnrealClient.h"
@@ -35,7 +36,7 @@ namespace
 {
 	TAutoConsoleVariable<int32> CVarTab(TEXT("mc.hud.tab"), 0, TEXT("1: show the player list as if Tab were held"));
 
-	// "Screenshot SHOWUI" and "HighResShot" leave the HUD out; this request goes through the composited window.
+	// this request goes through the composited window.
 	FAutoConsoleCommand HudShotCommand(TEXT("MCHudShot"), TEXT("MCHudShot <name> - picture of the game window, HUD included."),
 		FConsoleCommandWithArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, FOutputDevice&)
 		{
@@ -84,7 +85,7 @@ int32 UMCHudWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Allotte
 	static IConsoleVariable* const TestX = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.inv.cursorx")); static IConsoleVariable* const TestY = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.inv.cursory"));
 	if (TestX && TestY && TestX->GetFloat() >= 0.f && TestY->GetFloat() >= 0.f) { GMCHud.MouseX = TestX->GetFloat(); GMCHud.MouseY = TestY->GetFloat(); }
 	FMCGuiList L = MCGui_List(); GMCursorFrame = EMCCursor::Default;
-	GMCHud.Draw(L, S.GuiW, S.GuiH, *C, GMCTickPartial, FrameTicks);
+	const bool bUnder = MCGui_AnyScreen(); if (bUnder && !MCShadow_Page()) MCShadow_Draw(L); GMCHud.Draw(L, S.GuiW, S.GuiH, *C, GMCTickPartial, FrameTicks); if (!bUnder) MCShadow_Draw(L); // what mods show: over our display, under our pages
 	GMCursorApplied = GMCursorFrame;
 	return MCGui_Paint(L, S, OutDrawElements, LayerId);
 }

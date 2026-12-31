@@ -1,4 +1,5 @@
 #include "Player/MCItemData.h"
+#include "Net/MCMods.h"
 #include "Entity/MCEntityTypeIds.generated.h"
 #include "MCUnreal.h"
 #include "Misc/FileHelper.h"
@@ -10,7 +11,7 @@
 const FMCGameplayData& FMCGameplayData::Get() { static const FMCGameplayData Data = [] { FMCGameplayData New; if (!New.Read()) { UE_LOG(LogMCUnreal, Error, TEXT("ACTIONS: Data/mcgameplay.bin is missing or cut short")); New = FMCGameplayData(); } return New; }(); return Data; }
 bool FMCGameplayData::Read()
 {
-	TArray<uint8> File; if (!FFileHelper::LoadFileToArray(File, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcgameplay.bin")))) return false; int64 At = 0; bool bWhole = true;
+	TArray<uint8> File; if (!FFileHelper::LoadFileToArray(File, *(MCMods_Table(TEXT("mcgameplay.bin"))))) return false; int64 At = 0; bool bWhole = true;
 	auto Next = [&](auto& To) { bWhole &= At + (int64)sizeof(To) <= File.Num(); if (bWhole) FMemory::Memcpy(&To, &File[At], sizeof(To)); At += sizeof(To); }; auto Count = [&] { int32 N = 0; Next(N); bWhole &= N >= 0 && N < 1 << 20; return bWhole ? N : 0; };
 	uint32 Magic = 0; Next(Magic); if (Magic != 0x3147434D) return false; const int32 States = Count(); Hardness.SetNumZeroed(States); BlockId.SetNumZeroed(States); StateFlags.SetNumZeroed(States); for (int32 I = 0; I < States; ++I) { Next(Hardness[I]); Next(BlockId[I]); Next(StateFlags[I]); }
 	const int32 Blocks = Count(); Items.SetNum(Count());

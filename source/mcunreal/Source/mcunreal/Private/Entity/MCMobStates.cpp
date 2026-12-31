@@ -44,7 +44,7 @@ struct FGuardian : FKind
 	}
 	void Show(FShown& S, float Pt) const override
 	{
-		S.tailAnimation = Tail.At(Pt); S.spikesAnimation = Spikes.At(Pt); S.eyeHeight = Eye; S.eyePosition = Vec(FMath::Lerp(Was, Pos, (double)Pt) + FVector(0, Eye, 0)); S.lookDirection = Vec(Toward(mcm::Mth::rotLerp(Pt, FromYaw, Yaw), Pitch)); S.hasLookTarget = S.hasBeamOffset = false;
+		S.tailAnimation = Tail.At(Pt); S.spikesAnimation = Spikes.At(Pt); S.eyeHeight = Eye; S.eyePosition = Vec(FMath::Lerp(Was, Pos, (double)Pt) + FVector(0, Eye, 0)); S.lookDirection = Vec(Toward(mcm::MixDeg(Pt, FromYaw, Yaw), Pitch)); S.hasLookTarget = S.hasBeamOffset = false;
 		const UMCConnection* C = MCSound_Connection(); if (!C) return; if (const FSeen* L = C->EntityStore.Find(Prey ? Prey : C->EntityStore.PlayerEid)) { S.hasLookTarget = true; S.lookAtPosition = Vec(L->GetRenderPos() + FVector(0, MCEntity_EyeHeight(*L), 0)); } if (!Prey) return;
 		S.attackTime = Beam + Pt; S.attackScale = S.attackTime / 80; const bool bMe = Prey == C->JoinGamePlayerId; const FSeen* At = bMe ? nullptr : C->EntityStore.Find(Prey); if (!bMe && !At) return; S.hasBeamOffset = true; // the beam ends in the middle of its prey
 		S.beamOffset = Vec(bMe ? FMath::Lerp(GMCPlayer.PrevPos, GMCPlayer.Pos, (double)Pt) + FVector(0, GMCPlayer.Height() / 2, 0) : At->GetRenderPos() + FVector(0, MCEntity_Box(*At).Y / 2, 0));

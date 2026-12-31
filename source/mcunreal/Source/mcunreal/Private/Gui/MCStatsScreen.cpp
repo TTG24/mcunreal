@@ -1,4 +1,5 @@
 #include "Gui/MCStatsScreen.h"
+#include "Net/MCMods.h"
 #include "Entity/MCEntityTypeIds.generated.h"
 #include "Generated/MCItemIcons.generated.h"
 #include "Gui/MCGuiDraw.h"
@@ -20,7 +21,7 @@ void FMCStatsScreen::Open() { const FMCStats Had = Stats; *this = FMCStatsScreen
 void FMCStatsScreen::StatsUpdated()
 {
 	if (!bLoading) return; bLoading = false; TArray<TPair<FString, int32>> Named; for (int32 I = 0; I < FMCStats::General().Num(); ++I) Named.Emplace(MCLang(*(TEXT("stat.minecraft.") + FMCStats::General()[I])), I); Named.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; }); GeneralRows.Reset(); for (const auto& N : Named) GeneralRows.Add(N.Value);
-	ItemRows.Reset(); for (int32 I = 0; I < (int32)MCItemIcons::GItemCount; ++I) for (int32 C = 0; C < Columns; ++C) if (Value(C, I) > 0) { ItemRows.Add(I); break; } MobRows.Reset(); for (int32 I = 0; I < (int32)MCEntityTypes::GEntityTypeIdCount; ++I) if (Stats.Get(Killed, I) > 0 || Stats.Get(KilledBy, I) > 0) MobRows.Add(I);
+	ItemRows.Reset(); for (int32 I = 0; I < MCItem_Count(); ++I) for (int32 C = 0; C < Columns; ++C) if (Value(C, I) > 0) { ItemRows.Add(I); break; } MobRows.Reset(); for (int32 I = 0; I < (int32)MCEntityTypes::GEntityTypeIdCount; ++I) if (Stats.Get(Killed, I) > 0 || Stats.Get(KilledBy, I) > 0) MobRows.Add(I);
 }
 void FMCStatsScreen::Sort(int32 C) // down, up, then as it was
 {

@@ -47,45 +47,45 @@ bool FMCHud::ScreenOpen() const { return GMCChatOpen || Book.bOpen || Sign.bOpen
 // ---- packets ----
 bool FMCHud::Packet(UMCConnection& C, uint8 Id, FMCReader& R)
 {
-	using namespace MC264; enum : uint8 { OpenBook = 0x3C, OpenSign = 0x3E, SelectAdvancements = 0x58, UpdateAdvancements = 0x86 }; if (MCChat_Packet(*this, C, Id, R)) return true; auto Text = [](const FNbtTag& T) { return MCHud_Text(T); }; auto Said = [&R] { FNbtTag T; FMCNbt_ReadTag(R, T, true); return MCHud_Text(T); };
+	namespace From = MCWire::In; if (MCChat_Packet(*this, C, Id, R)) return true; auto Text = [](const FNbtTag& T) { return MCHud_Text(T); }; auto Said = [&R] { FNbtTag T; FMCNbt_ReadTag(R, T, true); return MCHud_Text(T); };
 	switch (Id)
 	{
-	case PLAY_CB_BOSS_EVENT: Boss.Read(R, NowMs(), Text); break;
-	case PLAY_CB_COOLDOWN: Cooldowns.Read(R); break;
-	case PLAY_CB_COMMAND_SUGGESTIONS: Chat.Suggestions(R); break;
-	case PLAY_CB_WAYPOINT: Ways.Read(R); break;
+	case From::BossBar: Boss.Read(R, NowMs(), Text); break;
+	case From::Cooldown: Cooldowns.Read(R); break;
+	case From::Suggestions: Chat.Suggestions(R); break;
+	case From::Waypoint: Ways.Read(R); break;
 
-	case PLAY_CB_INITIALIZE_BORDER: Border.ReadInitialize(R); break;
-	case PLAY_CB_SET_BORDER_CENTER: Border.ReadCenter(R); break;
-	case PLAY_CB_SET_BORDER_LERP_SIZE: Border.ReadLerpSize(R); break;
-	case PLAY_CB_SET_BORDER_SIZE: Border.ReadSize(R); break;
-	case PLAY_CB_SET_BORDER_WARNING_DELAY: Border.ReadWarningDelay(R); break;
-	case PLAY_CB_SET_BORDER_WARNING_DISTANCE: Border.ReadWarningDistance(R); break;
+	case From::Border: Border.ReadInitialize(R); break;
+	case From::BorderCenter: Border.ReadCenter(R); break;
+	case From::BorderMove: Border.ReadLerpSize(R); break;
+	case From::BorderSize: Border.ReadSize(R); break;
+	case From::BorderWarnTime: Border.ReadWarningDelay(R); break;
+	case From::BorderWarnFar: Border.ReadWarningDistance(R); break;
 
-	case PLAY_CB_PLAYER_INFO_UPDATE: Tab.ReadUpdate(R, Text); break;
-	case PLAY_CB_PLAYER_INFO_REMOVE: Tab.ReadRemove(R); break;
-	case PLAY_CB_TAB_LIST: Tab.ReadHeaderFooter(R, Text); break;
-	case PLAY_CB_SET_OBJECTIVE: Score.ReadObjective(R, Text); break;
-	case PLAY_CB_SET_DISPLAY_OBJECTIVE: Score.ReadDisplay(R); break;
-	case PLAY_CB_SET_SCORE: Score.ReadScore(R, Text); break;
-	case PLAY_CB_RESET_SCORE: Score.ReadResetScore(R); break;
-	case PLAY_CB_SET_PLAYER_TEAM: Score.ReadTeam(R, Text); break;
+	case From::TabUpdate: Tab.ReadUpdate(R, Text); break;
+	case From::TabRemove: Tab.ReadRemove(R); break;
+	case From::TabTexts: Tab.ReadHeaderFooter(R, Text); break;
+	case From::ScoreGoal: Score.ReadObjective(R, Text); break;
+	case From::ScoreShow: Score.ReadDisplay(R); break;
+	case From::Score: Score.ReadScore(R, Text); break;
+	case From::ScoreReset: Score.ReadResetScore(R); break;
+	case From::Team: Score.ReadTeam(R, Text); break;
 
-	case PLAY_CB_CLEAR_TITLES: Titles.Clear(R.ReadBool()); break;
-	case PLAY_CB_SET_TITLE_TEXT: Titles.SetTitle(Said()); break;
-	case PLAY_CB_SET_SUBTITLE_TEXT: Titles.SetSubtitle(Said()); break;
-	case PLAY_CB_SET_ACTION_BAR_TEXT: Titles.SetActionBar(Said(), false); break;
-	case PLAY_CB_SET_TITLES_ANIMATION: { const int32 In = R.ReadInt(), Stay = R.ReadInt(); Titles.SetTimes(In, Stay, R.ReadInt()); break; }
+	case From::TitleClear: Titles.Clear(R.ReadBool()); break;
+	case From::Title: Titles.SetTitle(Said()); break;
+	case From::Subtitle: Titles.SetSubtitle(Said()); break;
+	case From::ActionBar: Titles.SetActionBar(Said(), false); break;
+	case From::TitleTimes: { const int32 In = R.ReadInt(), Stay = R.ReadInt(); Titles.SetTimes(In, Stay, R.ReadInt()); break; }
 
-	case OpenBook: Book.Read(R.ReadVarInt()); break;
-	case OpenSign: { FIntVector At; FMCReader::UnpackBlockPos(R.ReadLong(), At.X, At.Y, At.Z); Book.Drop(); Sign.Open(C, At, R.ReadVarInt() != 0); break; }
-	case SelectAdvancements: { const FString Root = R.ReadBool() ? R.ReadUtf() : FString(); AdvScreen.Selected = AdvScreen.Tabs.IndexOfByPredicate([&Root](const FMCAdvTab& T) { return T.Root == Root; }); break; }
-	case UpdateAdvancements:
+	case From::BookOpen: Book.Read(R.ReadVarInt()); break;
+	case From::SignOpen: { FIntVector At; FMCReader::UnpackBlockPos(R.ReadLong(), At.X, At.Y, At.Z); Book.Drop(); Sign.Open(C, At, R.ReadVarInt() != 0); break; }
+	case From::AdvancementTab: { const FString Root = R.ReadBool() ? R.ReadUtf() : FString(); AdvScreen.Selected = AdvScreen.Tabs.IndexOfByPredicate([&Root](const FMCAdvTab& T) { return T.Root == Root; }); break; }
+	case From::Advancements:
 		Advancements.Read(R, Text, [&C](FMCReader& In, int32& ItemId) { ItemId = In.ReadVarInt(); In.ReadVarInt(); FMCEquipItem Rest; return MC_ReadItemPatch(In, &C.Registries, &Rest); });
 		for (const FString& New : Advancements.NewToasts) if (const FMCAdvancements::FEntry* E = Advancements.All.Find(New)) { FMCToast T; T.Kind = FMCToast::EKind::Advancement; T.Title = E->Title; T.ItemId = E->IconItem; T.FrameType = E->Type; Toasts.Add(T); } Advancements.NewToasts.Reset(); Tabs(); break;
 
-	case PLAY_CB_SET_ENTITY_LINK: { const int32 Who = R.ReadInt(), Holder = R.ReadInt(); if (Holder) Leash.Add(Who, Holder); else Leash.Remove(Who); if (FMCEntityRecord* E = C.EntityStore.Find(Who)) E->LeashHolder = Holder; break; }
-	case PLAY_CB_SET_PASSENGERS:
+	case From::EntityLeash: { const int32 Who = R.ReadInt(), Holder = R.ReadInt(); if (Holder) Leash.Add(Who, Holder); else Leash.Remove(Who); if (FMCEntityRecord* E = C.EntityStore.Find(Who)) E->LeashHolder = Holder; break; }
+	case From::Riders:
 	{
 		const int32 On = R.ReadVarInt(); TArray<int32> Now; for (int32 N = R.ReadVarInt(); N > 0 && R.Remaining() > 0; --N) Now.Add(R.ReadVarInt()); auto Body = [&C](int32 Eid) { return Eid == C.JoinGamePlayerId ? &C.Self : C.EntityStore.Find(Eid); };
 		if (FMCEntityRecord* E = C.EntityStore.Find(On)) { for (const int32 Old : E->Passengers) if (FMCEntityRecord* B = Body(Old); B && B->Vehicle == On) B->Vehicle = 0; for (const int32 New : Now) if (FMCEntityRecord* B = Body(New)) B->Vehicle = On; E->Passengers = Now; }
@@ -149,7 +149,7 @@ void FMCHud::Tick(UMCConnection& C, UMCWorldManager* World)
 	using EKind = FMCGameScreens::EKind; Chat.Conn = GMCGameScreens.Conn = GMCGameScreens.InBed.Conn = &C; GMCSignedChat.Tick(C); MCSkin_Tick(); SavingO = Saving; Saving += 0.2f * ((MCOwnServer::Saving() ? 1 : 0) - Saving);
 	if (bSleeping && GMCGameScreens.Kind == EKind::None && !GMCChatOpen) { Chat.Open(FString()); GMCGameScreens.Open(EKind::InBed); } else if (!bSleeping && GMCGameScreens.Kind == EKind::InBed) { FString Written; const bool bGoesOn = GMCGameScreens.InBed.PlayerWokeUp(Written); GMCGameScreens.Close(); if (bGoesOn) MCMenu_OpenChat(Written); }
 	if (!bPaused) { DamageCooldown = FMath::Max(0, DamageCooldown - 1); HurtTime = FMath::Max(0, HurtTime - 1); } for (int32& P : Pop) P = FMath::Max(0, P - 1); SleepTimer = bSleeping ? FMath::Min(SleepTimer + 1, 100) : SleepTimer > 0 && SleepTimer < 109 ? SleepTimer + 1 : 0; DeathTime = GMCPlayer.bDead ? DeathTime + 1 : 0;
-	PortalTick(C); Cooldowns.Tick(); if (GMC264TickRateManager.RunsNormally()) Border.Tick(); MCLang_TickEffects(); Titles.Tick(); MCHudTick20Hz(DamageCooldown > 0); Chat.Tick(); if (World) LightTick(*World);
+	PortalTick(C); Cooldowns.Tick(); if (GMCPace.RunsNormally()) Border.Tick(); MCLang_TickEffects(); Titles.Tick(); MCHudTick20Hz(DamageCooldown > 0); Chat.Tick(); if (World) LightTick(*World);
 	const int32 Slot = 36 + FMath::Clamp(GMCHudState.SelectedSlot, 0, 8); const FMCHudState::FSlot& S = GMCHudState.Inventory[Slot]; if (const int32 Id = S.Count > 0 ? S.ItemId : -1; Id != LastItemId || S.CustomName != LastItemName) { LastItemId = Id; LastItemName = S.CustomName; Titles.ShowItemName(ItemName(Slot)); }
 	if (const FMCEntityRecord* On = C.EntityStore.Find(Vehicle); On && On->IsLiving()) { constexpr int32 MaxHealthAttribute = 23; float& Most = MaxHealthOf.FindOrAdd(Vehicle); const double* Said = On->Attr.Find(MaxHealthAttribute); Most = Said ? (float)*Said : FMath::Max(Most, On->Health()); }
 }
@@ -173,7 +173,7 @@ void FMCHud::Around(FMCOverlayInput& In, const UMCConnection& C, const FMCEntity
 	{
 		if (MCItemModels::NameOf(Head.ItemId).EndsWith(TEXT("carved_pumpkin"))) In.CameraOverlayPath = TEXT("misc/pumpkinblur"); if (const FMCPackComps* Own = Head.Ext.Pack.Get(); Own && (Own->bEquip || Own->Gone.Contains(TEXT("equippable")))) { FString Path = Own->EquipSlot == 4 ? Own->Overlay : FString(); int32 At; if (Path.FindChar(':', At)) Path = Path.Mid(At + 1); Path.RemoveFromStart(TEXT("textures/")); Path.RemoveFromEnd(TEXT(".png")); In.CameraOverlayPath = Path; }
 	}
-	In.TicksFrozen = Frozen; In.PercentFrozen = FMath::Min(Frozen, 140) / 140.0f; MCUltraFx_Frozen(In.PercentFrozen); In.PartialTicks = Partial; In.OPortalEffectIntensity = PortalO; In.PortalEffectIntensity = Portal; In.NauseaIntensity = FMath::Lerp(NauseaO, Nausea, Partial); In.ScreenEffectScale = (float)Opt(TEXT("screenEffectScale")); In.SleepTimer = SleepTimer; In.bAvatarIsSleeping = GMCPlayer.bSleeping; In.bIsSpectator = C.JoinGameGameType == MC264::GT_SPECTATOR;
+	In.TicksFrozen = Frozen; In.PercentFrozen = FMath::Min(Frozen, 140) / 140.0f; MCUltraFx_Frozen(In.PercentFrozen); In.PartialTicks = Partial; In.OPortalEffectIntensity = PortalO; In.PortalEffectIntensity = Portal; In.NauseaIntensity = FMath::Lerp(NauseaO, Nausea, Partial); In.ScreenEffectScale = (float)Opt(TEXT("screenEffectScale")); In.SleepTimer = SleepTimer; In.bAvatarIsSleeping = GMCPlayer.bSleeping; In.bIsSpectator = C.JoinGameGameType == MCWire::Spectator;
 	if (Rides) { In.bHasVehicle = In.bVehicleShowHealth = true; In.VehicleMaxHealth = MaxHealthOf.FindRef(Vehicle); In.VehicleHealth = Rides->Health(); } In.bOnFire = bBurning; In.FireUv = Whole; In.FireFrame = (int32)(FMCEnvironment::Get().GetGameTime() % 100000); if (GMCPlayer.bEyeInWater) { In.bHasWaterOverlay = true; In.WaterShift = FVector2D(-GMCPlayer.YRot, GMCPlayer.XRot) / 64; In.WaterColor = MCArgbColorFromFloat(0.1f, Brightness, Brightness, Brightness); }
 }
 static void FindCover(FMCOverlayInput& In, const UMCConnection& C, int32 W, int32 H, float Partial) // the piece of glass in front of the eyes that the camera looks through
@@ -189,7 +189,7 @@ static bool OpensSomething(const UMCConnection& C) // a spectator sees the cross
 }
 void FMCHud::OverGame(FMCGuiList& L, int32 W, int32 H, UMCConnection& C, const FMCOverlayInput& In, double HudFov, float Partial, bool bRides)
 {
-	const int32 Mode = C.JoinGameGameType; const bool bLives = Mode == MC264::GT_SURVIVAL || Mode == MC264::GT_ADVENTURE; const bool bWatches = Mode == MC264::GT_SPECTATOR, bBar = !bHidden && !bWatches, bCross = !bHidden && GMCameraType == 0 && (!bWatches || OpensSomething(C)); MCOverlays_CameraOverlays(L, W, H, In); GMCDebug3DCrosshair = GMCDebugEntries.IsEnabledByStatus(TEXT("3d_crosshair")); if (bCross) Crosshair(L, W, H); if (GMCDebug3DCrosshair && GMCameraType == 0) Axes(L, W, H, HudFov);
+	const int32 Mode = C.JoinGameGameType; const bool bLives = Mode == MCWire::Survival || Mode == MCWire::Adventure; const bool bWatches = Mode == MCWire::Spectator, bBar = !bHidden && !bWatches, bCross = !bHidden && GMCameraType == 0 && (!bWatches || OpensSomething(C)); MCOverlays_CameraOverlays(L, W, H, In); GMCDebug3DCrosshair = GMCDebugEntries.IsEnabledByStatus(TEXT("3d_crosshair")); if (bCross) Crosshair(L, W, H); if (GMCDebug3DCrosshair && GMCameraType == 0) Axes(L, W, H, HudFov);
 	if (bLives) { const int32 Mount = MCGetVehicleMaxHearts(bRides, In.VehicleMaxHealth); Hearts(L, W, H); if (!Mount) Food(L, W, H); Bubbles(L, W, H, Mount); } MCOverlays_VehicleHealth(L, W, H, In);
 
 	const FVector Feet = FMath::Lerp(GMCPlayer.PrevPos, GMCPlayer.Pos, (double)Partial), Eye = GMCPlayer.CameraPos(Partial); FMCContextInput X; X.bHasExperience = bLives; X.XpProgress = GMCHudState.XpProgress; X.XpLevel = GMCHudState.XpLevel; X.XpDisplayStartTick = XpStart; X.TickCount = GMCHudState.TickCount; X.bRidingJumpable = GMCOwnRideHud.bJumpable; X.JumpRidingScale = GMCOwnRideHud.JumpScale; X.JumpCooldown = GMCOwnRideHud.Cooldown;
@@ -201,8 +201,8 @@ void FMCHud::OverGame(FMCGuiList& L, int32 W, int32 H, UMCConnection& C, const F
 }
 void FMCHud::Notices(FMCGuiList& L, int32 W, int32 H, UMCConnection& C, float Partial) // the scoreboard, titles, the chat and the list of players
 {
-	const bool bLives = C.JoinGameGameType == MC264::GT_SURVIVAL || C.JoinGameGameType == MC264::GT_ADVENTURE; Score.DrawSidebar(L, W, H, C.GetUsername()); { TGuardValue<int32> NameIsDrawn(Titles.ToolHighlightTimer, 0); Titles.Draw(L, W, H, Partial, bLives); } if (!GMCChatOpen && GMCGameScreens.Kind != FMCGameScreens::EKind::InBed) Chat.Draw(L, W, H, false);
-	auto Team = [this](const FString& N) { const FMCPlayerTeam* T = Score.TeamOf(N); return T ? T->Name : FString(); }; auto Named = [this](const FMCTabList::FEntry& E) { FMCRichText T = E.bHasDisplay ? E.Display : Score.NameWithTeam(E.Name, MCPlainText(E.Name)); if (E.GameMode == MC264::GT_SPECTATOR) for (FMCTextRun& R : T) R.bItalic = true; return T; };
+	const bool bLives = C.JoinGameGameType == MCWire::Survival || C.JoinGameGameType == MCWire::Adventure; Score.DrawSidebar(L, W, H, C.GetUsername()); { TGuardValue<int32> NameIsDrawn(Titles.ToolHighlightTimer, 0); Titles.Draw(L, W, H, Partial, bLives); } if (!GMCChatOpen && GMCGameScreens.Kind != FMCGameScreens::EKind::InBed) Chat.Draw(L, W, H, false);
+	auto Team = [this](const FString& N) { const FMCPlayerTeam* T = Score.TeamOf(N); return T ? T->Name : FString(); }; auto Named = [this](const FMCTabList::FEntry& E) { FMCRichText T = E.bHasDisplay ? E.Display : Score.NameWithTeam(E.Name, MCPlainText(E.Name)); if (E.GameMode == MCWire::Spectator) for (FMCTextRun& R : T) R.bItalic = true; return T; };
 	const FString* List = Score.DisplayObjectives.Find(0); int32 Players = 0; for (const FMCTabList::FEntry& E : Tab.Entries) Players += E.bListed; const bool bAlone = GMCServerPacks.ServerKey == MCOwnWorldKey() && Players <= 1 && !List; Tab.SetVisible(bTab && !bAlone, Team, Named); if (Tab.bVisible) Tab.Draw(L, W, H, bOnline, Score, List, GMCHudState.TickCount, Team, Named);
 }
 void FMCHud::Pages(FMCGuiList& L, int32 W, int32 H)

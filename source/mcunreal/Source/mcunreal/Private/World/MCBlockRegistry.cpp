@@ -1,68 +1,37 @@
-#include "MCBlockRegistry.h"
+#include "World/MCBlockRegistry.h"
 #include "MCUnreal.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Net/MCMods.h"
 
 UMCBlockRegistry GMCBlockRegistry;
 
-bool UMCBlockRegistry::LoadDump(const FString& Path)
+bool UMCBlockRegistry::LoadDump(const FString& Path) // a line for every state: its number, the number of its block, the name, and "Block{name}[key=value,...]"
 {
-	TArray<FString> Lines;
-	if (!FFileHelper::LoadFileToStringArray(Lines, *Path))
-	{
-		UE_LOG(LogMCUnreal, Error, TEXT("MCBlockRegistry: cannot read %s"), *Path);
-		return false;
-	}
-
-	States.SetNum(Lines.Num());
+	TArray<FString> Lines; if (!FFileHelper::LoadFileToStringArray(Lines, *Path)) { UE_LOG(LogMCUnreal, Error, TEXT("BLOCKS: cannot read %s"), *Path); return false; } States.SetNum(Lines.Num());
 	for (const FString& Line : Lines)
 	{
-		TArray<FString> Parts;
-		Line.ParseIntoArray(Parts, TEXT("\t"), true);
-		if (Parts.Num() < 3) continue;
-		const int32 StateId = FCString::Atoi(*Parts[0]);
-		if (!States.IsValidIndex(StateId)) continue;
-
-		FMCBlockState& S = States[StateId];
-		FString Name = Parts[2];
-		if (Name.StartsWith(TEXT("minecraft:"))) Name = Name.RightChop(10);
-		S.Name = Name;
-
-		// Properties from "Block{minecraft:name}[a=b,c=d]"
-		if (Parts.Num() >= 4)
-		{
-			const int32 Open = Parts[3].Find(TEXT("["));
-			const int32 Close = Parts[3].Len() - 1;
-			if (Open != INDEX_NONE && Close > Open)
-			{
-				const FString PropsStr = Parts[3].Mid(Open + 1, Close - Open - 1);
-				TArray<FString> KVs;
-				PropsStr.ParseIntoArray(KVs, TEXT(","), true);
-				for (const FString& KV : KVs)
-				{
-					const int32 Eq = KV.Find(TEXT("="));
-					if (Eq > 0) S.Props.Add(KV.Left(Eq), KV.Mid(Eq + 1));
-				}
-			}
-		}
+		TArray<FString> P; Line.ParseIntoArray(P, TEXT("\t")); const int32 Id = P.Num() > 2 ? FCString::Atoi(*P[0]) : -1; if (!States.IsValidIndex(Id)) continue; FMCBlockState& S = States[Id]; S.Name = P[2]; S.Name.RemoveFromStart(TEXT("minecraft:")); S.BlockIdx = (uint16)FCString::Atoi(*P[1]);
+		int32 Open; if (P.Num() < 4 || !P[3].FindChar('[', Open)) continue; TArray<FString> Pairs; P[3].Mid(Open + 1, P[3].Len() - Open - 2).ParseIntoArray(Pairs, TEXT(",")); for (const FString& One : Pairs) { FString K, V; if (One.Split(TEXT("="), &K, &V)) S.Props.Add(K, V); }
 	}
-	UE_LOG(LogMCUnreal, Log, TEXT("MCBlockRegistry: loaded %d block states from dump"), States.Num());
-	return true;
+	UE_LOG(LogMCUnreal, Log, TEXT("BLOCKS: %d states"), States.Num()); return true;
 }
-
 void UMCBlockRegistry::LoadFacts()
 {
-	using namespace GMCBlockModels; using namespace GMCAtlas; const int32 N = GCBNumStates;
-	if (States.Num() < N) States.SetNum(N);
-	for (int32 i = 0; i < N; ++i) { States[i].Flags = GCBStateFlags[i]; States[i].Skip = GCBStateSkip[i]; States[i].BlockIdx = GCBStateBlock[i]; }
-	AtlasW = GAtlasWidth; AtlasH = GAtlasHeight; Tiles.SetNum(GAtlasNumTextures);
-	for (int32 i = 0; i < (int32)GAtlasNumTextures; ++i) { const auto& R = GAtlasRects[i]; Tiles[i] = { FString(UTF8_TO_TCHAR(GCBTextureNames[i])), (uint16)R.X, (uint16)R.Y, (uint16)R.W, (uint16)R.H }; }
-	bLoaded = true;
+	namespace B = GMCBlockModels; namespace A = GMCAtlas; const int32 N = B::GCBNumStates; if (States.Num() < N) States.SetNum(N); for (int32 I = 0; I < N; ++I) { FMCBlockState& S = States[I]; S.Flags = B::GCBStateFlags[I]; S.Skip = B::GCBStateSkip[I]; if (S.Name.IsEmpty()) S.BlockIdx = B::GCBStateBlock[I]; } // the numbers of the blocks are those of the server, when the list of states was there
+	for (int32 I = 0; I < Mods().Num() && States.IsValidIndex(ModsFrom() + I); ++I) { FMCBlockState& S = States[ModsFrom() + I]; S.Flags = Mods()[I].Kind; S.Skip = Mods()[I].Leaves; } AtlasW = A::GAtlasWidth; AtlasH = A::GAtlasHeight; Tiles.Reset(); for (int32 I = 0; I < (int32)A::GAtlasNumTextures; ++I) { const auto& R = A::GAtlasRects[I]; Tiles.Add({ FString(UTF8_TO_TCHAR(B::GCBTextureNames[I])), (uint16)R.X, (uint16)R.Y, (uint16)R.W, (uint16)R.H }); } bLoaded = true;
 }
-
-bool UMCBlockRegistry::Load(const FString& DataDir)
+static TPair<int32, TArray<FMCModState>>& ModStates()
 {
-	const FString Own = FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/blockstatedump.tsv"); // a player's computer: made there by the setup of the launcher
-	const bool bDump = LoadDump(FPaths::FileExists(Own) ? Own : FPaths::Combine(DataDir, TEXT("blockstatedump.tsv")));
-	LoadFacts(); return bDump;
+	static TPair<int32, TArray<FMCModState>> All = []
+	{
+		TPair<int32, TArray<FMCModState>> M; M.Key = MAX_int32; TArray<uint8> B; const FString Path = MCMods_Table(TEXT("mcmodstates.bin")); if (!MCMods().Any() || !FPaths::FileExists(Path) || !FFileHelper::LoadFileToArray(B, *Path) || B.Num() < 12 || FMemory::Memcmp(B.GetData(), "MCX1", 4)) return M; int64 At = 4; auto Get = [&](auto&... V) { ((At + (int64)sizeof(V) <= B.Num() ? (FMemory::Memcpy(&V, &B[At], sizeof(V)), At += sizeof(V)) : (At = B.Num())), ...); };
+		int32 N = 0; Get(M.Key, N); N = FMath::Clamp(N, 0, B.Num() / 17); if (M.Key + (int64)N > MAX_uint16) { UE_LOG(LogMCUnreal, Error, TEXT("MODS: %d states are more than 65,535"), M.Key + N); N = FMath::Max(0, MAX_uint16 - M.Key); } M.Value.SetNum(N); for (FMCModState& S : M.Value) Get(S.Flags, S.Light, S.Shade, S.Sides, S.Shifts, S.Skip, S.Connect, S.Block, S.Fluid, S.Amount, S.Falling, S.Kind, S.Leaves); return M;
+	}(); return All;
+}
+const TArray<FMCModState>& UMCBlockRegistry::Mods() { return ModStates().Value; }
+int32 UMCBlockRegistry::ModsFrom() { return ModStates().Key; }
+bool UMCBlockRegistry::Load(const FString& DataDir) // the list lies beside the other tables on a player's computer, where the launcher has made it
+{
+	const FString Own = MCMods_Table(TEXT("blockstatedump.tsv")); const bool bOk = LoadDump(FPaths::FileExists(Own) ? Own : DataDir / TEXT("blockstatedump.tsv")); LoadFacts(); return bOk;
 }

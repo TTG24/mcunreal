@@ -1,5 +1,5 @@
-// MCRegistryData.h: what a server's data packs say about the entries of the synced registries (enchantments, paintings, mob variants, songs ...; RegistryDataLoader.SYNCHRONIZED_REGISTRIES).
-// An entry comes with its data only when it is not from a pack that both sides know (MCConnection.cpp EchoKnownPacks); without data the built-in tables of this client hold, which are the core pack.
+
+// An entry comes with its data only when it is not from a pack that both sides know without data the built-in tables of this client hold, which are the core pack.
 // Every place with such a table asks here first. Game thread only.
 #pragma once
 
@@ -27,9 +27,9 @@ FString MCReg_Sound(const FNbtTag* T, const TCHAR* Path);                   // a
 float MCReg_Level(const FNbtTag* Value, int32 Level);
 float MCReg_ValueEffect(const FNbtTag* Effect, int32 Level, float In);
 
-FString MCReg_EntityTexture(const FString& Asset);                          // ClientAsset.ResourceTexture "ns:entity/pig/x" -> the name below Textures/mob that MCMob_Material takes; other places with a leading @ (MCPackWorldTexture)
+FString MCReg_EntityTexture(const FString& Asset);                          // other places with a leading @ (MCPackWorldTexture)
 bool MCReg_HasTexture(const FString& MobTexture);                           // it is in the game's own files or in a pack
 FString MCReg_PatternKey(const FString& Pattern);
 FMCRichText MCReg_EnchantName(int32 NetId, int32 Level);
-int32 MCReg_EnchantMax(const FString& Name);                                // getMaxLevel; 0: unknown
+int32 MCReg_EnchantMax(const FString& Name);
 FString MCReg_PatternTexture(const FString& Pattern, const TCHAR* Kind);

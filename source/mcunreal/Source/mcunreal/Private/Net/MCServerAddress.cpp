@@ -6,62 +6,18 @@
 #include "Windows/HideWindowsPlatformTypes.h"
 #pragma comment(lib, "dnsapi.lib")
 
-static bool ParseHostPort(const FString& S, FString& Host, int32& Port)
+static constexpr uint16 Usual = 25565;
+static bool Split(const FString& S, FString& Host, FString& Port) // [1:2::3]:4, name:4, name; one with several colons is a whole number address
 {
-	Port = -1; FString PortStr; if (S.IsEmpty()) return false;
-	if (S[0] == TEXT('['))
-	{
-		int32 Close = INDEX_NONE, In = INDEX_NONE; S.FindLastChar(TEXT(']'), Close); S.FindChar(TEXT(':'), In);
-		if (In == INDEX_NONE || Close < In) return false; // a bracketed host must hold a colon
-		Host = S.Mid(1, Close - 1); PortStr = S.Mid(Close + 1);
-		if (!PortStr.IsEmpty()) { if (PortStr[0] != TEXT(':')) return false; PortStr.RightChopInline(1); }
-	}
-	else
-	{
-		int32 First = INDEX_NONE, Last = INDEX_NONE; S.FindChar(TEXT(':'), First); S.FindLastChar(TEXT(':'), Last);
-		if (First == INDEX_NONE || First != Last) Host = S;
-		else { Host = S.Left(First); PortStr = S.Mid(First + 1); }
-	}
-	if (PortStr.Len() > 18) return false;
-	if (!PortStr.IsEmpty())
-	{
-		int64 P = 0; for (TCHAR C : PortStr) { if (C < TEXT('0') || C > TEXT('9')) return false; P = P * 10 + (C - TEXT('0')); }
-		if (P > 65535) return false; Port = (int32)P;
-	}
-	if (Host != TEXT(".")) // IDN.toASCII (SA:29-35): an empty label (not the last) or one above 63 characters is no host
-	{
-		TArray<FString> L; Host.ParseIntoArray(L, TEXT("."), false);
-		for (int32 i = 0; i < L.Num(); ++i) if (L[i].Len() > 63 || (L[i].IsEmpty() && i < L.Num() - 1)) return false;
-	}
-	return !Host.IsEmpty();
+	if (S.StartsWith(TEXT("["))) { FString In; if (!S.Mid(1).Split(TEXT("]"), &Host, &In, ESearchCase::CaseSensitive, ESearchDir::FromEnd) || !Host.Contains(TEXT(":"))) return false; Port = In; return In.IsEmpty() || Port.RemoveFromStart(TEXT(":")); } int32 A, B; if (S.FindChar(':', A) && S.FindLastChar(':', B) && A == B) { Host = S.Left(A); Port = S.Mid(A + 1); } else Host = S; return true;
 }
-
+static bool CanBe(const FString& Host) { TArray<FString> Parts; Host.ParseIntoArray(Parts, TEXT("."), false); for (int32 I = 0; I < Parts.Num(); ++I) if (Parts[I].Len() > 63 || (Parts[I].IsEmpty() && I < Parts.Num() - 1)) return Host == TEXT("."); return !Host.IsEmpty(); }
 bool MCServerAddress_Parse(const FString& Input, FString& Host, uint16& Port)
 {
-	FString S = Input; int32 At = INDEX_NONE;
-	if (S.FindLastChar(TEXT('?'), At)) S.LeftInline(At);      // the query (SA:60-64)
-	if (S.FindChar(TEXT('@'), At)) S.RightChopInline(At + 1); // the user (SA:66-70)
-	int32 P = -1; const bool bOk = ParseHostPort(S, Host, P);
-	if (!bOk) Host = TEXT("server.invalid");
-	Port = bOk && P >= 0 ? (uint16)P : 25565; return bOk;
+	FString S = Input, Number; int32 At; if (S.FindLastChar('?', At)) S.LeftInline(At); if (S.FindChar('@', At)) S.RightChopInline(At + 1); Host.Reset(); Port = Usual; bool bGood = Split(S, Host, Number) && CanBe(Host) && Number.Len() <= 18; for (const TCHAR C : Number) bGood &= C >= '0' && C <= '9'; const int64 N = bGood ? FCString::Atoi64(*Number) : 0; bGood &= N <= MAX_uint16; if (!bGood) Host = TEXT("server.invalid"); else if (!Number.IsEmpty()) Port = (uint16)N; return bGood;
 }
-
-static bool ResolveIPv4(const FString& Host, FString& OutIp)
+bool MCServerAddress_Resolve(const FString& Host, uint16 Port, FString& Ip, uint16& OutPort)
 {
-	addrinfoW Hints = {}; Hints.ai_family = AF_INET; Hints.ai_socktype = SOCK_STREAM; addrinfoW* Res = nullptr;
-	if (GetAddrInfoW(*Host, nullptr, &Hints, &Res) != 0 || !Res) return false;
-	WCHAR Buf[64] = {}; InetNtopW(AF_INET, &((sockaddr_in*)Res->ai_addr)->sin_addr, Buf, 64); FreeAddrInfoW(Res); OutIp = Buf; return !OutIp.IsEmpty();
-}
-
-bool MCServerAddress_Resolve(const FString& Host, uint16 Port, FString& OutIp, uint16& OutPort)
-{
-	FString Target = Host; OutPort = Port; in_addr Literal;
-	if (Port == 25565 && InetPtonW(AF_INET, *Host, &Literal) != 1)
-	{
-		PDNS_RECORDW Rec = nullptr;
-		if (DnsQuery_W(*(TEXT("_minecraft._tcp.") + Host), DNS_TYPE_SRV, DNS_QUERY_STANDARD, nullptr, &Rec, nullptr) == 0)
-			for (PDNS_RECORDW R = Rec; R; R = R->pNext) if (R->wType == DNS_TYPE_SRV) { Target = R->Data.SRV.pNameTarget; OutPort = R->Data.SRV.wPort; break; }
-		if (Rec) DnsRecordListFree(Rec, DnsFreeRecordList);
-	}
-	return ResolveIPv4(Target, OutIp);
+	FString Name = Host; OutPort = Port; in_addr Number; if (Port == Usual && InetPtonW(AF_INET, *Host, &Number) != 1) { DNS_RECORDW* All = nullptr; if (!DnsQuery_W(*(TEXT("_minecraft._tcp.") + Host), DNS_TYPE_SRV, DNS_QUERY_STANDARD, nullptr, &All, nullptr)) for (const DNS_RECORDW* R = All; R; R = R->pNext) if (R->wType == DNS_TYPE_SRV) { Name = R->Data.SRV.pNameTarget; OutPort = R->Data.SRV.wPort; break; } if (All) DnsRecordListFree(All, DnsFreeRecordList); }
+	addrinfoW Want{}, *Found = nullptr; Want.ai_family = AF_INET; Want.ai_socktype = SOCK_STREAM; if (GetAddrInfoW(*Name, nullptr, &Want, &Found) || !Found) return false; WCHAR Text[INET_ADDRSTRLEN] = {}; InetNtopW(AF_INET, &((const sockaddr_in*)Found->ai_addr)->sin_addr, Text, INET_ADDRSTRLEN); FreeAddrInfoW(Found); Ip = Text; return !Ip.IsEmpty();
 }

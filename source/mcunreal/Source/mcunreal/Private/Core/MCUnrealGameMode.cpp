@@ -15,8 +15,8 @@ static TAutoConsoleVariable<FString> CVarMCDataDirGM(
 AMCUnrealGameMode::AMCUnrealGameMode()
 {
 	// MC-style: our own controller + a bare character pawn for now.
-	// Spawn position is dictated by the Minecraft server (PlayerPosition packet) after JoinGame,
-	// so we spawn the player at the origin regardless of PlayerStarts.
+	// Spawn position is dictated by the Minecraft server
+
 	PlayerControllerClass = AMCUnrealPlayerController::StaticClass();
 	DefaultPawnClass = ACharacter::StaticClass();
 }
@@ -45,7 +45,7 @@ void AMCUnrealGameMode::InitGame(const FString& MapName, const FString& Options,
 	if (!World) return;
 	if (AWorldSettings* Settings = World->GetWorldSettings()) Settings->bEnableWorldBoundsChecks = false; // the engine deletes actors below its KillZ: the pawn was gone after 4 1/2 minutes on the title page, and the next world stayed black
 
-	// Spawn player immediately — no PlayerStart required (MC worlds don't use them)
+	// (MC worlds don't use them)
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 	APawn* Pawn = World->SpawnActor<ACharacter>(DefaultPawnClass, FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);

@@ -32,7 +32,7 @@ const FMCEntityLook Looks[] = {
 #include "Entity/MCEntityLooks.generated.inl"
 };
 enum EPose { Upright, Gliding, Asleep, Swimming, Spinning, Crouching }; enum { OnBack = 1, InWater = 16, Unseen = 32, OnWings = 128 }; constexpr float Layer = 0.0015f; // how far one skin lies above the next
-float Near(float From, float To, float Most) { return To - FMath::Clamp(mcm::Mth::wrapDegrees(To - From), -Most, Most); } // From, turned until it is at most so far away from To
+float Near(float From, float To, float Most) { return To - FMath::Clamp(mcm::WrapDeg(To - From), -Most, Most); } // From, turned until it is at most so far away from To
 void Unwind(FMCSlide& S) { while (S.Now - S.Was < -180) S.Was -= 360; while (S.Now - S.Was >= 180) S.Was += 360; } // the short way round
 FMCPose Inside(const FMCPose& A, const FMCPose& B) { FMCPose P; for (int32 I = 0; I < 3; ++I) for (int32 J = 0; J < 4; ++J) P.M[I][J] = A.M[I][0] * B.M[0][J] + A.M[I][1] * B.M[1][J] + A.M[I][2] * B.M[2][J] + (J == 3 ? A.M[I][3] : 0); return P; }
 
@@ -79,7 +79,7 @@ void FMCLivingVisual::TickSwing(const FMCEntityRecord& R)
 
 void FMCLivingVisual::TickTurn(const FVector& Moved, float Yaw)
 {
-	const double Flat = Moved.X * Moved.X + Moved.Z * Moved.Z; const float Look_ = Rec.GetRenderHeadYaw(); Head.To(Look_); Body.To(Body.Now); if (Age == 1) { Head.Was = Steady = Look_; Body.Now = Body.Was = Yaw; }
+	const double Flat = Moved.X * Moved.X + Moved.Z * Moved.Z; const float Look_ = Rec.HeadYaw; Head.To(Look_); Body.To(Body.Now); if (Age == 1) { Head.Was = Steady = Look_; Body.Now = Body.Was = Yaw; }
 	if (Is(MCTrait::Stand)) { Body.Now = Body.Was = Head.Now = Head.Was = Yaw; return; } if (State && State->Holds(Rec)) { Unwind(Body); Unwind(Head); return; }
 	if (Is(MCTrait::Mob)) // it looks around first, the body follows after a while; walking it goes straight ahead
 	{
@@ -87,8 +87,8 @@ void FMCLivingVisual::TickTurn(const FVector& Moved, float Yaw)
 	}
 	else // a player: the body turns to where it goes, also backwards, and to a blow; the neck gives 50 degrees
 	{
-		float To = Body.Now; if (Flat > 0.0025) { To = (float)FMath::RadiansToDegrees(FMath::Atan2(Moved.Z, Moved.X)) - 90; const float Off = FMath::Abs(mcm::Mth::wrapDegrees(Yaw) - To); if (Off > 95 && Off < 265) To -= 180; } if (Swing.Now > 0) To = Yaw;
-		Body.Now += mcm::Mth::wrapDegrees(To - Body.Now) * 0.3f; const float Neck = mcm::Mth::wrapDegrees(Yaw - Body.Now); Body.Now += Neck - FMath::Clamp(Neck, -50.0f, 50.0f);
+		float To = Body.Now; if (Flat > 0.0025) { To = (float)FMath::RadiansToDegrees(FMath::Atan2(Moved.Z, Moved.X)) - 90; const float Off = FMath::Abs(mcm::WrapDeg(Yaw) - To); if (Off > 95 && Off < 265) To -= 180; } if (Swing.Now > 0) To = Yaw;
+		Body.Now += mcm::WrapDeg(To - Body.Now) * 0.3f; const float Neck = mcm::WrapDeg(Yaw - Body.Now); Body.Now += Neck - FMath::Clamp(Neck, -50.0f, 50.0f);
 	}
 	Unwind(Body); Unwind(Head);
 }
@@ -117,7 +117,7 @@ void FMCLivingVisual::Tick(const FMCEntityRecord& R)
 void FMCLivingVisual::Show(float Pt, mcm::RenderState& S)
 {
 	const int32 Flags = Int(MCKey::Entity::DATA_SHARED_FLAGS_ID); S.ageInTicks = Age + Pt; S.partialTicks = Pt; S.isBaby = Baby && Int(Type == TEXT("piglin") ? MCKey::Piglin::DATA_BABY_ID : MCKey::AgeableMob::DATA_BABY_ID); S.ageScale = S.isBaby ? 0.5f : 1; S.scale = Rec.Scale(); S.mainArm = 1;
-	S.bodyRot = mcm::Mth::rotLerp(Pt, Body.Was, Body.Now); S.yRot = mcm::Mth::wrapDegrees(mcm::Mth::rotLerp(Pt, Head.Was, Head.Now) - S.bodyRot); S.xRot = Tilt.At(Pt); S.isUpsideDown = MCBody_IsUpsideDown(Type, Rec); if (S.isUpsideDown) { S.xRot = -S.xRot; S.yRot = -S.yRot; }
+	S.bodyRot = mcm::MixDeg(Pt, Body.Was, Body.Now); S.yRot = mcm::WrapDeg(mcm::MixDeg(Pt, Head.Was, Head.Now) - S.bodyRot); S.xRot = Tilt.At(Pt); S.isUpsideDown = MCBody_IsUpsideDown(Type, Rec); if (S.isUpsideDown) { S.xRot = -S.xRot; S.yRot = -S.yRot; }
 	S.pose = Int(MCKey::Entity::DATA_POSE); S.isCrouching = S.pose == Crouching; S.isInvisible = (Flags & Unseen) != 0; S.isFallFlying = (Flags & OnWings) != 0; S.swimAmount = Swim.At(Pt); S.isAutoSpinAttack = (Int(MCKey::LivingEntity::DATA_LIVING_ENTITY_FLAGS) & 4) != 0; S.isFullyFrozen = Int(MCKey::Entity::DATA_TICKS_FROZEN) >= 140;
 	S.bedOrientation = MCBody_BedOrientation(Rec); if (S.bedOrientation) { const FMCBabyDims* Small = S.isBaby ? MCBabyDims_Find(Type) : nullptr; S.eyeHeight = (Small ? Small->EyeHeight : 1.62f) * S.scale; }
 	if (!Dying) { S.walkAnimationPos = Walked - Pace.Now * (S.isBaby ? 3 : 1) * (1 - Pt); S.walkAnimationSpeed = FMath::Min(Pace.At(Pt), 1.0f); } S.deathTime = Dying ? Dying + Pt : 0; S.hasRedOverlay = Dying || Hurt > 0; S.isAggressive = Is(MCTrait::Mob) && (Int(MCKey::Mob::DATA_MOB_FLAGS_ID) & 4); S.bodyItemEmpty = Rec.Equip[6].IsEmpty();
@@ -134,7 +134,7 @@ void FMCLivingVisual::EachCopy(const mcm::RenderState& S, float Pt, TFunctionRef
 void FMCLivingVisual::Emit(const mcm::RenderState& S, const FMCPose& P, FVector2D Light, FSink Draw, FMCItemMeshes& Gear)
 {
 	mcm::Model* Self = Shape(S.isBaby); if (!Self) return; const FVector2D Full(240, 240); FMCVisualCtx Now; Now.R = &Rec; Now.Type = Type; const bool bDragon = Type == TEXT("ender_dragon"), bMirror = Type == TEXT("illusioner");
-	if (Is(MCTrait::Glows) || MCFlame_IsBurning(Now)) Light.X = 240; else if (Type == TEXT("glow_squid")) Light.X = FMath::Max(Light.X, 16.0 * (int32)(15 * FMath::Clamp(1 - Int(MCKey::GlowSquid::DATA_DARK_TICKS_REMAINING) / 10.0f, 0.0f, 1.0f))); if (bMirror) if (mcm::ModelPart* Hat = Self->root->Lookup("hat")) Hat->visible = true;
+	if (Is(MCTrait::Glows) || MCFlame_IsBurning(Now)) Light.X = 240; else if (Type == TEXT("glow_squid")) Light.X = FMath::Max(Light.X, 16.0 * (int32)(15 * FMath::Clamp(1 - Int(MCKey::GlowSquid::DATA_DARK_TICKS_REMAINING) / 10.0f, 0.0f, 1.0f))); if (bMirror) if (mcm::ModelPart* Hat = Self->root->Below("hat")) Hat->visible = true;
 	const bool bFlash = Type == TEXT("creeper") && (int32)(S.swelling * 10) % 2; const uint8 Overlay = S.hasRedOverlay ? 179 : bFlash ? (uint8)(FMath::Clamp(S.swelling, 0.5f, 1.0f) * 15) : 255; FColor Tint = FColor::White; if (Type == TEXT("tropical_fish")) Tint = GMCDye[Int(MCKey::TropicalFish::DATA_ID_TYPE_VARIANT) >> 16 & 15]; else if (Type == TEXT("wolf")) { const uint8 Wet = (uint8)(S.wetShade * 255); Tint = FColor(Wet, Wet, Wet); }
 	const bool bBreaks = bDragon && S.deathTime > 0; if (S.isInvisible && !bMirror) Self->Animate(S); else if (bBreaks) Draw(*Self, DyingDragon(S.deathTime), FColor::White, false, Light, 255); else Draw(*Self, Skin(S), Tint, Type == TEXT("sulfur_cube"), Light, Overlay);
 	TArray<FLayer> Over; Layers(S, Over); for (const FLayer& L : Over) if (L.Model && (!S.isInvisible || L.bGlows)) Draw(*L.Model, L.Texture, L.Tint, L.bClear, L.bGlows ? Full : Light, Overlay); if (bDragon) Draw(*Self, TEXT("enderdragon/dragon_eyes"), FColor::White, false, Full, 255);

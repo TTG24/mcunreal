@@ -5,7 +5,7 @@
 struct FMCScrollWheel
 {
 	double X = 0.0, Y = 0.0;
-	FIntPoint Add(double ScaledX, double ScaledY) // onMouseScroll (:9-28)
+	FIntPoint Add(double ScaledX, double ScaledY)
 	{
 		if (X != 0.0 && FMath::Sign(ScaledX) != FMath::Sign(X)) X = 0.0; if (Y != 0.0 && FMath::Sign(ScaledY) != FMath::Sign(Y)) Y = 0.0;
 		X += ScaledX; Y += ScaledY; const FIntPoint N((int32)X, (int32)Y); X -= N.X; Y -= N.Y; return N;

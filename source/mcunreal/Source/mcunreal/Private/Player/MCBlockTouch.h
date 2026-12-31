@@ -7,4 +7,4 @@ class UMCConnection;
 struct FMCBlockHit;
 
 enum class EMCBlockTouch : uint8 { Pass, Consume, Success, Server }; // Consume: done without a swing; Server: the server swings the arm
-EMCBlockTouch MCBlockTouch(const UMCConnection& C, const FString& Block, const TMap<FString, FString>& Props, const FMCHudState::FSlot& Held, int32 Hand, const FMCBlockHit& Hit, bool bMayBuild, bool bItemPlaces); // bItemPlaces: a block item
+EMCBlockTouch MCBlockTouch(const UMCConnection& C, uint32 State, const FMCHudState::FSlot& Held, int32 Hand, const FMCBlockHit& Hit, bool bMayBuild, bool bItemPlaces); // bItemPlaces: a block item

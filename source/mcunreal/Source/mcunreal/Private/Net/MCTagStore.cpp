@@ -7,27 +7,12 @@ static FString AddNamespace(const FString& Name)
 	return Name.Contains(TEXT(":")) ? Name : FString(TEXT("minecraft:")) + Name;
 }
 
-void FMCTagStore::Read(FMCReader& R)
+void FMCTagStore::Read(FMCReader& R) // for each registry all its groups anew
 {
-	const int32 RegistryCount = R.ReadVarInt();
-	for (int32 i = 0; i < RegistryCount && R.Remaining() > 0; ++i)
+	++Stamp; for (int32 Left = R.ReadVarInt(); Left > 0 && R.Remaining() > 0; --Left)
 	{
-		const FString Registry = R.ReadUtf(); // ResourceKey.REGISTRY_STREAM_CODEC = Identifier "namespace:path"
-		TMap<FString, TArray<int32>>& Tags = Registries.FindOrAdd(Registry);
-		Tags.Reset(); // a packet replaces the registries it names
-
-		const int32 TagCount = R.ReadVarInt();
-		for (int32 t = 0; t < TagCount && R.Remaining() > 0; ++t)
-		{
-			const FString Tag = R.ReadUtf(); // tag Identifier
-			const int32 IdCount = R.ReadVarInt();
-			TArray<int32>& Ids = Tags.Add(Tag);
-			Ids.Reset(IdCount > 0 ? IdCount : 0);
-			for (int32 j = 0; j < IdCount && R.Remaining() > 0; ++j)
-			{
-				Ids.Add(R.ReadVarInt());
-			}
-		}
+		auto& Groups = Registries.FindOrAdd(R.ReadUtf()); Groups.Reset();
+		for (int32 More = R.ReadVarInt(); More > 0 && R.Remaining() > 0; --More) { TArray<int32>& Ids = Groups.Add(R.ReadUtf()); const int32 Num = FMath::Clamp(R.ReadVarInt(), 0, R.Remaining()); Ids.Reserve(Num); for (int32 I = 0; I < Num; ++I) Ids.Add(R.ReadVarInt()); }
 	}
 }
 

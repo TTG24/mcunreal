@@ -1,4 +1,5 @@
 #include "Player/MCHand.h"
+#include "Net/MCMods.h"
 #include "Entity/MCEntityTrails.h"
 #include "Gui/MCGuiOps.h"
 #include "Gui/MCHud.h"
@@ -30,8 +31,9 @@ const FMCItemUse& FMCItemUse::Of(int32 Id)
 {
 	static const TArray<FMCItemUse> All = []
 	{
-		TArray<FMCItemUse> A; TArray<uint8> B; if (!FFileHelper::LoadFileToArray(B, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcitemuse.bin"))) || B.Num() < 8 || FMemory::Memcmp(B.GetData(), "MCH1", 4)) { UE_LOG(LogMCUnreal, Error, TEXT("HAND: cannot load mcitemuse.bin")); return A; }
-		int32 At = 4; auto Get = [&](auto&... V) { ([&] { check(At + (int32)sizeof V <= B.Num()); FMemory::Memcpy(&V, &B[At], sizeof V); At += sizeof V; }(), ...); }; int32 N; Get(N); A.SetNum(N); for (FMCItemUse& I : A) { Get(I.Use, I.UseTicks, I.AttackSwing, I.AttackTicks, I.InteractSwing, I.InteractTicks, I.SwapScale, I.AttackSpeed, I.MinCharge, I.Flags); if (I.Flags & Kinetic) Get(I.ContactCooldown, I.Delay, I.MaxTicks[0], I.MaxTicks[1], I.MaxTicks[2], I.ForwardMovement); } return A;
+		auto Read = [](const FString& Path) { TArray<FMCItemUse> A; TArray<uint8> B; if (!FFileHelper::LoadFileToArray(B, *Path) || B.Num() < 8 || FMemory::Memcmp(B.GetData(), "MCH1", 4)) { UE_LOG(LogMCUnreal, Error, TEXT("HAND: cannot load %s"), *Path); return A; }
+		int32 At = 4; auto Get = [&](auto&... V) { ([&] { check(At + (int32)sizeof V <= B.Num()); FMemory::Memcpy(&V, &B[At], sizeof V); At += sizeof V; }(), ...); }; int32 N; Get(N); A.SetNum(N); for (FMCItemUse& I : A) { Get(I.Use, I.UseTicks, I.AttackSwing, I.AttackTicks, I.InteractSwing, I.InteractTicks, I.SwapScale, I.AttackSpeed, I.MinCharge, I.Flags); if (I.Flags & Kinetic) Get(I.ContactCooldown, I.Delay, I.MaxTicks[0], I.MaxTicks[1], I.MaxTicks[2], I.ForwardMovement); } return A; };
+		TArray<FMCItemUse> Game = Read(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcitemuse.bin")); if (MCMods_Items().Num()) { const TArray<FMCItemUse> More = Read(MCMods_Table(TEXT("mcitemuse.bin"))); for (int32 I = Game.Num(); I < More.Num(); ++I) Game.Add(More[I]); } return Game; // the server does not know how the game's own ones look, only those of mods are taken from it
 	}();
 	static const FMCItemUse Nothing; return All.IsValidIndex(Id) ? All[Id] : Nothing;
 }
@@ -80,7 +82,7 @@ bool FMCHand::Swing(int32 Hand, int32 Type, int32 Ticks)
 }
 void FMCHand::Tick(float XRot, float YRot, bool bBusy)
 {
-	const bool bRuns = GMC264TickRateManager.RunsNormally(); if (bRuns && Totem.Ticks > 0 && !--Totem.Ticks) Totem.Item = FStack(); SwungWas = Swung; if (SwingHand >= 0 && SwingLasts > 0) Swung = FMath::Min((float)SwingTicks / SwingLasts, 1.0f); if (SwingHand >= 0 && SwingTicks++ > SwingLasts) SwingHand = -1; if (SwingHand < 0) Swung = 0;
+	const bool bRuns = GMCPace.RunsNormally(); if (bRuns && Totem.Ticks > 0 && !--Totem.Ticks) Totem.Item = FStack(); SwungWas = Swung; if (SwingHand >= 0 && SwingLasts > 0) Swung = FMath::Min((float)SwingTicks / SwingLasts, 1.0f); if (SwingHand >= 0 && SwingTicks++ > SwingLasts) SwingHand = -1; if (SwingHand < 0) Swung = 0;
 	++SwapTicker; ++AttackTicker; if (const int32 Id = MCHandItem(0).ItemId; Id != LastMain) { ResetAttackStrength(); LastMain = Id; }
 	for (int32 I = 0; I < 2; ++I) // a hand with something else in it goes down, changes it there and comes up; the main hand as fast as it could strike
 	{
@@ -95,5 +97,5 @@ void FMCHand::Tick(float XRot, float YRot, bool bBusy)
 void FMCHand::FNeedle::Pull(float To, float Keeps) { Speed = (Speed + Turned(To - At) * 0.1f) * Keeps; At = Round(At + Speed); }
 float FMCHand::CompassTo(const FTarget& T) const
 {
-	const FVector Way = FVector(T.Pos) + FVector(0.5) - GMCPlayer.Pos; if (!T.bSet || T.Dim != Dim || Way.SizeSquared() < 1e-5) return Round(Lost[0].At + (int32)((uint32)LostBy * 1327217883u) / 2147483648.0f); const float Angle = (float)(FMath::Atan2(Way.Z, Way.X) / UE_DOUBLE_TWO_PI); return Round(Angle + (GMC264TickRateManager.RunsNormally() ? North.At : 0.75f - GMCPlayer.YRot / 360)); // while time stands still it does not swing
+	const FVector Way = FVector(T.Pos) + FVector(0.5) - GMCPlayer.Pos; if (!T.bSet || T.Dim != Dim || Way.SizeSquared() < 1e-5) return Round(Lost[0].At + (int32)((uint32)LostBy * 1327217883u) / 2147483648.0f); const float Angle = (float)(FMath::Atan2(Way.Z, Way.X) / UE_DOUBLE_TWO_PI); return Round(Angle + (GMCPace.RunsNormally() ? North.At : 0.75f - GMCPlayer.YRot / 360)); // while time stands still it does not swing
 }

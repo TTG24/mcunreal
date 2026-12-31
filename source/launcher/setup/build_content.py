@@ -97,7 +97,7 @@ def openal():
     if not j: raise Missing('the lwjgl-openal library')
     z = zipfile.ZipFile(j[0]); n = next(e for e in z.namelist() if e.endswith('OpenAL.dll') and 'arm64' not in e and '/x86/' not in e); os.makedirs(C + '/Native', exist_ok=True); open(C + '/Native/OpenAL.dll', 'wb').write(z.read(n))
 def own():
-    for f in ('mcownserver.jar', 'mcserverdebug.jar'): need(f'{A.own}/{f}', f + ' (part of MCUnreal itself)'); link(f'{A.own}/{f}', f'{C}/Data/{f}')
+    for f in ('mcownserver.jar', 'mcserverdebug.jar', 'mcshadow.jar'): need(f'{A.own}/{f}', f + ' (part of MCUnreal itself)'); link(f'{A.own}/{f}', f'{C}/Data/{f}')
 
 # ---- values read out of the running game classes, by the small programs in dump.jar
 def dump(main, *args):
@@ -143,7 +143,7 @@ STEPS = [ # name, words for the player, what to do, files it makes
  ('atlas', 'Drawing the blocks', py('build_atlas.py'), ['Textures/mcblocks.png']),
  ('particles', 'Mixing the particles', py('build_particles.py', facts=True), ['Data/mcparticles.txt', 'Textures/mcparticles.png']),
  ('openal', 'Preparing the sound program', openal, ['Native/OpenAL.dll']),
- ('own', 'Adding the parts of MCUnreal', own, ['Data/mcownserver.jar', 'Data/mcserverdebug.jar']),
+ ('own', 'Adding the parts of MCUnreal', own, ['Data/mcownserver.jar', 'Data/mcserverdebug.jar', 'Data/mcshadow.jar']),
  ('models', 'Building the blocks', dump('DumpModels', D + 'mcmodels.bin'), ['Data/mcmodels.bin']),
  ('itemmodels', 'Building the items', dump('DumpItems', D + 'mcitemmodels.bin'), ['Data/mcitemmodels.bin']),
  ('itemsprites', 'Drawing the items', py('build_item_sprites.py', after=['Data/mcitemmodels.bin']), ['Data/mcitemsprites.bin', 'Textures/mcitemsprites.png']),

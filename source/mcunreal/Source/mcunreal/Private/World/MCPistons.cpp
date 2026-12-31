@@ -10,6 +10,7 @@
 #include "Player/MCPhysics.h"
 #include "ProceduralMeshComponent.h"
 #include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
 #include "Render/MCLook.h"
 #include "Sound/MCSoundLoops.h"
 #include "Sound/MCSoundManager.h"

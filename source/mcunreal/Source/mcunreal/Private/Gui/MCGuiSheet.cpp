@@ -39,19 +39,19 @@ FString SpriteOf(const FString& Key) // "assets/NS/textures/gui/sprites/a/b.png"
 	FString Ns, Path; if (!Key.EndsWith(TEXT(".png")) || !Key.Mid(7).Split(TEXT("/"), &Ns, &Path)) return FString(); const bool bGame = Ns == TEXT("minecraft"); FString Name = Path.LeftChop(4);
 	if (Name.RemoveFromStart(TEXT("textures/gui/sprites/")) || (Name.StartsWith(TEXT("textures/mob_effect/")) && Name.RemoveFromStart(TEXT("textures/")))) return bGame ? Name : Ns + TEXT(":") + Name; return bGame && Game.All.Contains(Path) ? Path : FString();
 }
-struct FNew { FString Id; const FMCGPackTexture* Pic = nullptr; FMCGPackTexture Mine; const FString* Meta = nullptr; };
+struct FNew { FString Id; const FMCPackTexture* Pic = nullptr; FMCPackTexture Mine; const FString* Meta = nullptr; };
 TArray<TUniquePtr<FNew>> FromPacks()
 {
 	TArray<TUniquePtr<FNew>> Out; auto Add = [&Out](const FString& Id) -> FNew& { FNew& N = *Out.Add_GetRef(MakeUnique<FNew>()); N.Id = Id; return N; }; auto TooSoft = [](const FString& Id) { bool bSmooth = false, bClamp; if (Id.StartsWith(TEXT("textures/"))) MCGuiSheet::Look(Id, bSmooth, bClamp); if (bSmooth) Now.All.Remove(Id); return bSmooth; }; // smooth ones need a texture of their own
 	for (const auto& P : GMCServerPackTextures) if (const FString Id = SpriteOf(P.Key); !Id.IsEmpty() && P.Value.W > 0 && !TooSoft(Id)) { FNew& N = Add(Id); N.Pic = &P.Value; N.Meta = GMCServerPackMeta.Find(P.Key); }
-	for (const auto& M : GMCServerPackMeta) if (const FString Id = SpriteOf(M.Key); !Id.IsEmpty() && !GMCServerPackTextures.Contains(M.Key) && !TooSoft(Id)) { FMCGPackTexture P; if (!MCPackVanilla_Picture(M.Key, P)) continue; FNew& N = Add(Id); N.Mine = MoveTemp(P); N.Pic = &N.Mine; N.Meta = &M.Value; } // a pack that only changes how a picture is used
+	for (const auto& M : GMCServerPackMeta) if (const FString Id = SpriteOf(M.Key); !Id.IsEmpty() && !GMCServerPackTextures.Contains(M.Key) && !TooSoft(Id)) { FMCPackTexture P; if (!MCPackVanilla_Picture(M.Key, P)) continue; FNew& N = Add(Id); N.Mine = MoveTemp(P); N.Pic = &N.Mine; N.Meta = &M.Value; } // a pack that only changes how a picture is used
 	Out.Sort([](const TUniquePtr<FNew>& A, const TUniquePtr<FNew>& B) { return A->Pic->H != B->Pic->H ? A->Pic->H > B->Pic->H : A->Id < B->Id; }); return Out;
 }
 struct FShelves { int32 Wide, X = 0, Y, High = 0; bool bFits = true; FIntPoint Take(int32 W, int32 H) { if (X + W + 1 > Wide) { X = 0; Y += High + 1; High = 0; } const FIntPoint At(X, Y); X += W + 1; High = FMath::Max(High, H); bFits &= W < Wide; return At; } }; // rows under the game's own sheet, the highest pictures first
 
 // ---- files
 TMap<FString, TUniquePtr<FMCPicture>> Files, Given, Linears;
-bool Take(FMCPicture& P, const FMCGPackTexture* From) { if (!From || From->W <= 0) return false; P.W = From->W; P.H = From->H; P.Px = From->BGRA; return true; }
+bool Take(FMCPicture& P, const FMCPackTexture* From) { if (!From || From->W <= 0) return false; P.W = From->W; P.H = From->H; P.Px = From->BGRA; return true; }
 bool Take(FMCPicture& P, const FString& Png) { TArray<uint8> B; if (FFileHelper::LoadFileToArray(B, *Png, FILEREAD_Silent) && MCDecodePngToBGRA(B, P.W, P.H, P.Px)) return true; P.W = P.H = 0; return false; }
 template<typename F> FMCPicture& Cached(const FString& Key, F Fill) // Fill gives the pixels
 {
@@ -89,7 +89,7 @@ namespace MCGuiSheet
 // ------------------------------------------------------------ textures
 UTexture2D* Make(const FString& Name, const TArray<uint8>& Bgra, int32 W, int32 H, bool bLinear, bool bSmooth)
 {
-	UTexture2D* T = MCCreateTextureFromBGRA(*Name, EMCVecTexPath::A_ManualMipFill, Bgra.GetData(), W, H, false); if (!T) return nullptr; if (bLinear) T->SRGB = 0; if (bSmooth) { T->Filter = TF_Bilinear; T->AddressX = T->AddressY = TA_Clamp; } if (bLinear || bSmooth) T->UpdateResource(); MCMat::Drop(T); return T; // no material draws it: Slate does
+	UTexture2D* T = MCCreateTextureFromBGRA(*Name, Bgra.GetData(), W, H); if (!T) return nullptr; if (bLinear) T->SRGB = 0; if (bSmooth) { T->Filter = TF_Bilinear; T->AddressX = T->AddressY = TA_Clamp; } if (bLinear || bSmooth) T->UpdateResource(); MCMat::Drop(T); return T; // no material draws it: Slate does
 }
 void Send(UTexture2D* T, int32 X, int32 Y, int32 W, int32 H, const uint8* Bgra)
 {
@@ -149,7 +149,7 @@ FMCPicture& File(const FString& Path)
 	if (Path.StartsWith(TEXT("pack:"))) { FMCPicture& Icon = Cached(Path, [&Path](FMCPicture& P) { TArray<uint8> Png; return MCPack_Icon(Path.Mid(5), Png) && MCDecodePngToBGRA(Png, P.W, P.H, P.Px); }); return Icon.T ? Icon : File(TEXT("textures/misc/unknown_pack.png")); }
 	return Cached(Path, [&](FMCPicture& P)
 	{
-		FMCGPackTexture Game_; if (!Take(P, MCGMCPackTextureFind(Path)) && !Take(P, Below(TEXT("Textures/gui")) / Name + TEXT(".png")) && !(MCPackVanilla_Picture(TEXT("assets/minecraft/") + Path, Game_) && Take(P, &Game_))) return false; bool bSmooth, bClamp; Look(Path, bSmooth, bClamp);
+		FMCPackTexture Game_; if (!Take(P, MCPack_Texture(Path)) && !Take(P, Below(TEXT("Textures/gui")) / Name + TEXT(".png")) && !(MCPackVanilla_Picture(TEXT("assets/minecraft/") + Path, Game_) && Take(P, &Game_))) return false; bool bSmooth, bClamp; Look(Path, bSmooth, bClamp);
 		if (!Name.EndsWith(TEXT("vignette"))) { P.T = Make(Name, P.Px, P.W, P.H, false, bSmooth); return true; } TArray<uint8> Dark = P.Px; for (int32 I = 0; I < Dark.Num(); I += 4) { Dark[I + 3] = Dark[I + 2]; Dark[I] = Dark[I + 1] = Dark[I + 2] = 0; } P.T = Make(Name, Dark, P.W, P.H, false, bSmooth); return true; // it darkens as much as it is red
 	});
 }
@@ -157,12 +157,12 @@ FMCPicture& Skin(const FString& Id)
 {
 	FString Of = Id.Mid(Id.Find(TEXT(":")) + 1); if (!Of.Contains(TEXT("/"))) { FGuid Who; FGuid::Parse(Of, Who); Of = MCSkin_OfPlayer(Who).Body; } return Cached(TEXT("skin:") + Of, [&Of](FMCPicture& P)
 	{
-		if (MCSkin_Picture(Of, P.W, P.H, P.Px)) return true; FString Pack = Of; if (Pack.RemoveFromStart(TEXT("pk/"))) { if (const int32 I = Pack.Find(TEXT("/")); I >= 0) Pack[I] = ':'; if (MCPackItem_Picture(Pack, P.W, P.H, P.Px)) return true; } return Take(P, MCGMCPackTextureFind(TEXT("textures/entity/") + Of.Mid(4) + TEXT(".png"))) || Take(P, Below(TEXT("Textures")) / Of + TEXT(".png"));
+		if (MCSkin_Picture(Of, P.W, P.H, P.Px)) return true; FString Pack = Of; if (Pack.RemoveFromStart(TEXT("pk/"))) { if (const int32 I = Pack.Find(TEXT("/")); I >= 0) Pack[I] = ':'; if (MCPackItem_Picture(Pack, P.W, P.H, P.Px)) return true; } return Take(P, MCPack_Texture(TEXT("textures/entity/") + Of.Mid(4) + TEXT(".png"))) || Take(P, Below(TEXT("Textures")) / Of + TEXT(".png"));
 	});
 }
 FMCPicture& Loose(const FString& Id)
 {
-	if (Id.StartsWith(TEXT("textures/"))) return File(Id); return Cached(TEXT("loose:") + Id, [&Id](FMCPicture& P) { FString Name = Id; const bool bStrip = Name.RemoveFromStart(TEXT("strip:")); return Take(P, MCGMCPackTextureFind(TEXT("textures/") + Name + TEXT(".png"))) || (!bStrip && MCItemModels::SpritePicture(Name, P.W, P.H, P.Px)) || Take(P, Below(TEXT("Textures")) / Name + TEXT(".png")); });
+	if (Id.StartsWith(TEXT("textures/"))) return File(Id); return Cached(TEXT("loose:") + Id, [&Id](FMCPicture& P) { FString Name = Id; const bool bStrip = Name.RemoveFromStart(TEXT("strip:")); return Take(P, MCPack_Texture(TEXT("textures/") + Name + TEXT(".png"))) || (!bStrip && MCItemModels::SpritePicture(Name, P.W, P.H, P.Px)) || Take(P, Below(TEXT("Textures")) / Name + TEXT(".png")); });
 }
 FMCPicture& InText(const FString& Atlas, const FString& Sprite)
 {
@@ -176,7 +176,7 @@ FMCPicture& InText(const FString& Atlas, const FString& Sprite)
 			const auto& R = MCAtlas().Rects[Tile]; const auto& A = MCAtlas().Anims[Tile]; P.W = R.W; P.H = R.H; P.Px.SetNumUninitialized(P.W * P.H * 4); for (int32 Y = 0; Y < P.H; ++Y) FMemory::Memcpy(&P.Px[Y * P.W * 4], &MCAtlasPixels()[(((int64)R.Y + Y) * MCAtlas().W + R.X) * 4], P.W * 4);
 			P.Film.W = P.W; P.Film.H = P.H; P.Film.Whole(); if (A.FrameCount > 1) { P.Film.OneW = A.FrameW; P.Film.OneH = A.FrameH; for (int32 I = 0; I < A.FrameCount; ++I) { const auto& F = MCAtlas().Frames[A.FramesStart + I]; const int32 Long = FMath::Max<int32>(1, F.TimeOverride ? F.TimeOverride : A.FrameTime); P.Film.Film.Emplace(F.StripIndex, Long); P.Film.Ticks += Long; } } return true;
 		}
-		const FString Path = MCPackAtlas_Key(At, Sprite); const FMCGPackTexture* Pack = GMCServerPackTextures.Find(Path); FMCGPackTexture Mine; if (!Take(P, Pack)) { if (!bHeld || !MCPackVanilla_Picture(Path, Mine)) MCPack_MissingPicture(Mine); if (!Take(P, &Mine)) return false; }
+		const FString Path = MCPackAtlas_Key(At, Sprite); const FMCPackTexture* Pack = GMCServerPackTextures.Find(Path); FMCPackTexture Mine; if (!Take(P, Pack)) { if (!bHeld || !MCPackVanilla_Picture(Path, Mine)) MCPack_MissingPicture(Mine); if (!Take(P, &Mine)) return false; }
 		P.Film.W = P.W; P.Film.H = P.H; P.Film.Whole(); if (const FString* Meta = GMCServerPackMeta.Find(Path)) P.Film.Read(Meta); else if (!Pack) { if (const FMCSprite* S = At == TEXT("gui") ? Own(Name) : nullptr) { P.Film.OneW = S->OneW; P.Film.OneH = S->OneH; P.Film.Film = S->Film; P.Film.Ticks = S->Ticks; } if (At == TEXT("particles") && P.H > P.W) P.Film.OneH = P.W; } return true;
 	});
 }

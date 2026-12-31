@@ -2,7 +2,12 @@
 
 namespace
 {
-using E = mcm::Ease;
+struct E : mcm::Ease // ways from 0 to 1: "in" begins slowly, "out" ends slowly
+{
+	static float inQuad(float X) { return X * X; } static float outCubic(float X) { return 1 - FMath::Cube(1 - X); } static float outQuart(float X) { return 1 - FMath::Square(FMath::Square(1 - X)); } static float inCirc(float X) { return 1 - FMath::Sqrt(1 - X * X); } static float outCirc(float X) { return 1 - inCirc(1 - X); }
+	static float Reach(float X, float Over) { return X * X * ((Over + 1) * X - Over); } static float outBack(float X) { return 1 - Reach(1 - X, 1.70158f); } static float inOutBack(float X) { return X < 0.5f ? Reach(2 * X, 2.5949094f) / 2 : 1 - Reach(2 - 2 * X, 2.5949094f) / 2; } // goes a little too far the other way first
+	static float spring(float X) { if (X <= 0 || X >= 1) return X > 0; const float Swing = FMath::Exp2(-10 * FMath::Abs(2 * X - 1)) / 2 * FMath::Sin((20 * X - 11.125f) * 4 * UE_PI / 9); return X < 0.5f ? -Swing : 1 + Swing; }
+};
 float Part(float T, float From, float To) { return FMath::Clamp((T - From) / (To - From), 0.0f, 1.0f); } // how much of a stretch of time is over
 
 struct FHold // a spear held out, after so many ticks
@@ -35,7 +40,7 @@ void MCSpearAnim::FirstPersonAttack(float Swing, FMCPose& Pose, int32 Side, doub
 }
 void MCSpearAnim::ThirdPersonHandSway(int32 Arm, const FMCSpear* Spear, const mcm::RenderState& S, float Out[3])
 {
-	Out[0] = Out[1] = Out[2] = 0; if (!Spear || S.ticksUsingItem <= 0 || (S.isUsingItem && mcm::asArm(S.useItemHand, S.mainArm) != Arm)) return; const FHold H(*Spear, S.ticksUsingItem); const float Side = Arm ? 1 : -1;
+	Out[0] = Out[1] = Out[2] = 0; if (!Spear || S.ticksUsingItem <= 0 || (S.isUsingItem && mcm::SideOfHand(S.useItemHand, S.mainArm) != Arm)) return; const FHold H(*Spear, S.ticksUsingItem); const float Side = Arm ? 1 : -1;
 	Out[0] = FMath::DegreesToRadians(-Side * H.Fast * H.Shaky); Out[1] = FMath::DegreesToRadians(-0.5f * Side * H.Slow * H.Shaky); Out[2] = FMath::DegreesToRadians(30 * H.UpB - 40 * H.UpA - 20 * H.UpC + 20 * H.Sinks + 10 * H.Back + 0.6f * H.Slow * H.Shaky);
 }
 void MCSpearAnim::ThirdPersonUseItem(const mcm::RenderState& S, FMCPose& Pose, float Held, int32 Arm, const FMCSpear* Spear)

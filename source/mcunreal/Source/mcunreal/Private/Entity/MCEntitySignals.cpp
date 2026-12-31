@@ -24,7 +24,7 @@ struct FWho // whose moment it is
 	UMCConnection& C; FMCEntityRecord& E; bool bMe; FString Type; V3 P, V; float W, H, Eye;
 	int32 Int(int32 Key, int32 Def = 0) const { const FMCMetaValue* X = E.Metadata.Find(Key); return X ? X->IntVal : Def; }
 	V3 Near(float Wide) const { return P + V3(Swing(W * Wide), Range(0, H), Swing(W * Wide)); } // Wide 0.5: within its box
-	int32 Thrown() const { const FMCMetaValue* X = E.Metadata.Find(8); return X && X->SerializerId == 7 && X->ItemCount > 0 ? X->ItemId : 0; } // the item a snowball or a rocket is made of
+	int32 Thrown() const { const FMCMetaValue* X = E.Metadata.Find(8); return X && X->SerializerId == 7 && X->Stack() ? X->Item->ItemId : 0; } // the item a snowball or a rocket is made of
 };
 TSet<FString> Words(const TCHAR* List) { TArray<FString> W; FString(List).ParseIntoArray(W, TEXT(" ")); return TSet<FString>(W); }
 void Put(const TCHAR* Kind, const V3& P, const V3& V = V3::ZeroVector) { MCParticles::Add(FMCMoteSpec(Kind), P, V); }
@@ -70,7 +70,7 @@ void Seen(const FWho& W, uint8 Signal)
 	case 2: if (W.E.IsLiving() || W.bMe) SpearHit(W); break;
 	case 3: if (bSnowball || bEgg) Items(W, W.Thrown() ? W.Thrown() : MCItemModels::IdOf(bEgg ? TEXT("egg") : *W.Type), 8, [&] { return bEgg ? Swing3(0.04f) : V3::ZeroVector; }); break;
 	case 15: if (W.Type == TEXT("witch")) for (int32 N = Int(10, 44); N > 0; --N) Put(TEXT("witch"), W.P + V3(0, W.H + 0.5, 0) + Bells(0.13f)); break;
-	case 17: if (W.Type == TEXT("firework_rocket")) { const FMCMetaValue* X = W.E.Metadata.Find(8); MCParticles::Firework(W.P, W.V, X && X->Fireworks ? *X->Fireworks : TArray<FMCFireworkExplosion>()); } break;
+	case 17: if (W.Type == TEXT("firework_rocket")) { const FMCMetaValue* X = W.E.Metadata.Find(8); MCParticles::Firework(W.P, W.V, X && X->Item && X->Item->Fireworks ? *X->Item->Fireworks : TArray<FMCFireworkExplosion>()); } break;
 	case 31: if (W.Type == TEXT("fishing_bobber")) Reeled(W); break;
 	case 35: { static const FMCMoteSpec Totem(TEXT("totem_of_undying")); MCParticles::Emitter(W.E.Eid, Totem, 30); break; }
 	case 45: // a fox chews

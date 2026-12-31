@@ -20,7 +20,7 @@ void FRlmTask::Fail(const FMCRealmsFail& F) { Fail(Rlm_Lit(F.Error.ErrorMessage(
 static void RlmTask_Log(const TCHAR* What, const FMCRealmsFail& F) { UE_LOG(LogMCUnreal, Error, TEXT("REALMS: %s: %s"), What, *F.Error.LogMessage()); }
 
 // ---- the task screens ----
-struct FRlmLongTask : FRlmScreen // RealmsLongRunningMcoTaskScreen
+struct FRlmLongTask : FRlmScreen
 {
 	FRlmScreenPtr Last; TArray<FRlmTaskRef> Tasks; TSharedRef<FRlmLinear> Layout = Rlm_Column(); FMCRichText Now; TSharedPtr<FRlmDots> Dots;
 	FRlmLongTask(FRlmScreenPtr InLast, const TArray<FRlmTaskRef>& InTasks) : FRlmScreen(FMCRichText()), Last(InLast), Tasks(InTasks) { Now = Tasks[0]->Title(); }
@@ -50,7 +50,7 @@ struct FRlmLongTask : FRlmScreen // RealmsLongRunningMcoTaskScreen
 };
 FRlmScreenPtr RlmScr_LongTask(FRlmScreenPtr Last, const TArray<FRlmTaskRef>& Tasks) { const TSharedRef<FRlmLongTask> S = MakeShared<FRlmLongTask>(Last, Tasks); S->Start(); return S; }
 
-struct FRlmLongConnect : FRlmLongTask // RealmsLongRunningMcoConnectTaskScreen
+struct FRlmLongConnect : FRlmLongTask
 {
 	FMCRealmsJoinInfo Address; TSharedRef<FRlmLinear> Footer = Rlm_Column(); FRlmLongConnect(FRlmScreenPtr InLast, const FMCRealmsJoinInfo& A, FRlmTaskRef Task) : FRlmLongTask(InLast, { Task }), Address(A) {}
 	virtual void Init() override
@@ -63,15 +63,15 @@ struct FRlmLongConnect : FRlmLongTask // RealmsLongRunningMcoConnectTaskScreen
 FRlmScreenPtr RlmScr_LongConnect(FRlmScreenPtr Last, const FMCRealmsJoinInfo& Address, FRlmTaskRef Task) { const TSharedRef<FRlmLongConnect> S = MakeShared<FRlmLongConnect>(Last, Address, Task); S->Start(); return S; }
 
 struct FRlmJoinState { bool bActive = false, bPlayed = false, bKicked = false; FRlmScreenPtr Last; }; static FRlmJoinState GRlmJoin;
-struct FRlmAfterPage { bool bActive = false, bSeen = false; double Since = 0; FString BackKey; FRlmScreenPtr Next; }; static FRlmAfterPage GRlmAfter; // the parent of the DisconnectedScreen
+struct FRlmAfterPage { bool bActive = false, bSeen = false; double Since = 0; FString BackKey; FRlmScreenPtr Next; }; static FRlmAfterPage GRlmAfter;
 bool RlmJoin_InRealm() { return GRlmJoin.bActive; }
 
 static void RlmJoin_Start(const FMCRealmsServerRef& Server, const FString& Address, FRlmScreenPtr Last)
 {
 	FString Host; uint16 Port = 25565; MCServerAddress_Parse(Address, Host, Port); GMCNarrator.SaySystemNow(MCLang(TEXT("mco.connect.success")));
 	GMCBootStatus = FString::Printf(TEXT("Connecting to %s:%d..."), *Host, (int32)Port); GMCBootOwnWorld = false; UE_LOG(LogMCUnreal, Log, TEXT("REALMS: joining the realm %lld"), Server->Id);
-	const FString Key = FString::Printf(TEXT("%s:%d"), *Host, (int32)Port); GMCServerPacks.SetStatus(Key, (uint8)EMCServerPackStatus::Enabled); // configureForServerControl(connection, ALLOWED)
-	TArray<FMCGMCServerPack> Keep = MoveTemp(GMCServerPacks.Packs); GMCServerPacks.Packs.Reset(); // a pack that was fetched before the join stays: a new connection drops only the packs it finds
+	const FString Key = FString::Printf(TEXT("%s:%d"), *Host, (int32)Port); GMCServerPacks.SetStatus(Key, (uint8)EMCServerPackStatus::Enabled);
+	TArray<FMCServerPack> Keep = MoveTemp(GMCServerPacks.Packs); GMCServerPacks.Packs.Reset(); // a pack that was fetched before the join stays: a new connection drops only the packs it finds
 	MCMenu_RequestConnect(Host, Port); GMCServerPacks.Packs.Insert(MoveTemp(Keep), 0);
 	GRlmJoin = FRlmJoinState(); GRlmJoin.bActive = true; GRlmJoin.Last = Last; GMCSocial.bOnRealm = true; MCReport_Realm(Server->Id, Server->ActiveSlot);
 	MCQuickPlayLog_SetWorldData(EMCQuickPlayType::Realms, LexToString(Server->Id), Server->bName ? Server->Name : FString(TEXT("unknown")));
@@ -94,31 +94,22 @@ void RlmJoin_Failed(const TCHAR* TitleKey, const TCHAR* ReasonKey, const TCHAR* 
 struct FRlmPackWait { bool bActive = false; TArray<uint8> Id; TFunction<void(bool)> Done; }; static FRlmPackWait GRlmPack;
 static void RlmPack_Tick()
 {
-	if (!GRlmPack.bActive) return; const FMCGMCServerPack* P = nullptr; for (const FMCGMCServerPack& K : GMCServerPacks.Packs) if (K.Id == GRlmPack.Id && K.Removal < 0) P = &K;
-	if (P && P->Active != 2) return; const TFunction<void(bool)> Done = MoveTemp(GRlmPack.Done); GRlmPack = FRlmPackWait(); Done(P != nullptr);
+	if (!GRlmPack.bActive) return; const FMCServerPack* P = GMCServerPacks.Packs.FindByPredicate([](const FMCServerPack& K) { return K.Id == GRlmPack.Id; });
+	if (P && P->Stage != FMCServerPack::InUse) return; const TFunction<void(bool)> Done = MoveTemp(GRlmPack.Done); GRlmPack = FRlmPackWait(); Done(P != nullptr);
 }
 
-void RlmJoin_Tick()
+void RlmJoin_Tick() // where a player ends up who leaves a realm, or never gets into it
 {
-	RlmPack_Tick(); FRlmJoinState& J = GRlmJoin;
-	if (J.bActive && GMCBootState == EMCBootState::Playing)
-	{
-		if (!J.bPlayed) { J.bPlayed = true; Rlm_SetScreen(nullptr); }
-		J.bKicked = GMCGameScreens.bDisconnected && !GMCGameScreens.Disconnect.bLeaving && GMCGameScreens.Disconnect.ReconfigSince < 0; if (J.bKicked) GMCGameScreens.Disconnect.BackKey = TEXT("gui.back");
-	}
+	RlmPack_Tick(); FRlmJoinState& J = GRlmJoin; if (J.bActive && GMCBootState == EMCBootState::Playing) { if (!J.bPlayed) Rlm_SetScreen(nullptr); J.bPlayed = true; FMCGameScreens& G = GMCGameScreens; J.bKicked = G.bDisconnected && !G.Disconnect.bLeaving && G.Disconnect.ReconfigSince < 0; if (J.bKicked) G.Disconnect.BackKey = TEXT("gui.back"); }
 	else if (J.bActive && GMCBootState == EMCBootState::Menu)
 	{
-		if (J.bPlayed && !J.bKicked) RlmJoin_Left();
-		else if (J.bPlayed) { const FRlmScreenPtr Next = J.Last; J = FRlmJoinState(); GMCMenuScreen = EMCMenuScreen::Title; Rlm_SetScreen(Next); } // the button of the DisconnectedScreen: postDisconnectScreen
-		else { GRlmAfter = FRlmAfterPage(); GRlmAfter.bActive = true; GRlmAfter.Since = MCRealms_NowMs(); GRlmAfter.BackKey = TEXT("gui.back"); GRlmAfter.Next = J.Last; J = FRlmJoinState(); GMCMenuScreen = EMCMenuScreen::Title; }
+		if (J.bPlayed && !J.bKicked) RlmJoin_Left(); else { const FRlmScreenPtr Last = J.Last; const bool bPlayed = J.bPlayed; J = FRlmJoinState(); GMCMenuScreen = EMCMenuScreen::Title; if (bPlayed) Rlm_SetScreen(Last); else { GRlmAfter = FRlmAfterPage(); GRlmAfter.bActive = true; GRlmAfter.Since = MCRealms_NowMs(); GRlmAfter.BackKey = TEXT("gui.back"); GRlmAfter.Next = Last; } }
 	}
-	FRlmAfterPage& A = GRlmAfter; if (!A.bActive) return;
-	if (GMCMenuDisconnectOpen) { if (!A.bSeen) { A.bSeen = true; GMCMenuDisconnect.BackKey = A.BackKey; Rlm_SetScreen(nullptr); } }
-	else if (A.bSeen || MCRealms_NowMs() - A.Since > 1000) { const FRlmScreenPtr Next = A.Next; A = FRlmAfterPage(); if (GMCBootState == EMCBootState::Menu) Rlm_SetScreen(Next); }
+	FRlmAfterPage& A = GRlmAfter; constexpr double Patience = 1000; if (!A.bActive) return; if (GMCMenuDisconnectOpen && !A.bSeen) { A.bSeen = true; GMCMenuDisconnect.BackKey = A.BackKey; Rlm_SetScreen(nullptr); } if (GMCMenuDisconnectOpen || (!A.bSeen && MCRealms_NowMs() - A.Since <= Patience)) return; const FRlmScreenPtr Last = A.Next; A = FRlmAfterPage(); if (GMCBootState == EMCBootState::Menu) Rlm_SetScreen(Last); // first the page that says why, then the one before
 }
 
 // ---- the tasks ----
-struct FRlmTaskClose : FRlmTask // CloseServerTask
+struct FRlmTaskClose : FRlmTask
 {
 	FMCRealmsServerRef Server; FRlmScreenPtr Configure; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.configure.world.closing")); }
 	virtual void Run(FMCRealmsClient& C) override
@@ -133,7 +124,7 @@ struct FRlmTaskClose : FRlmTask // CloseServerTask
 };
 FRlmTaskRef RlmTask_Close(FMCRealmsServerRef Server, FRlmScreenPtr Configure) { const TSharedRef<FRlmTaskClose, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskClose, ESPMode::ThreadSafe>(); T->Server = Server; T->Configure = Configure; return T; }
 
-struct FRlmTaskOpen : FRlmTask // OpenServerTask
+struct FRlmTaskOpen : FRlmTask
 {
 	FMCRealmsServerRef Server; FRlmScreenPtr Return; bool bJoin = false; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.configure.world.opening")); }
 	virtual void Run(FMCRealmsClient& C) override
@@ -148,7 +139,7 @@ struct FRlmTaskOpen : FRlmTask // OpenServerTask
 };
 FRlmTaskRef RlmTask_Open(FMCRealmsServerRef Server, FRlmScreenPtr Return, bool bJoin) { const TSharedRef<FRlmTaskOpen, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskOpen, ESPMode::ThreadSafe>(); T->Server = Server; T->Return = Return; T->bJoin = bJoin; return T; }
 
-struct FRlmTaskConnect : FRlmTask // ConnectTask
+struct FRlmTaskConnect : FRlmTask
 {
 	FMCRealmsServerRef Server; FRlmScreenPtr Last; FMCRealmsJoinInfo Address; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.connect.connecting")); }
 	virtual void Run(FMCRealmsClient&) override
@@ -159,7 +150,7 @@ struct FRlmTaskConnect : FRlmTask // ConnectTask
 };
 FRlmTaskRef RlmTask_Connect(FRlmScreenPtr Last, FMCRealmsServerRef Server, const FMCRealmsJoinInfo& Address) { const TSharedRef<FRlmTaskConnect, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskConnect, ESPMode::ThreadSafe>(); T->Last = Last; T->Server = Server; T->Address = Address; return T; }
 
-struct FRlmTaskDownload : FRlmTask // DownloadTask
+struct FRlmTaskDownload : FRlmTask
 {
 	int64 Realm = 0; int32 Slot = 0; FString Name; FRlmScreenPtr Last; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.download.preparing")); }
 	virtual void Run(FMCRealmsClient& C) override
@@ -175,7 +166,7 @@ struct FRlmTaskDownload : FRlmTask // DownloadTask
 };
 FRlmTaskRef RlmTask_Download(int64 Realm, int32 Slot, const FString& Name, FRlmScreenPtr Last) { const TSharedRef<FRlmTaskDownload, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskDownload, ESPMode::ThreadSafe>(); T->Realm = Realm; T->Slot = Slot; T->Name = Name; T->Last = Last; return T; }
 
-struct FRlmTaskDetails : FRlmTask // GetServerDetailsTask
+struct FRlmTaskDetails : FRlmTask
 {
 	FMCRealmsServerRef Server; FRlmScreenPtr Last; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.connect.connecting")); }
 	virtual void Run(FMCRealmsClient& C) override
@@ -184,7 +175,7 @@ struct FRlmTaskDetails : FRlmTask // GetServerDetailsTask
 		{
 			if (Aborted()) { UE_LOG(LogMCUnreal, Log, TEXT("REALMS: User aborted connecting to realms")); return; } F = FMCRealmsFail(); A = C.Join(Server->Id, F); if (F.bRetry) { Pause(F.DelaySeconds); continue; } if (F) break; bGot = true;
 		}
-		if (!bGot && F.bRetry) { Fail(Rlm_T(TEXT("mco.errorMessage.connectionFailure"))); return; } // TimeoutException
+		if (!bGot && F.bRetry) { Fail(Rlm_T(TEXT("mco.errorMessage.connectionFailure"))); return; }
 		if (!bGot) switch (F.Error.ErrorCode())
 		{
 		case 6002: SetScreen([L = Last, S = Server] { return RlmScr_Terms(L, S); }); return;
@@ -209,14 +200,14 @@ struct FRlmTaskDetails : FRlmTask // GetServerDetailsTask
 };
 FRlmTaskRef RlmTask_ServerDetails(FRlmScreenPtr Last, FMCRealmsServerRef Server) { const TSharedRef<FRlmTaskDetails, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskDetails, ESPMode::ThreadSafe>(); T->Last = Last; T->Server = Server; return T; }
 
-struct FRlmTaskCreate : FRlmTask // RealmCreationTask
+struct FRlmTaskCreate : FRlmTask
 {
 	int64 Realm = 0; FString Name, Motd; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.create.world.wait")); }
 	virtual void Run(FMCRealmsClient& C) override { FMCRealmsFail F; C.InitializeRealm(Realm, Name, Motd, F); if (F) { RlmTask_Log(TEXT("Couldn't create world"), F); Fail(F); } }
 };
 FRlmTaskRef RlmTask_Create(int64 Realm, const FString& Name, const FString& Motd) { const TSharedRef<FRlmTaskCreate, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskCreate, ESPMode::ThreadSafe>(); T->Realm = Realm; T->Name = Name; T->Motd = Motd; return T; }
 
-struct FRlmTaskReset : FRlmTask // ResettingTemplateWorldTask, ResettingWorldTask
+struct FRlmTaskReset : FRlmTask
 {
 	FMCRealmsTemplate Template; int64 Server = 0; FMCRichText Text; TFunction<void()> Callback; virtual FMCRichText Title() const override { return Text; }
 	virtual void Run(FMCRealmsClient& C) override
@@ -230,7 +221,7 @@ struct FRlmTaskReset : FRlmTask // ResettingTemplateWorldTask, ResettingWorldTas
 };
 FRlmTaskRef RlmTask_ResetTemplate(const FMCRealmsTemplate& Template, int64 Server, const FMCRichText& Title, TFunction<void()> Callback) { const TSharedRef<FRlmTaskReset, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskReset, ESPMode::ThreadSafe>(); T->Template = Template; T->Server = Server; T->Text = Title; T->Callback = MoveTemp(Callback); return T; }
 
-struct FRlmTaskRestore : FRlmTask // RestoreTask
+struct FRlmTaskRestore : FRlmTask
 {
 	FString Backup; int64 Realm = 0; FRlmScreenPtr Configure; virtual FMCRichText Title() const override { return Rlm_T(TEXT("mco.backup.restoring")); }
 	virtual void Run(FMCRealmsClient& C) override
@@ -244,7 +235,7 @@ struct FRlmTaskRestore : FRlmTask // RestoreTask
 };
 FRlmTaskRef RlmTask_Restore(const FMCRealmsBackup& Backup, int64 Realm, FRlmScreenPtr Configure) { const TSharedRef<FRlmTaskRestore, ESPMode::ThreadSafe> T = MakeShared<FRlmTaskRestore, ESPMode::ThreadSafe>(); T->Backup = Backup.Id; T->Realm = Realm; T->Configure = Configure; return T; }
 
-struct FRlmTaskSwitch : FRlmTask // SwitchMinigameTask, SwitchSlotTask
+struct FRlmTaskSwitch : FRlmTask
 {
 	int64 Realm = 0; int32 Slot = -1; FString Minigame; FRlmScreenPtr Configure; TFunction<void()> Callback; virtual FMCRichText Title() const override { return Rlm_T(Slot < 0 ? TEXT("mco.minigame.world.starting.screen.title") : TEXT("mco.minigame.world.slot.screen.title")); }
 	virtual void Run(FMCRealmsClient& C) override

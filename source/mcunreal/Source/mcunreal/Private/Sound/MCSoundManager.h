@@ -17,7 +17,7 @@ struct FMCBlockSounds
 struct FMCBlockSoundState
 {
 	uint16 Set = 65535;
-	uint8 Flags = 0;    // 1 inside step sound, 2 combination step sound, 4 crystal sound, 8 has animateTick
+	uint8 Flags = 0;
 	uint8 FallKind = 0; // 0 normal, 1 hay/bed-like, 2 honey, 3 slime, 4 pointed tip up, 5 powder snow
 	float FallReduction = 0.0f;
 };
@@ -31,7 +31,7 @@ namespace MCSoundManager
 	void PlayPlayer(const FString& Event, float Volume = 1.0f, float Pitch = 1.0f);
 	void PlayUi(const FString& Event = TEXT("ui.button.click"), float Pitch = 1.0f, float Volume = 0.25f);
 	void PreviewVolume(const FString& Category, float Volume);
-	void PlayOnEntity(int32 Eid, const FString& Event, EMCSoundSource Source, float Volume, float Pitch, int64 Seed); // EntityBoundSoundInstance
+	void PlayOnEntity(int32 Eid, const FString& Event, EMCSoundSource Source, float Volume, float Pitch, int64 Seed);
 
 	// --- packets (Net/MCConnection.cpp) ---
 	void OnServerSound(const FString& Event, int32 Source, double X, double Y, double Z, float Volume, float Pitch, int64 Seed);
@@ -59,7 +59,7 @@ namespace MCSoundManager
 	void Frame(const FVector& Camera, float Yaw, float Pitch);      // every frame
 	void StopAll();                                                 // leaving a world
 
-	float Rand();                                                   // level.random.nextFloat()
-	float RandPitch(float Range = 0.2f);                            // (nextFloat - nextFloat) * Range + 1
+	float Rand();
+	float RandPitch(float Range = 0.2f);
 	EMCSoundSource SourceOf(const FString& EntityType);
 }

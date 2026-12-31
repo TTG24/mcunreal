@@ -1,4 +1,5 @@
 #include "Gui/MCStackFacts.h"
+#include "Net/MCMods.h"
 #include "Entity/MCSkins.h"
 #include "Generated/MCItemIcons.generated.h"
 #include "Generated/MCMenuRules.generated.h"
@@ -21,7 +22,7 @@ const FKind& KindOf(const FString& Item)
 {
 	static const TMap<FString, FKind> All = []
 	{
-		TMap<FString, FKind> M; TArray<FString> Rows; FFileHelper::LoadFileToStringArray(Rows, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcitemdefaults.txt")));
+		TMap<FString, FKind> M; TArray<FString> Rows; FFileHelper::LoadFileToStringArray(Rows, *(MCMods_Table(TEXT("mcitemdefaults.txt"))));
 		for (const FString& Row : Rows) { TArray<FString> Cell, Ids; if (Row.ParseIntoArray(Cell, TEXT("\t"), false) < 4) continue; FKind& K = M.Add(Cell[0]); Cell[1].ParseIntoArray(Ids, TEXT(",")); for (const FString& Id : Ids) K.Parts.Add(FCString::Atoi(*Id)); K.Song = Cell[2]; K.Horn = Cell[3]; }
 		return M;
 	}();

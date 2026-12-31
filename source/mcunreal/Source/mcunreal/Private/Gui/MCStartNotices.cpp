@@ -20,7 +20,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
-static const TCHAR* const GMCSNHelp = TEXT("https://aka.ms/mcjavamoderation"); // CommonLinks.SUSPENSION_HELP
+static const TCHAR* const GMCSNHelp = TEXT("https://aka.ms/mcjavamoderation");
 
 static bool GMCSNServers = true, GMCSNRealms = true, GMCSNBanned = false, GMCSNNameBan = false, GMCSNSkinBan = false, GMCSNBegun = false, GMCSNShown = false; // without an answer: OFFLINE_PROPERTIES, everything allowed
 static FMCBanDetails GMCSNBan; static FString GMCSNName; static int32 GMCSNWaiting = 0;
@@ -40,7 +40,7 @@ static void MCSN_Get(const FString& Url, bool bToken, TFunction<void(const TShar
 void MCStartNotices_Begin()
 {
 	if (GMCSNBegun) return; GMCSNBegun = true; const FMCAccount& A = MCAccount(); if (!A.IsValid()) return; GMCSNName = A.Name;
-	MCSN_Get(MCAccount_ServicesHost() + TEXT("/player/attributes"), true, [](const TSharedPtr<FJsonObject>& J) // UserAttributesResponse
+	MCSN_Get(MCAccount_ServicesHost() + TEXT("/player/attributes"), true, [](const TSharedPtr<FJsonObject>& J)
 	{
 		const TSharedPtr<FJsonObject>* P = nullptr; const TSharedPtr<FJsonObject>* O = nullptr;
 		if (J->TryGetObjectField(TEXT("privileges"), P))
@@ -49,12 +49,12 @@ void MCStartNotices_Begin()
 			GMCSNRealms = (*P)->TryGetObjectField(TEXT("multiplayerRealms"), O) && (*O)->HasTypedField<EJson::Boolean>(TEXT("enabled")) && (*O)->GetBoolField(TEXT("enabled"));
 		}
 		if (!J->TryGetObjectField(TEXT("banStatus"), P) || !(*P)->TryGetObjectField(TEXT("bannedScopes"), O)) return;
-		const TSharedPtr<FJsonObject>* S = nullptr; if (!(*O)->TryGetObjectField(TEXT("MULTIPLAYER"), S)) return; // BanDetails.MULTIPLAYER_SCOPE
+		const TSharedPtr<FJsonObject>* S = nullptr; if (!(*O)->TryGetObjectField(TEXT("MULTIPLAYER"), S)) return;
 		GMCSNBanned = true; GMCSNBan = FMCBanDetails(); (*S)->TryGetStringField(TEXT("reason"), GMCSNBan.Reason); GMCSNBan.bHasMessage = (*S)->TryGetStringField(TEXT("reasonMessage"), GMCSNBan.ReasonMessage);
 		const TSharedPtr<FJsonValue> X = (*S)->TryGetField(TEXT("expires")); if (!X || X->IsNull()) return;
 		if (X->Type == EJson::Number) { GMCSNBan.bTemporary = true; GMCSNBan.Expires = FDateTime::FromUnixTimestamp((int64)(X->AsNumber() / 1000.0)); } else GMCSNBan.bTemporary = FDateTime::ParseIso8601(*X->AsString(), GMCSNBan.Expires);
 	});
-	MCSN_Get(MCAccount_SessionHost() + TEXT("/session/minecraft/profile/") + A.Id.ToString(EGuidFormats::Digits).ToLower() + TEXT("?unsigned=false"), false, [](const TSharedPtr<FJsonObject>& J) // MinecraftProfilePropertiesResponse
+	MCSN_Get(MCAccount_SessionHost() + TEXT("/session/minecraft/profile/") + A.Id.ToString(EGuidFormats::Digits).ToLower() + TEXT("?unsigned=false"), false, [](const TSharedPtr<FJsonObject>& J)
 	{
 		J->TryGetStringField(TEXT("name"), GMCSNName); const TArray<TSharedPtr<FJsonValue>>* A = nullptr; if (!J->TryGetArrayField(TEXT("profileActions"), A)) return;
 		for (const TSharedPtr<FJsonValue>& V : *A) { FString T; const TSharedPtr<FJsonObject>* O = nullptr; if (V && V->TryGetObject(O)) (*O)->TryGetStringField(TEXT("updateType"), T); else if (V) V->TryGetString(T); GMCSNNameBan |= T == TEXT("FORCED_NAME_CHANGE"); GMCSNSkinBan |= T == TEXT("USING_BANNED_SKIN"); }
@@ -70,8 +70,8 @@ FString MCStartNotices_MultiplayerDisabledKey()
 }
 bool MCStartNotices_AllowsRealms() { return GMCSNRealms && !GMCSNBanned; }
 
-// ---------- BanNoticeScreens ----------
-static TArray<int32> GMCSNQueue; // 0 account, 1 name, 2 skin (addInitialScreens order)
+
+static TArray<int32> GMCSNQueue; // 0 account, 1 name, 2 skin
 static FMCConfirmLinkScreen GMCSNLink; static int32 GMCSNAnswer = INDEX_NONE;
 static int32 GMCSNW = 427, GMCSNH = 240;
 
@@ -91,7 +91,7 @@ static FMCRichText MCSN_Reason(const FMCBanDetails& B)
 	const FMCRichText What = Name ? MCRichArgs(*(FString(TEXT("gui.banned.reason.")) + Name), {}, MCSN_Bold()) : B.bHasMessage ? MCRichArgs(TEXT("gui.banned.description.reason_id_message"), { Num, MCPlainText(B.ReasonMessage) }, MCSN_Bold()) : MCRichArgs(TEXT("gui.banned.description.reason_id"), { Num }, MCSN_Bold());
 	return MCRichArgs(TEXT("gui.banned.description.reason"), { What });
 }
-static FMCRichText MCSN_Status(const FMCBanDetails& B) // getBanStatusText, getBanDurationText
+static FMCRichText MCSN_Status(const FMCBanDetails& B)
 {
 	if (!B.bTemporary) return MCRichArgs(TEXT("gui.banned.description.permanent"), {}, MCSN_Bold());
 	const int64 Seconds = (int64)(B.Expires - FDateTime::UtcNow()).GetTotalSeconds(), Hours = Seconds / 3600; const FMCRichText Time = Hours > 72 ? MCRichArgs(TEXT("gui.days"), { MCPlainText(LexToString(Seconds / 86400)) }) : Hours < 1 ? MCRichArgs(TEXT("gui.minutes"), { MCPlainText(LexToString(Seconds / 60)) }) : MCRichArgs(TEXT("gui.hours"), { MCPlainText(LexToString(Hours)) });
@@ -106,12 +106,12 @@ static void MCSN_OpenNext()
 	C.NoText = MCPlainText(MCLang(TEXT("gui.acknowledge"))); C.OnOpen = [] { GMCSNAnswer = 1; }; C.OnCopy = C.OnNo = [] { GMCSNAnswer = 0; };
 }
 
-// ---------- UnsupportedGraphicsWarningScreen ----------
+
 static bool GMCSNGpuShow = false, GMCSNGpuDismissed = false, GMCSNGpuOpen = false; static TFunction<void(bool)> GMCSNGpuDone; static FMCFocusNav GMCSNGpuNav; static bool GMCSNGpuKeyboard = false;
 static const TArray<TPair<FString, FString>>& MCSN_GpuWarnings()
 {
 	static TArray<TPair<FString, FString>> W; static bool bRead = false; if (bRead) return W; bRead = true;
-	if (!GDynamicRHI || FCString::Strcmp(GDynamicRHI->GetName(), TEXT("OpenGL")) != 0) return W; // deviceInfo.backendName()
+	if (!GDynamicRHI || FCString::Strcmp(GDynamicRHI->GetName(), TEXT("OpenGL")) != 0) return W;
 	auto Match = [](const TCHAR* Kind, const TArray<FString>& Patterns, const FString& Input) { FString All; for (const FString& P : Patterns) { FRegexMatcher M(FRegexPattern(P, ERegexPatternFlags::CaseInsensitive), Input); while (M.FindNext()) All += (All.IsEmpty() ? TEXT("") : TEXT(", ")) + M.GetCaptureGroup(0); } if (!All.IsEmpty()) W.Emplace(Kind, All); };
 	Match(TEXT("version"), { TEXT("\\bMetal\\b") }, GRHIAdapterUserDriverVersion); // the only entry of assets/minecraft/gpu_warnlist.json in 26.4
 	return W;
@@ -155,7 +155,7 @@ void MCStartNotices_Draw(FMCGuiList& L, int32 GuiW, int32 GuiH, int32 Mx, int32 
 }
 static void MCSN_Dispatch()
 {
-	if (GMCSNAnswer == INDEX_NONE) return; const bool bOpen = GMCSNAnswer == 1; GMCSNAnswer = INDEX_NONE; if (bOpen) FPlatformProcess::LaunchURL(GMCSNHelp, nullptr, nullptr); // Blaze3D.openUri, then the next screen either way
+	if (GMCSNAnswer == INDEX_NONE) return; const bool bOpen = GMCSNAnswer == 1; GMCSNAnswer = INDEX_NONE; if (bOpen) FPlatformProcess::LaunchURL(GMCSNHelp, nullptr, nullptr);
 	if (GMCSNQueue.Num()) GMCSNQueue.RemoveAt(0); MCSN_OpenNext();
 }
 bool MCStartNotices_Click(int32 Mx, int32 My)
@@ -170,7 +170,7 @@ void MCStartNotices_Key(int32 Vk, bool bShift)
 	{
 		const FMCSNGpuPos P = MCSN_GpuPos(); GMCSNGpuKeyboard = true; GMCSNGpuNav.ScreenW = GMCSNW; GMCSNGpuNav.ScreenH = GMCSNH; GMCSNGpuNav.Items.Reset(); GMCSNGpuNav.Items.Add({ P.Accept.X, P.Accept.Y, P.Accept.W, 20, true, 1 }); GMCSNGpuNav.Items.Add({ P.Cancel.X, P.Cancel.Y, P.Cancel.W, 20, true, 0 });
 		if (Vk == 9) GMCSNGpuNav.Tab(!bShift); else if (Vk >= 1073741903 && Vk <= 1073741906) GMCSNGpuNav.Arrow(3 - (Vk - 1073741903)); else if (bSelect) { const int32 I = GMCSNGpuNav.PressSelection(); if (I >= 0) { MCSoundManager::PlayUi(); MCSN_GpuAnswer(I == 0); } }
-		return; // shouldCloseOnEsc false
+		return;
 	}
 	if (!GMCSNQueue.Num()) return; if (GMCSNLink.Key(Vk, bShift) && bSelect) MCSoundManager::PlayUi(); MCSN_Dispatch();
 }

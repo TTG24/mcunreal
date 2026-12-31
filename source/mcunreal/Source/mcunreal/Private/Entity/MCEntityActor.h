@@ -28,13 +28,14 @@ public:
 
 private:
 	bool Shows(const FMCEntityRecord& R, float Pt) const; bool Covered(const FMCEntityRecord& R, float Pt) const; void SetShown(bool bShow); // Covered: it stands behind something solid
-	void DrawThing(const FMCEntityRecord& R, float Pt); void DrawItem(const FMCEntityRecord* R, float Pt); void DrawFlames(const FMCItemMeshes& M); void DrawOutline(const FMCEntityRecord& R); void DrawNameTag(const FMCEntityRecord& R, const FVector& At, float YRot); void DrawLeash(const FMCEntityRecord& R, const FVector& At, float YRot, float Pt); // DrawNameTag: MCEntityTag.cpp
+	void DrawThing(const FMCEntityRecord& R, float Pt); void DrawItem(const FMCEntityRecord* R, float Pt); void DrawModShape(const FMCEntityRecord& R, float Pt); void DrawFlames(const FMCItemMeshes& M); void DrawOutline(const FMCEntityRecord& R); void DrawNameTag(const FMCEntityRecord& R, const FVector& At, float YRot); void DrawLeash(const FMCEntityRecord& R, const FVector& At, float YRot, float Pt); // DrawNameTag: MCEntityTag.cpp
 	void Shadow(const FVector& At, float Radius, float Strength, FMCItemMeshes& Out) const; UProceduralMeshComponent* MakePart(int32 Order = 0);
 
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MeshComp = nullptr;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> FlameComp = nullptr;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MaskComp = nullptr; // keeps the water out of boats
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> MoreComp = nullptr; // what a mod adds to it
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> TagComp = nullptr;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> LeashComp = nullptr;
-	int32 TagSections = 0, ItemSections = 0, ItemId = 0, ItemCount = 0; FVector ItemPos = FVector::ZeroVector, ItemPosO = FVector::ZeroVector; bool bItemPlaced = false;
+	int32 MoreSections = 0; bool bModShape = false; int32 TagSections = 0, ItemSections = 0, ItemId = 0, ItemCount = 0; FVector ItemPos = FVector::ZeroVector, ItemPosO = FVector::ZeroVector; bool bItemPlaced = false;
 };

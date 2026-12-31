@@ -77,6 +77,7 @@ class Settings
     public string While { get; set; } = "hide";             // hide, stay, close
     public string Help { get; set; } = "guide";             // over the Minecraft Launcher while it signs the player in: guide, hints, off
     public string Minecraft { get; set; }                   // the Minecraft folder, when it is not in the usual place
+    public string Mods { get; set; } = "none";              // the mod loader of own worlds: none, fabric, neoforge, forge
     public string Theme { get; set; } = "auto";              // auto (as Windows), light, dark
     public string Engine { get; set; }                      // UnrealEditor.exe, once found
 
@@ -84,7 +85,7 @@ class Settings
     public static Settings Load()
     {
         Settings s = null; try { s = JsonSerializer.Deserialize<Settings>(System.IO.File.ReadAllText(File)); } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
-        s ??= new Settings(); if (!Windows.Contains(s.Window)) s.Window = "1920x1080"; if (s.Help is not ("hints" or "off")) s.Help = "guide"; if (s.Theme is not ("light" or "dark")) s.Theme = "auto"; if (s.While is not ("stay" or "close")) s.While = "hide"; if (s.WorldRam != 0) s.WorldRam = Math.Clamp(s.WorldRam, RamMin, RamMax); return s;
+        s ??= new Settings(); if (!MCUnrealLauncher.Mods.Loaders.Contains(s.Mods)) s.Mods = "none"; if (!Windows.Contains(s.Window)) s.Window = "1920x1080"; if (s.Help is not ("hints" or "off")) s.Help = "guide"; if (s.Theme is not ("light" or "dark")) s.Theme = "auto"; if (s.While is not ("stay" or "close")) s.While = "hide"; if (s.WorldRam != 0) s.WorldRam = Math.Clamp(s.WorldRam, RamMin, RamMax); return s;
     }
     public void Save() { if (Paths.Installed && !System.IO.File.Exists(Path.Combine(Paths.Project, Paths.Mark))) return; try { Paths.Write(File, JsonSerializer.SerializeToUtf8Bytes(this, new JsonSerializerOptions { WriteIndented = true })); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
 

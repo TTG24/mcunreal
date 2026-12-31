@@ -12,7 +12,7 @@
 #include "Player/MCOptions.h"
 #include "Player/MCUnrealPlayerController.h"
 #include "ProceduralMeshComponent.h"
-#include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
 #include "Render/MCLook.h"
 #include "Render/MCTextureUtil.h"
 #include "Render/MCUltraFx.h"
@@ -30,8 +30,8 @@ namespace
 enum { Rain, Snow, Bolt, Kinds }; UMaterialInterface *Skins[Kinds] = {}, *PaleRain = nullptr;
 UMaterialInterface* Skin(const TCHAR* Name, const TCHAR* Picture, bool bPale = false) // Pale: for the realistic look, in which blue stripes would stand out
 {
-	TArray<uint8> Png, Px, Turned; int32 W = 0, H = 0; if (!FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures") / Picture + TEXT(".png"))) || !MCDecodePngToBGRA(Png, W, H, Px)) return nullptr; if (bPale) for (int32 I = 0; I < Px.Num(); I += 4) { static const uint8 Grey[] = { 226, 214, 204 }; for (int32 K = 0; K < 3; ++K) Px[I + K] = (uint8)(Px[I + K] / 5 + Grey[K] * 4 / 5); Px[I + 3] = (uint8)(Px[I + 3] * 0.55f); }
-	for (int32 Y = H - 1; Y >= 0; --Y) Turned.Append(&Px[(int64)Y * W * 4], W * 4); UTexture2D* T = MCCreateTextureFromBGRA(*FString::Printf(TEXT("%s%s"), Picture, bPale ? TEXT("_look") : TEXT("")), MCVecTexPathFromCVar(), Turned.GetData(), W, H, false, bPale ? nullptr : &Png); if (T && !bPale && T->SRGB) { T->SRGB = false; T->CompressionSettings = TC_VectorDisplacementmap; T->UpdateResource(); } /* the colours as they are in the file, like every other picture of the world: decoded once more the rain was too dark */ UMaterialInterface* M = T ? MCMakeWorldMaterial(Name, T, true, true, true) : nullptr; if (auto* D = Cast<UMaterialInstanceDynamic>(M)) D->SetScalarParameterValue(TEXT("Veil"), 1); return M;
+	UTexture2D* T = MCLoadSheet(Picture, bPale ? *(FString(Picture) + TEXT("_look")) : Picture, [bPale](TArray<uint8>& Px) { static const uint8 Grey[] = { 226, 214, 204 }; if (bPale) for (int32 I = 0; I < Px.Num(); I += 4) { for (int32 K = 0; K < 3; ++K) Px[I + K] = (uint8)(Px[I + K] / 5 + Grey[K] * 4 / 5); Px[I + 3] = (uint8)(Px[I + 3] * 0.55f); } });
+	UMaterialInterface* M = T ? MCMakeWorldMaterial(Name, T, true, true, true) : nullptr; if (auto* D = Cast<UMaterialInstanceDynamic>(M)) D->SetScalarParameterValue(TEXT("Veil"), 1); return M;
 }
 struct FSheet // rectangles around the eye
 {
@@ -72,7 +72,7 @@ void UMCWeatherSubsystem::Tick(float Seconds)
 }
 void UMCWeatherSubsystem::Step() // twenty times a second
 {
-	Flash = FMath::Max(Flash - 1, 0); if (!GMC264TickRateManager.RunsNormally()) return; auto Boom = [](const FBolt& B, const TCHAR* Name, float Volume, float Pitch) { MCSoundManager::OnServerSound(Name, 3, B.At.X, B.At.Y, B.At.Z, Volume, Pitch + FMath::FRand() * 0.2f, FMath::Rand()); };
+	Flash = FMath::Max(Flash - 1, 0); if (!GMCPace.RunsNormally()) return; auto Boom = [](const FBolt& B, const TCHAR* Name, float Volume, float Pitch) { MCSoundManager::OnServerSound(Name, 3, B.At.X, B.At.Y, B.At.Z, Volume, Pitch + FMath::FRand() * 0.2f, FMath::Rand()); };
 	for (int32 I = Bolts.Num(); I-- > 0; )
 	{
 		FBolt& B = Bolts[I]; if (B.Life == 2) { Boom(B, TEXT("minecraft:entity.lightning_bolt.thunder"), 10000, 0.8f); Boom(B, TEXT("minecraft:entity.lightning_bolt.impact"), 2, 0.5f); } --B.Life; if (B.Life < 0 && B.Flashes && B.Life < -FMath::RandHelper(10)) { --B.Flashes; B.Life = 1; B.Shape = (int64)FMath::Rand() << 32 | FMath::Rand(); } if (B.Life >= 0) Flash = 2; else if (!B.Flashes) Bolts.RemoveAt(I); // it flashes up to three times more, each time in another shape

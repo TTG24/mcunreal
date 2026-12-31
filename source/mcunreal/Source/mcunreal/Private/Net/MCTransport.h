@@ -8,7 +8,7 @@
 #include <Winsock2.h>
 #include "Windows/HideWindowsPlatformTypes.h"
 
-// Raw TCP transport for the Minecraft protocol (26.4 dropped RakNet — plain Netty TCP).
+// Raw TCP transport for the Minecraft protocol
 //
 // Single IO thread owns the socket for BOTH recv and send (select-based, non-blocking socket).
 // The game thread never touches the socket directly — it enqueues outbound frames into a

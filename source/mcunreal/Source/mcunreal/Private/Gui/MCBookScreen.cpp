@@ -51,7 +51,7 @@ TSharedPtr<const FMCTextActs> FMCBookScreen::WordsAt(int32 GuiW, double X, doubl
 // ---- drawing ----
 TArray<FMCButton> FMCBookScreen::Buttons(int32 GuiW) const
 {
-	constexpr int32 Y = Top + Paper + 2, W = 98; const int32 Mid = GuiW / 2; auto One = [&](EPart Id, const TCHAR* Key, int32 X, bool bWorks = true) { return MCMenu_Button(Id, Key, X, Y, W, false, bWorks); }; const bool bMayTake = OnLectern() && Server() && Server()->JoinGameGameType != MC264::GT_ADVENTURE && Server()->JoinGameGameType != MC264::GT_SPECTATOR;
+	constexpr int32 Y = Top + Paper + 2, W = 98; const int32 Mid = GuiW / 2; auto One = [&](EPart Id, const TCHAR* Key, int32 X, bool bWorks = true) { return MCMenu_Button(Id, Key, X, Y, W, false, bWorks); }; const bool bMayTake = OnLectern() && Server() && Server()->JoinGameGameType != MCWire::Adventure && Server()->JoinGameGameType != MCWire::Spectator;
 	if (Mode == Signing) return { One(Finish, TEXT("book.finalizeButton"), Mid - 100, !TitleBox.Value.TrimStartAndEnd().IsEmpty()), One(Cancel, TEXT("gui.cancel"), Mid + 2) }; if (Mode == Writing) return { One(Sign, TEXT("book.signButton"), Mid - 100), One(Done, TEXT("gui.done"), Mid + 2) };
 	if (bMayTake) return { One(Done, TEXT("gui.done"), Mid - 100), One(Take, TEXT("lectern.take_book"), Mid + 2) }; return { MCMenu_Button(Done, TEXT("gui.done"), Mid - 100, Y, 200) };
 }

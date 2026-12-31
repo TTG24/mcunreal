@@ -11,7 +11,7 @@ namespace MCUnrealLauncher;
 
 static class Program
 {
-    public const string Version = "1.0.7"; public static bool Removing;
+    public const string Version = "1.0.8"; public static bool Removing;
     public static bool Hidden;                                     // everything stays off the screen and nothing takes the focus
     [STAThread] static int Main(string[] args)
     {
@@ -40,7 +40,7 @@ static class Program
         (string File, string Pose, double Time, double Scale)[] all = [("17-install", "place", 0.93, 1), ("18-install-day", "place", 0.47, 1), ("19-official", "official", 0.93, 1), ("20-official-day", "official", 0.47, 1), ("21-game", "game", 0.965, 1), ("22-settings-day", "settings", 0.47, 1), ("23-remove", "remove", 0.965, 1), ("26-news", "news", 0.965, 1), ("27-news-day", "news", 0.47, 1), ("24-crash-day", "crash", 0.44, 1), ("25-report-day", "report", 0.47, 1), ("1-sign-in", "signin", 0.705, 1), ("2-waiting", "wait", 0.60, 1), ("3-ready-evening", "ready", 0.735, 1), ("4-ready-night", "ready", 0.93, 1), ("5-ready-day", "ready", 0.40, 1), ("6-downloading", "downloading", 0.33, 1), ("7-settings", "settings", 0.62, 1), ("8-error", "error", 0.80, 1), ("9-crash", "crash", 0.66, 1), ("13-run-out", "over", 0.36, 1), ("14-code", "code", 0.60, 1), ("15-report", "report", 0.66, 1), ("16-report-sent", "thanks", 0.66, 1), ("10-app-id", "app", 0.45, 1), ("11-ready-150-percent", "ready", 0.72, 1.5), ("12-settings-150-percent", "settings", 0.27, 1.5)];
         foreach (var (file, pose, time, scale) in all)
         {
-            if (only.Length > 0 && !only.Contains(file.Split('-')[0])) continue; var s = new Shell(new Settings { Theme = time is > 0.36 and < 0.6 ? "light" : "dark" }, true); s.Scene.Jump(time, 40); s.Pose(pose); var box = new Border { Child = s, Width = 1120, Height = 680 };
+            if (only.Length > 0 && !only.Contains(file.Split('-')[0])) continue; var s = new Shell(new Settings { Theme = time is > 0.36 and < 0.6 ? "light" : "dark", Mods = pose == "settings" ? "fabric" : "none" }, true); s.Scene.Jump(time, 40); s.Pose(pose); var box = new Border { Child = s, Width = 1120, Height = 680 };
             for (int k = 0; k < 3; ++k) { box.Measure(new Size(1120, 680)); box.Arrange(new Rect(0, 0, 1120, 680)); box.UpdateLayout(); Pump(); } s.Pose(pose == "settings" ? "" : pose); box.UpdateLayout(); Pump();
             int m = 2; int w = (int)(1120 * scale), h = (int)(680 * scale); var back = new RenderTargetBitmap(w * m, h * m, 96 * scale * m, 96 * scale * m, PixelFormats.Pbgra32); back.Render(s.Scene);                                   // the landscape twice as fine, as the graphics card smooths its edges
             var smooth = new RenderTargetBitmap(w, h, 96 * scale, 96 * scale, PixelFormats.Pbgra32); var v = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality); using (var d = v.RenderOpen()) d.DrawImage(back, new Rect(0, 0, 1120, 680)); smooth.Render(v); s.Scene.Visibility = Visibility.Hidden; box.UpdateLayout(); smooth.Render(box);
@@ -141,6 +141,7 @@ static class Checks
                 case "install": MinecraftFolder.Install(Paths.Minecraft); Out("installed " + MinecraftFolder.UpToDate(Paths.Minecraft)); break;
                 case "remove": MinecraftFolder.Remove(Paths.Minecraft); Out("removed " + !MinecraftFolder.Installed(Paths.Minecraft)); break;
                 case "signout": Account.SignOut(); Out("out"); break;
+                case "mods": { var said = Environment.GetCommandLineArgs(); var which = said[Array.IndexOf(said, "mods") + 1]; await Mods.Ensure(which, _ => { }, stop.Token); Out("ready " + File.ReadAllText(Path.Combine(Mods.Folder(which), "loader.json")).ReplaceLineEndings("")); break; }
                 case "download": if (await Account.Resume(stop.Token) is not { Over: false }) { Out("nobody"); return 1; } var g = new GameFiles(_ => { }, Paths.Minecraft); var t = System.Diagnostics.Stopwatch.StartNew(); await g.Run(stop.Token); Out($"taken {g.Taken} fetched {g.Fetched} resumed {g.Resumed} repaired {g.Repaired} hashed {g.Checked} ms {t.ElapsedMilliseconds}"); break;
                 case "setup": var last = ""; var no = await Setup.Build(s => { if (s.Words != last) Out("  " + (last = s.Words)); }, stop.Token); Out($"setup gaps {no.Count} installed {Setup.Install()}"); foreach (var n in no) Out("  gap " + n); break;
                 case "report": var pr = Sealed.Load(Paths.Account); var rep = new Report(Report.ReadLog(Paths.Log, DateTime.MinValue), new Run(DateTime.UtcNow, 61, 3, new() { ["unrealeditor-mcunreal.dll"] = 0x7ff9b0000000 }), pr == null ? null : new Player((string)pr["name"], (string)pr["id"])); rep.Say(await Console.In.ReadToEndAsync()); Out(rep.Text()); break;
@@ -151,6 +152,7 @@ static class Checks
                 case "unhome": Home.Remove(args1.Contains("keep")); Out("gone"); break;
                 case "new": Out(await Pack.Newest(stop.Token) is { } nn ? $"new {Pack.IsNew(nn)} {nn.Name}" : "no release"); break;
                 case "ready": var l = Setup.Lacking(); Out(l.Count == 0 ? "ready" : "not ready: " + string.Join("; ", l)); break;
+                case "modclient": Out("half " + (ModClient.Prepare(new Settings { Mods = Environment.GetCommandLineArgs()[^1] is "neoforge" or "forge" ? Environment.GetCommandLineArgs()[^1] : "fabric" }, new Player("Tester", "00000000-0000-0000-0000-000000000000")) ?? "none")); break;
                 case "play": var end = await Game.Play(Settings.Load(), await Account.Resume(stop.Token) is { Over: false } ok ? ok : throw new Trouble("nobody", "Nobody is signed in", ""), n => Out("started " + n)); Out($"{(end.Crashed ? "crashed" : "ended")} {end.Code} {end.Note}"); break;
                 case "scene": var ls = new Landscape(); var tw = ls.Twins(); Out($"faces {ls.Faces} flicker {tw.Count}"); foreach (var x in tw.Take(args1.Length > 0 ? int.Parse(args1[0]) : 0)) Out(x); break;
                 case "graphics": if (args1.Length > 0) GameOptions.Choose(args1[0]); Out($"{GameOptions.Graphics} {GameOptions.Api}"); break;

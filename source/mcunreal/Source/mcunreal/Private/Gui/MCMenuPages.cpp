@@ -1,4 +1,5 @@
 #include "Gui/MCMenuPages.h"
+#include "Net/MCMods.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Entity/MCBabyDims.h"
@@ -51,7 +52,7 @@ int32 MCDye_Of(const FString& Name)
 }
 void MCMenu_DrawStack(FMCGuiList& L, const FStack& S, int32 X, int32 Y, const FString& Count, int32 Seed, bool bInUse, bool bCarried, const FMCItemPop* Pop)
 {
-	if (S.ItemId < 0) return; const auto& E = S.Ext; const int32 Lasts = S.MaxDamage > 0 ? S.MaxDamage : S.ItemId < (int32)MCItemIcons::GItemCount ? MCItemIcons::GItemMaxDamage[S.ItemId] : 0; FString Name = MCItemModels::NameOf(S.ItemId); Name.RemoveFromStart(TEXT("minecraft:"));
+	if (S.ItemId < 0) return; const auto& E = S.Ext; const int32 Lasts = S.MaxDamage > 0 ? S.MaxDamage : MCItem_Wear(S.ItemId); FString Name = MCItemModels::NameOf(S.ItemId); Name.RemoveFromStart(TEXT("minecraft:"));
 	if (Pop) Pop->Apply(L); if (!MCItemBundle_Draw(L, S, X, Y)) L.Item(MCItemViewId(S, bInUse, GMCHand.UsedTicks()), X, Y, MCPackItem_With(MCItemModels::TintsOf(E.Dye, E.bHasPotion, E.PotionColor, E.FireworkExplosion, E.bFoil, E.BannerPatterns, E.BaseColor), S, bInUse, bCarried), Seed); if (Pop && Pop->bActive) Pop->Restore(L);
 	MCItemTrim_Draw(L, S.ItemId, E.TrimMaterial, X, Y); int64 Full = 0, Of = 1; if (MCScr_IsBundleItem(S.ItemId)) for (const FMCHudState::FMCBundleSlotEntry& In : E.BundleItems) MCItemBundleEntryWeight(In, Full, Of);
 	MCItemDecor_Draw(L, X, Y, S.Count, S.Damage, Lasts, GMCHud.Cooldowns.Percent(MCItemCooldownGroup(TEXT("minecraft:") + Name, MCItemCooldownPatchGroup(E.Patch)), GScrPartial), Count, (int32)Full, (int32)Of);
@@ -192,7 +193,7 @@ struct FStonecutter : FChoices
 };
 struct FLoom : FChoices
 {
-	static constexpr int32 MostLayers = 6; TArray<FString> Patterns; uint32 Known = 0; FMCPortrait Flag{ TEXT("mcloomflag") }; TUniquePtr<mcm::ModelPart> Cloth;
+	static constexpr int32 MostLayers = 6; TArray<FString> Patterns; uint32 Known = 0; FMCPortrait Flag{ TEXT("mcloomflag") }; TUniquePtr<mcm::Parts> Cloth;
 	FLoom() : FChoices({ TEXT("loom"), 60, 13, 56, 56, 14, 119, 12, 15 }, 14, TEXT("ui.loom.select_pattern")) {}
 	virtual void Refresh() override
 	{
@@ -203,7 +204,7 @@ struct FLoom : FChoices
 	static FString Icon(const FString& Pattern) // the picture of a pattern as a texture of its own
 	{
 		static TMap<FString, FString> Made; static int32 For = -1; if (const int32 Now = MCReg_Version() * 1000 + MCPacks_Version(); For != Now) { For = Now; Made.Reset(); } if (const FString* Had = Made.Find(Pattern)) return *Had;
-		FString& Name = Made.Add(Pattern); const FString File = MCReg_PatternTexture(Pattern, TEXT("banner")); TArray<uint8> Png, Bgra; int32 W = 0, H = 0; if (const FMCGPackTexture* Own = MCPackWorldTexture(TEXT("mob/") + File)) { W = Own->W; H = Own->H; Bgra = Own->BGRA; }
+		FString& Name = Made.Add(Pattern); const FString File = MCReg_PatternTexture(Pattern, TEXT("banner")); TArray<uint8> Png, Bgra; int32 W = 0, H = 0; if (const FMCPackTexture* Own = MCPackWorldTexture(TEXT("mob/") + File)) { W = Own->W; H = Own->H; Bgra = Own->BGRA; }
 		else if (!FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/mob") / File + TEXT(".png"))) || !MCDecodePngToBGRA(Png, W, H, Bgra)) return Name;
 		TArray<FColor> Pixels; Pixels.SetNumUninitialized(W * H); FMemory::Memcpy(Pixels.GetData(), Bgra.GetData(), (SIZE_T)W * H * sizeof(FColor)); Name = TEXT("mcloomicon_") + Pattern.Replace(TEXT(":"), TEXT("_")).Replace(TEXT("/"), TEXT("_")); MCGui_SetPicture(Name, W, H, Pixels); return Name;
 	}
@@ -216,12 +217,12 @@ struct FLoom : FChoices
 	virtual void Under(const FMCPageDraw& P) override
 	{
 		FChoices::Under(P); if (MCMenu_Filled(0) && Layers(0).Num() >= MostLayers) { P.Sprite(TEXT("loom/error"), 138, 52, 26, 26); return; } if (!MCMenu_Filled(3)) return;
-		if (!Cloth && MCModels_Load()) if (auto It = mcm::Layers().find("standing_banner#flag"); It != mcm::Layers().end()) Cloth = MakeUnique<mcm::ModelPart>(It->second); if (!Cloth) return;
+		if (!Cloth && MCModels_Load()) if (auto It = mcm::Layers().find("standing_banner#flag"); It != mcm::Layers().end()) Cloth = MakeUnique<mcm::Parts>(It->second); if (!Cloth) return;
 		const TArray<TPair<int32, int32>> On = Layers(3); FString Base = MCItemModels::NameOf(MCScreen_GetSlot(3)->ItemId); Base.RemoveFromStart(TEXT("minecraft:")); Base.RemoveFromEnd(TEXT("_banner")); const int32 Dye = FMath::Max(0, MCDye_Of(Base)); uint32 Stamp = Dye + 1; for (const auto& L : On) Stamp = HashCombine(Stamp, L.Key * 16 + L.Value);
 		Flag.Stand(P.L, FIntRect(P.X + 141, P.Y + 8, P.X + 161, P.Y + 48), P.Scale, 16, 1.25f, 0, 0, Stamp, FVector3f::ZeroVector, [&](const FMCPose& Outer, const float*, FMCItemMeshes& Out)
 		{
-			FMCPose Hung = Outer; Hung.Translate(0, 0.25, 0); Cloth->resetPose(); for (auto& C : Cloth->Children) C->resetPose(); Cloth->getChild("flag")->xRot = -0.0025f * UE_PI; MCModel_Emit(*Cloth, Hung, FColor::White, 255, 0, Out.FindOrAdd(TEXT("mob/banner/banner_base"))); int32 Layer = 0;
-			auto Dyed = [&](const FString& File, int32 Color) { MCModel_Emit(*Cloth, Hung, GMCDye[FMath::Clamp(Color, 0, 15)], 255, 0.0015 * ++Layer, Out.FindOrAdd(File)); }; Dyed(TEXT("mob/banner/base"), Dye);
+			FMCPose Hung = Outer; Hung.Translate(0, 0.25, 0); Cloth->Root()->RestAll(); Cloth->Root()->Child("flag")->xRot = -0.0025f * UE_PI; MCModel_Emit(*Cloth->Root(), Hung, FColor::White, 255, 0, Out.FindOrAdd(TEXT("mob/banner/banner_base"))); int32 Layer = 0;
+			auto Dyed = [&](const FString& File, int32 Color) { MCModel_Emit(*Cloth->Root(), Hung, GMCDye[FMath::Clamp(Color, 0, 15)], 255, 0.0015 * ++Layer, Out.FindOrAdd(File)); }; Dyed(TEXT("mob/banner/base"), Dye);
 			for (const auto& One : On) { const FString Name = MCEntity_RegistryName(TEXT("minecraft:banner_pattern"), One.Key), File = MCReg_PatternTexture(Name, TEXT("banner")); if (Layer <= 16 && !Name.IsEmpty() && MCReg_HasTexture(File)) Dyed(TEXT("mob/") + File + (Name.Contains(TEXT("gradient")) ? TEXT("|t") : TEXT("")), One.Value); } return true;
 		});
 	}

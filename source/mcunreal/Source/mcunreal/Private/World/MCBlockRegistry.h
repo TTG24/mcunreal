@@ -24,6 +24,8 @@ struct FMCTile
 	uint16 X = 0, Y = 0, W = 0, H = 0;
 };
 
+struct FMCModState { uint8 Flags = 0, Light = 0, Sides = 0, Shifts = 0, Skip = 0, Connect = 0, Fluid = 0, Amount = 0, Falling = 0, Kind = 0, Leaves = 0; uint16 Block = 0; float Shade = 1; }; // a state that a mod has added. Flags, Skip, Connect as in FMCRenderState, Kind as FMCBlockState::Flags; Sides: a bit for every side that is wholly covered
+
 class UMCBlockRegistry
 {
 public:
@@ -33,7 +35,7 @@ public:
 	int32 AtlasH = 2048;
 	bool bLoaded = false;
 
-	bool Load(const FString& DataDir);
+	bool Load(const FString& DataDir); static const TArray<FMCModState>& Mods(); static int32 ModsFrom(); // what mods have added, and the number of the first one
 
 	const FMCBlockState* GetState(uint32 StateId) const
 	{

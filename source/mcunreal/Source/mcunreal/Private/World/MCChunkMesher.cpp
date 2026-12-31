@@ -1,403 +1,114 @@
-#include "MCChunkMesher.h"
-#include "Render/MCAtlasLayout.h"
+#include "World/MCChunkMesher.h"
+#include "HAL/IConsoleManager.h"
+#include "World/MCBlock.h"
 #include "World/MCEnvironment.h"
-#include "World/MCModels.h"
-#include "MCUnreal.h"
-#include "Render/MCTextureUtil.h"
-#include "HAL/ConsoleManager.h"
+#include "World/MCModModels.h"
+#include "World/MCSurround.h"
 
-using namespace GMCBlockModels;
-
-static TAutoConsoleVariable<int32> CVarMCAO(
-	TEXT("mc.render.ao"), 1,
-	TEXT("Baked per-vertex ambient occlusion (1, vanilla 26.4 BlockModelLighter) vs flat (0). "));
-
-static TAutoConsoleVariable<int32> CVarMCCutoutLeaves(
-	TEXT("mc.render.cutoutleaves"), 1,
-	TEXT("Leaves in the solid pass when 0. Synced from GMCOptions 'cutoutLeaves'."));
-
-static TAutoConsoleVariable<int32> CVarMCBiomeBlendRadius(
-	TEXT("mc.render.biomeblendradius"), 2,
-	TEXT("Biome colour blend radius 0..7 (ClientLevel.calculateBlockTint :1002-1024). Synced from GMCOptions 'biomeBlendRadius'."));
+static TAutoConsoleVariable<int32> CVarMCAO(TEXT("mc.render.ao"), 1, TEXT("The option Smooth Lighting: 1 soft shadows in corners, 0 every face one light"));
+static TAutoConsoleVariable<int32> CVarMCCutoutLeaves(TEXT("mc.render.cutoutleaves"), 1, TEXT("The option Cutout Leaves: 0 draws them without holes"));
+static TAutoConsoleVariable<int32> CVarMCBiomeBlendRadius(TEXT("mc.render.biomeblendradius"), 2, TEXT("The option Biome Blend: how many blocks round a place its colours are mixed from, 0 to 7"));
 
 namespace
 {
-	// Smooth light. The four neighbours that touch a face, as sides of the block (0 down, 1 up, 2 north, 3 south, 4 west, 5 east): two along one edge direction, two along the
-	// other. Corner i of the face lies towards the pair TouchPair(i); an odd side is the far end of its axis.
-	const uint8 GTouch[6][4] = { { 4, 5, 2, 3 }, { 5, 4, 2, 3 }, { 1, 0, 5, 4 }, { 4, 5, 0, 1 }, { 1, 0, 2, 3 }, { 0, 1, 2, 3 } };
-	struct FTouchPair { uint8 A, B; };
-	FTouchPair TouchPair(int32 Dir, int32 i) { return { GTouch[Dir][i < 2 ? 0 : 1], GTouch[Dir][i == 0 || i == 3 ? 3 : 2] }; }
-	// How much light sample i counts at corner v of a face that does not fill its side: the closer the corner lies to that sample, the more (Shape = the face's bounds, then 1 - bounds).
-	float TouchWeight(const float Shape[12], int32 Dir, int32 v, int32 i)
+constexpr auto& To = FMCSurround::To; enum : uint8 { IsLeaves = 1, IsSnow = 2, IsHanging = 4 }; constexpr uint8 SnowOnLeaves = 121;
+uint8 Trait(uint32 State) { static const TArray<uint8> T = [] { using namespace MCBlk; const FKinds& K = FKinds::Get(); TArray<uint8> A; A.SetNumUninitialized(K.Of.Num()); for (int32 I = 0; I < A.Num(); ++I) { const FB B{ (uint32)I }; A[I] = (B.Is(EF::Leaves) ? IsLeaves : 0) | (B.Is(EF::Snow) ? IsSnow : 0) | (MCHang_Kind(I) ? IsHanging : 0); } return A; }(); return T.IsValidIndex((int32)State) ? T[State] : 0; }
+
+// ---- light on a face ----
+// Each corner of a face touches four places in front of it: the one straight ahead, two beside that and the one between those two. It gets the mean of the four; that makes the soft shadows in corners.
+struct FSide { int32 Near[4]; uint8 Edge[4]; int32 Pair[4][2]; uint8 Corner[4]; }; // Near: steps to the four places beside; Edge: the same as ways; Pair: which two belong to a corner; Corner: which corner of the model's face that is
+const FSide* Sides()
+{
+	static const TArray<FSide> All = []
 	{
-		const FTouchPair At = TouchPair(Dir, v), To = TouchPair(Dir, i); return Shape[At.A + (To.A & 1 ? 0 : 6)] * Shape[At.B + (To.B & 1 ? 0 : 6)];
+		static const uint8 Edges[6][4] = { { 4, 5, 2, 3 }, { 5, 4, 2, 3 }, { 1, 0, 5, 4 }, { 4, 5, 0, 1 }, { 1, 0, 2, 3 }, { 0, 1, 2, 3 } }, First[6] = { 0, 2, 3, 0, 3, 1 }; TArray<FSide> A; A.SetNum(6);
+		for (int32 D = 0; D < 6; ++D) for (int32 K = 0; K < 4; ++K) { FSide& S = A[D]; S.Edge[K] = Edges[D][K]; S.Near[K] = To[Edges[D][K]]; S.Pair[K][0] = K / 2; S.Pair[K][1] = K == 0 || K == 3 ? 3 : 2; S.Corner[K] = (First[D] + K) & 3; } return A;
+	}(); return All.GetData();
+}
+struct FFaceLight { uint8 Bright[4]; int32 Light[4]; };
+struct FReach { float Low[3], High[3]; bool bWhole, bAtSide; }; // of a face in its block; bWhole: it fills the side, bAtSide: it lies on the side of the block, so the place in front of it lights it
+
+FReach ReachOf(const FMCBakedQuad& Q, const FMCRenderState& S)
+{
+	FReach R; for (int32 A = 0; A < 3; ++A) { R.Low[A] = FMath::Min(FMath::Min(Q.Pos[A], Q.Pos[3 + A]), FMath::Min(Q.Pos[6 + A], Q.Pos[9 + A])); R.High[A] = FMath::Max(FMath::Max(Q.Pos[A], Q.Pos[3 + A]), FMath::Max(Q.Pos[6 + A], Q.Pos[9 + A])); }
+	constexpr float E = 1e-4f; const int32 Own = Q.Dir < 2 ? 1 : Q.Dir < 4 ? 2 : 0; R.bWhole = true; for (int32 A = 0; A < 3; ++A) if (A != Own) R.bWhole &= R.Low[A] < E && R.High[A] > 1 - E; R.bAtSide = R.Low[Own] == R.High[Own] && ((Q.Dir & 1 ? R.High[Own] > 1 - E : R.Low[Own] < E) || S.Flags & FMCRenderState::CollisionFull); return R;
+}
+int32 Mean(int32 A, int32 B, int32 C, int32 Mid) // dark places are solid blocks: beside a lit place they take its light, else every wall would have a black rim
+{
+	if (((Mid >> 20 & 15) | 0) > 2 || (Mid >> 4 & 15) > 2) for (int32* P : { &A, &B, &C }) if (!*P) *P = Mid; else if (!(*P >> 20 & 15)) *P |= Mid & 0xFF0000; return (A + B + C + Mid) >> 2 & 0xFF00FF;
+}
+uint8 Byte(float V) { return (uint8)(int32)(V * 255); }
+
+void Soft(const FMCSurround& S, const FMCRenderState& Me, int32 I, const FMCBakedQuad& Q, float Shade, FFaceLight& Out)
+{
+	const FReach R = ReachOf(Q, Me); const FSide& Side = Sides()[Q.Dir]; const int32 Ahead = I + To[Q.Dir], Base = R.bAtSide ? Ahead : I; const int32 Mid = S.Seen[R.bAtSide || !(S.Is[Ahead]->Flags & FMCRenderState::SolidRender) ? Ahead : I]; const float MidShade = S.Is[Base]->Shade; float Bright[4]; int32 Light[4]; bool bThrough[4];
+	for (int32 K = 0; K < 4; ++K) bThrough[K] = (S.Is[Base + Side.Near[K] + To[Q.Dir]]->Flags & FMCRenderState::LightPermeable) != 0;
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const int32 A = Side.Pair[K][0], B = Side.Pair[K][1], Pa = Base + Side.Near[A], Pb = Base + Side.Near[B], Pc = bThrough[A] || bThrough[B] ? Pa + Side.Near[B] : Base + Side.Near[0]; // behind two walls nothing is seen of the fourth place
+		Bright[K] = (S.Is[Pb]->Shade + S.Is[Pa]->Shade + S.Is[Pc]->Shade + MidShade) * 0.25f; Light[K] = Mean(S.Seen[Pb], S.Seen[Pa], S.Seen[Pc], Mid);
 	}
-
-	// ---------------------------------------------------------------- vanilla block lighting
-	int32 PackLight(int32 Block, int32 Sky) { return Block << 4 | Sky << 20; }
-	int32 SkyOf(int32 P) { return P >> 20 & 15; }
-	int32 BlockOf(int32 P) { return P >> 4 & 15; }
-	int32 SmoothBlend(int32 A, int32 B, int32 C, int32 Center)
+	if (R.bWhole) { for (int32 K = 0; K < 4; ++K) { Out.Bright[Side.Corner[K]] = (uint8)(Byte(Bright[K]) * Shade); Out.Light[Side.Corner[K]] = Light[K]; } return; }
+	const auto Close = [&R](uint8 Way, bool bNear) { const int32 A = Way < 2 ? 1 : Way < 4 ? 2 : 0; const float V = Way & 1 ? R.High[A] : R.Low[A]; return bNear ? V : 1 - V; }; // a small face takes from all four corners of the side, as far as it lies towards each
+	for (int32 K = 0; K < 4; ++K)
 	{
-		if (SkyOf(Center) > 2 || BlockOf(Center) > 2)
-			for (int32* N : { &A, &B, &C }) { if (*N == 0) *N = Center; else if (SkyOf(*N) == 0) *N |= Center & 0xFF0000; }
-		return (A + B + C + Center) >> 2 & 16711935;
-	}
-	int32 WithEmission(int32 L, int32 E) { return E == 0 ? L : PackLight(FMath::Max(BlockOf(L), E), FMath::Max(SkyOf(L), E)); }
-
-	// States and light of one section plus two blocks around it (the lighter looks that far).
-	struct FSectionCache
-	{
-		static constexpr int32 N = 20;
-		uint32 State[N * N * N]; int32 Light[N * N * N]; const FMCRenderState* Facts[N * N * N];
-		int32 BX, BY, BZ;
-		static int32 Idx(int32 X, int32 Y, int32 Z) { return ((Y + 2) * N + Z + 2) * N + X + 2; } // section-local, -2..17
-		void Fill(const FMCWorldAccess& W, int32 X0, int32 Y0, int32 Z0, bool bSky)
-		{
-			BX = X0; BY = Y0; BZ = Z0; const FMCModelStore& M = FMCModelStore::Get();
-			for (int32 Y = -2, i = 0; Y < 18; ++Y) for (int32 Z = -2; Z < 18; ++Z) for (int32 X = -2; X < 18; ++X, ++i)
-			{
-				State[i] = W.GetStateId(X0 + X, Y0 + Y, Z0 + Z); Facts[i] = &M.State(State[i]);
-				Light[i] = PackLight(W.GetBlockLight(X0 + X, Y0 + Y, Z0 + Z), bSky ? W.GetSkyLight(X0 + X, Y0 + Y, Z0 + Z) : 0);
-			}
-		}
-		int32 Coords(int32 I) const { return Coords(*Facts[I], I); }
-		int32 Coords(const FMCRenderState& S, int32 I) const
-		{
-			if (S.Flags & FMCRenderState::Emissive) return 15728880;
-			return BlockOf(Light[I]) < S.LightEmission ? (Light[I] & 0xFF0000) | S.LightEmission << 4 : Light[I];
-		}
-	};
-	struct FQuadLight { uint8 Bright[4]; int32 Coords[4]; };
-	uint8 As8(float V) { return (uint8)FMath::FloorToInt32(V * 255.0f); }
-
-	float CardinalLight(int32 Dir, bool bNether) { static const float D[6] = { 0.5f, 1.0f, 0.8f, 0.8f, 0.6f, 0.6f }; return bNether && Dir < 2 ? 0.9f : D[Dir]; }
-
-	void QuadShape(const FMCBakedQuad& Q, const FMCRenderState& S, float Shape[12], bool& bPartial, bool& bCubic) // prepareQuadShape
-	{
-		float Mn[3] = { 32, 32, 32 }, Mx[3] = { -32, -32, -32 };
-		for (int32 k = 0; k < 4; ++k) for (int32 a = 0; a < 3; ++a) { Mn[a] = FMath::Min(Mn[a], Q.Pos[k * 3 + a]); Mx[a] = FMath::Max(Mx[a], Q.Pos[k * 3 + a]); }
-		const float V[6] = { Mn[1], Mx[1], Mn[2], Mx[2], Mn[0], Mx[0] }; for (int32 i = 0; i < 6; ++i) { Shape[i] = V[i]; Shape[i + 6] = 1.0f - V[i]; }
-		const int32 A = Q.Dir < 2 ? 1 : Q.Dir < 4 ? 2 : 0, T0 = A == 0 ? 1 : 0, T1 = A == 2 ? 1 : 2;
-		bPartial = Mn[T0] >= 1.0e-4f || Mn[T1] >= 1.0e-4f || Mx[T0] <= 0.9999f || Mx[T1] <= 0.9999f;
-		bCubic = Mn[A] == Mx[A] && ((Q.Dir & 1 ? Mx[A] > 0.9999f : Mn[A] < 1.0e-4f) || (S.Flags & FMCRenderState::CollisionFull));
-	}
-
-	const int32 DirStep[6] = { -FSectionCache::N * FSectionCache::N, FSectionCache::N * FSectionCache::N, -FSectionCache::N, FSectionCache::N, -1, 1 };
-
-	void LightSmooth(const FSectionCache& C, const FMCRenderState& S, int32 I, const FMCBakedQuad& Q, bool bNether, FQuadLight& Out) // prepareQuadAmbientOcclusion
-	{
-		float Shape[12]; bool bPartial, bCubic; QuadShape(Q, S, Shape, bPartial, bCubic);
-		const int32 D = DirStep[Q.Dir], Base = bCubic ? I + D : I; const uint8* Cr = GTouch[Q.Dir];
-		int32 L[4]; float Sh[4]; bool bPerm[4];
-		for (int32 c = 0; c < 4; ++c) { const int32 P = Base + DirStep[Cr[c]]; L[c] = C.Coords(P); Sh[c] = C.Facts[P]->Shade; bPerm[c] = (C.Facts[P + D]->Flags & FMCRenderState::LightPermeable) != 0; }
-		auto Corner = [&](int32 a, int32 b, float& OutS, int32& OutL) // vanilla falls back to corner 0 in all four cases
-		{
-			if (!bPerm[b] && !bPerm[a]) { OutS = Sh[0]; OutL = L[0]; return; }
-			const int32 P = Base + DirStep[Cr[a]] + DirStep[Cr[b]]; OutS = C.Facts[P]->Shade; OutL = C.Coords(P);
-		};
-		float S02, S03, S12, S13; int32 L02, L03, L12, L13; Corner(0, 2, S02, L02); Corner(0, 3, S03, L03); Corner(1, 2, S12, L12); Corner(1, 3, S13, L13);
-		const int32 LC = bCubic || !(C.Facts[I + D]->Flags & FMCRenderState::SolidRender) ? C.Coords(I + D) : C.Coords(I);
-		const float SC = C.Facts[Base]->Shade;
-		const float T[4] = { (Sh[3] + Sh[0] + S03 + SC) * 0.25f, (Sh[2] + Sh[0] + S02 + SC) * 0.25f, (Sh[2] + Sh[1] + S12 + SC) * 0.25f, (Sh[3] + Sh[1] + S13 + SC) * 0.25f };
-		const int32 K[4] = { SmoothBlend(L[3], L[0], L03, LC), SmoothBlend(L[2], L[0], L02, LC), SmoothBlend(L[2], L[1], L12, LC), SmoothBlend(L[3], L[1], L13, LC) };
-		static const uint8 Remap[6][4] = { { 0, 1, 2, 3 }, { 2, 3, 0, 1 }, { 3, 0, 1, 2 }, { 0, 1, 2, 3 }, { 3, 0, 1, 2 }, { 1, 2, 3, 0 } };
-		const float Card = CardinalLight(Q.ShadeDir >= 0 ? Q.ShadeDir : Q.Dir, bNether);
-		for (int32 v = 0; v < 4; ++v)
-		{
-			const int32 O = Remap[Q.Dir][v]; float B = T[v]; int32 Lc = K[v];
-			if (bPartial)
-			{
-				float w[4]; for (int32 i = 0; i < 4; ++i) w[i] = TouchWeight(Shape, Q.Dir, v, i);
-				B = FMath::Clamp(T[0] * w[0] + T[1] * w[1] + T[2] * w[2] + T[3] * w[3], 0.0f, 1.0f);
-				float Sk = 0, Bl = 0; for (int32 i = 0; i < 4; ++i) { Sk += (K[i] >> 16 & 255) * w[i]; Bl += (K[i] & 255) * w[i]; }
-				Lc = ((int32)Bl & 255) | ((int32)Sk & 255) << 16;
-			}
-			Out.Bright[O] = (uint8)(int32)(As8(B) * Card); Out.Coords[O] = Lc;
-		}
-	}
-
-	void FluidSpriteUV(const UMCBlockRegistry& Reg, int32 Tile, float SU, float SV, float& AU, float& AV)
-	{
-		if (Reg.Tiles.IsValidIndex(Tile))
-		{
-			float FU0, FV0, FU1, FV1;
-			MCAtlas().FrameUV((uint16)Tile, 0, FU0, FV0, FU1, FV1);
-			AU = FU0 + SU * (FU1 - FU0);
-			AV = FV0 + SV * (FV1 - FV0);
-		}
-		else { AU = 0.0f; AV = 0.0f; }
-	}
-	thread_local bool GMeshFar = false;
-	bool IsLeaves(const FMCModelStore& Models, const FMCRenderState& S) { const int64 Id = &S - &Models.State(0); return Id >= 0 && Id < 37840 && (GCBStateSkip[Id] & 64) != 0; }
-	template <class FTint> void EmitBaked(const FSectionCache& Cache, const FMCModelStore& Models, const FMCStateModel& Baked, const FMCRenderState& RS, int32 I, int32 WX, int32 WY, int32 WZ,
-		const FVector3f& Off, bool bNether, bool bLeaves, FTint& BiomeTint, FMCChunkMeshData& Out, int32* DirQuads)
-	{
-		TArray<const FMCModelPart*, TInlineAllocator<8>> PickedParts; Models.Collect(Baked, RS, WX, WY, WZ, PickedParts);
-		const FVector3f Shift = Off + FMCModelStore::Offset(RS, WX, WZ) * 16.0f;
-		const bool bAO = CVarMCAO.GetValueOnAnyThread() != 0 && RS.LightEmission == 0 && PickedParts.Num() && PickedParts[0]->bAO;
-		static const auto IsSnow = [](uint32 Id) { const FMCBlockState* B = GMCBlockRegistry.GetState(Id); return B && (B->Name == TEXT("snow") || B->Name == TEXT("minecraft:snow")); }; static uint32 SnowLo = 1, SnowHi = 0; static const bool bSnowKnown = [] { for (uint32 i = 0; i < 37840; ++i) if (IsSnow(i)) { if (SnowHi < SnowLo) SnowLo = i; SnowHi = i; } return true; }(); (void)bSnowKnown;
-		const int64 Me = &RS - &Models.State(0); const bool bOnLeaves = Me >= SnowLo && Me <= SnowHi && IsLeaves(Models, *Cache.Facts[I + DirStep[0]]); // a layer of snow on leaves sways with them (MCLit.cpp MakeUltra): the mark is 121 in the vertex alpha
-		int32 FaceKnown = 0, FaceShown = 0; FColor TintOf[2]; bool bTinted[2] = { false, false };
-		for (const FMCModelPart* Part : PickedParts) for (const FMCBakedQuad& Q : Part->Quads)
-		{
-			if (Q.Cull >= 0)
-			{
-				if (!(FaceKnown >> Q.Cull & 1)) { FaceKnown |= 1 << Q.Cull; if (Models.ShouldRenderFace(RS, *Cache.Facts[I + DirStep[Q.Cull]], Q.Cull) && !(bLeaves && GMeshFar && IsLeaves(Models, *Cache.Facts[I + DirStep[Q.Cull]]))) FaceShown |= 1 << Q.Cull; }
-				if (!(FaceShown >> Q.Cull & 1)) continue;
-			}
-			if (Q.Tile == 0xFFFF) continue;
-			FQuadLight L;
-			if (bAO) LightSmooth(Cache, RS, I, Q, bNether, L);
-			else // tesselateFlat
-			{
-				int32 At = I;
-				if (Q.Cull >= 0) At = I + DirStep[Q.Cull];
-				else { float Shape[12]; bool bPartial, bCubic; QuadShape(Q, RS, Shape, bPartial, bCubic); if (bCubic) At = I + DirStep[Q.Dir]; }
-				const int32 C = Cache.Coords(RS, At); const uint8 B = As8(CardinalLight(Q.ShadeDir >= 0 ? Q.ShadeDir : Q.Dir, bNether));
-				for (int32 k = 0; k < 4; ++k) { L.Coords[k] = C; L.Bright[k] = B; }
-			}
-			FColor T = FColor::White;
-			if (Q.Tint == 0 || Q.Tint == 1)
-			{
-				if (!bTinted[Q.Tint])
-				{
-					const auto& K = RS.Tint[Q.Tint]; bTinted[Q.Tint] = true;
-					TintOf[Q.Tint] = K.Kind == 0 ? FColor::White : K.Kind == 1 ? FColor(K.R, K.G, K.B) : K.Kind == 6 ? BiomeTint(2, WX, WY - 1, WZ) : BiomeTint(K.Kind, WX, WY, WZ);
-				}
-				T = TintOf[Q.Tint];
-			}
-			const bool bFastLeaves = bLeaves && CVarMCCutoutLeaves.GetValueOnAnyThread() == 0;
-			const bool bToSemi = Q.Layer == 2 && !bLeaves;
-			TArray<FMCVertex>& VB = bToSemi ? Out.SemiVerts : Out.SolidVerts; TArray<int32>& TB = bToSemi ? Out.SemiTris : Out.SolidTris;
-			const int32 Base = VB.Num();
-			for (int32 k = 0; k < 4; ++k)
-			{
-				FMCVertex& V = VB.AddDefaulted_GetRef(); const int32 B = L.Bright[k], C = WithEmission(L.Coords[k], Q.Emission);
-				V.Pos = FVector3f(Q.Pos[k * 3], Q.Pos[k * 3 + 1], Q.Pos[k * 3 + 2]) * 16.0f + Shift; V.UV = FVector2f(Q.AU[k], Q.AV[k]); V.Tile = Q.Tile;
-				// Vertex alpha 0 = fast leaves, drawn without the alpha test (SOLID has no alpha cutout); 255 = everything else.
-				V.Color = FColor((uint8)((T.R * B + 127) / 255), (uint8)((T.G * B + 127) / 255), (uint8)((T.B * B + 127) / 255), bFastLeaves ? 0 : bOnLeaves ? 121 : 255);
-				V.BlockLight = (uint8)(C & 255); V.SkyLight = (uint8)(C >> 16 & 255);
-			}
-			TB.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 });
-			++DirQuads[Q.Dir]; ++Out.LightSampleCount;
-		}
+		float B = 0, Sky = 0, Lamps = 0; const uint8 A0 = Side.Edge[Side.Pair[K][0]], B0 = Side.Edge[Side.Pair[K][1]]; for (int32 J = 0; J < 4; ++J) { const uint8 A1 = Side.Edge[Side.Pair[J][0]], B1 = Side.Edge[Side.Pair[J][1]]; const float W = Close(A0, A1 & 1) * Close(B0, B1 & 1); B += Bright[J] * W; Sky += (Light[J] >> 16) * W; Lamps += (Light[J] & 255) * W; }
+		Out.Bright[Side.Corner[K]] = (uint8)(Byte(FMath::Clamp(B, 0.0f, 1.0f)) * Shade); Out.Light[Side.Corner[K]] = ((int32)Lamps & 255) | ((int32)Sky & 255) << 16;
 	}
 }
 
-// ---- what hangs: chains, lanterns, signs. With ULTRA they swing (MCUltra.ush MCUltraHang). The free numbers of the vertex alpha tell the shader how: 1..120 = 1 + T (T - 1) / 2 + D, T the length of all that hangs together in blocks,
-// D how many blocks of it are above this one; 127 = the place it is fixed at. 121 = snow that lies on leaves and goes along with them. 0 and 255 keep their meaning, and every other look reads 1..127 like 255 (MCTerrainVertexFactory.ush).
-uint8 MCHang_Kind(uint32 StateId) // 1 chain, 2 lantern, 3 sign below a block, 4 sign at a wall; 0 does not hang
+// ---- the faces of a block ----
+struct FFaces
 {
-	static const TArray<uint8> Kinds = [] { TArray<uint8> K; K.SetNumZeroed(37840); for (uint32 i = 0; i < 37840; ++i) { const FMCBlockState* B = GMCBlockRegistry.GetState(i); if (!B) continue; const FString& N = B->Name; const FString* Ax = B->Props.Find(TEXT("axis")); const FString* Hg = B->Props.Find(TEXT("hanging"));
-		K[i] = N.EndsWith(TEXT("chain")) && Ax && *Ax == TEXT("y") ? 1 : N.EndsWith(TEXT("lantern")) && Hg && *Hg == TEXT("true") ? 2 : N.EndsWith(TEXT("wall_hanging_sign")) ? 4 : N.EndsWith(TEXT("hanging_sign")) ? 3 : 0; } return K; }();
-	return StateId < 37840 ? Kinds[StateId] : 0;
-}
-bool MCHang_At(uint32 Id, TFunctionRef<uint32(int32)> Rel, int32& D, int32& T) // Rel(n): the block n above (below: negative)
-{
-	const uint8 K = MCHang_Kind(Id); D = 0; T = 1; if (!K) return false; if (K == 4) return true; const auto Air = [](uint32 S) { const FMCBlockState* B = GMCBlockRegistry.GetState(S); return !B || B->Name.EndsWith(TEXT("air")) || B->Name.EndsWith(TEXT("water")); };
-	while (D < 40 && MCHang_Kind(Rel(D + 1)) == 1) ++D; if (Air(Rel(D + 1))) return false; /* fixed to nothing: it stands in the air as it is */ int32 Below = 0; if (K == 1) { while (Below < 40 && MCHang_Kind(Rel(-Below - 1)) == 1) ++Below; const uint8 End = MCHang_Kind(Rel(-Below - 1)); if (End == 2 || End == 3) ++Below; else if (!Air(Rel(-Below - 1))) return false; /* held at both ends */ }
-	T = D + 1 + Below; if (T > 15) { D -= T - 15; T = 15; } return D >= 0; // a very long one: only its lowest fifteen blocks move
+	const FMCModelStore& Models; const FMCWorldAccess* World; FMCChunkMeshData& Out; const bool bNether, bFar, bSoft, bHoles; TFunctionRef<FColor(int32 Kind, int32 X, int32 Y, int32 Z)> Tint; TArray<const FMCModelPart*, TInlineAllocator<8>> Parts;
+
+	bool Shows(const FMCSurround& S, int32 I, int32 Way, bool bLeaves) const { return Models.ShouldRenderFace(*S.Is[I], *S.Is[I + To[Way]], Way) && !(bLeaves && bFar && Trait(S.State[I + To[Way]]) & IsLeaves); } // far away nobody sees into a tree
+	void Add(const FMCSurround& S, int32 I, const FIntVector& At, const FVector3f& Origin)
+	{
+		const FMCRenderState& Me = *S.Is[I]; const FMCStateModel* Model = Models.Model(S.State[I]); if (!Model || !Model->bAnyQuads || (Model->bHides && S.Buried(I))) return;
+		const uint8 Traits = Trait(S.State[I]); const bool bLeaves = Traits & IsLeaves; int32 Known = 0, Shown = 0; if (Model->bHides) { for (int32 D = 0; D < 6; ++D) Shown |= Shows(S, I, D, bLeaves) << D; Known = 63; if (!Shown) return; } // most blocks have no face to show
+		Parts.Reset(); Models.Collect(*Model, Me, At.X, At.Y, At.Z, Parts); if (!Parts.Num()) return; const FVector3f Shift = Origin + FMCModelStore::Offset(Me, At.X, At.Z) * 16; const bool bSmooth = bSoft && !Me.LightEmission && Parts[0]->bAO; const int32 From = Out.SolidVerts.Num();
+		const uint8 Mark = bLeaves && !bHoles ? 0 : Traits & IsSnow && Trait(S.State[I + To[0]]) & IsLeaves ? SnowOnLeaves : 255; FColor Tints[2]; int32 Tinted = 0; FFaceLight L;
+		for (const FMCModelPart* Part : Parts) for (const FMCBakedQuad& Q : Part->Quads)
+		{
+			if (Q.Tile == 0xFFFF) continue; if (Q.Cull >= 0) { const int32 Bit = 1 << Q.Cull; if (!(Known & Bit)) { Known |= Bit; if (Shows(S, I, Q.Cull, bLeaves)) Shown |= Bit; } if (!(Shown & Bit)) continue; }
+			const float Shade = MCFace_Shade(Q.ShadeDir >= 0 ? Q.ShadeDir : Q.Dir, bNether);
+			if (bSmooth) Soft(S, Me, I, Q, Shade, L); else { const int32 P = Q.Cull >= 0 ? I + To[Q.Cull] : ReachOf(Q, Me).bAtSide ? I + To[Q.Dir] : I; const int32 One = FMCSurround::With(Me, S.Raw[P]); const uint8 B = Byte(Shade); for (int32 K = 0; K < 4; ++K) { L.Light[K] = One; L.Bright[K] = B; } }
+			FColor T = FColor::White; if (Q.Tint == 0 || Q.Tint == 1) { FColor& C = Tints[Q.Tint]; if (!(Tinted >> Q.Tint & 1)) { Tinted |= 1 << Q.Tint; const auto& K = Me.Tint[Q.Tint]; C = K.Kind == 0 ? FColor::White : K.Kind == 1 ? FColor(K.R, K.G, K.B) : K.Kind == 6 ? Tint(FMCTints::Grass, At.X, At.Y - 1, At.Z) : Tint(K.Kind, At.X, At.Y, At.Z); } T = C; }
+			const bool bSemi = Q.Layer == 2 && !bLeaves; TArray<FMCVertex>& Verts = bSemi ? Out.SemiVerts : Out.SolidVerts; TArray<int32>& Tris = bSemi ? Out.SemiTris : Out.SolidTris; const int32 Base = Verts.AddUninitialized(4); FMCVertex* V = &Verts[Base];
+			for (int32 K = 0; K < 4; ++K, ++V)
+			{
+				const int32 B = L.Bright[K], C = L.Light[K], Glow = Q.Emission << 4; const auto Dim = [B](uint8 X) { return (uint8)((X * B + 127) / 255); }; V->Pos = FVector3f(Q.Pos[K * 3], Q.Pos[K * 3 + 1], Q.Pos[K * 3 + 2]) * 16 + Shift; V->UV = FVector2f(Q.AU[K], Q.AV[K]); V->Tile = Q.Tile; V->Color = FColor(Dim(T.R), Dim(T.G), Dim(T.B), Mark);
+				if (Glow) { V->BlockLight = (uint8)FMath::Max(C & 240, Glow); V->SkyLight = (uint8)FMath::Max(C >> 16 & 240, Glow); } else { V->BlockLight = (uint8)C; V->SkyLight = (uint8)(C >> 16); }
+			}
+			const int32 New = Tris.AddUninitialized(6); int32* Tri = &Tris[New]; for (const int32 K : { 0, 1, 2, 0, 2, 3 }) *Tri++ = Base + K;
+		}
+		if (!(Traits & IsHanging) || !World) return; int32 D, T; if (MCHang_At(S.State[I], [&](int32 N) { return World->GetStateId(At.X, At.Y + N, At.Z); }, D, T)) for (int32 K = From; K < Out.SolidVerts.Num(); ++K) { FMCVertex& V = Out.SolidVerts[K]; V.Color.A = MCHang_Mark(At, S.State[I], *World, (V.Pos.Y - Origin.Y) / 16, D, T); }
+	}
+};
 }
 
 FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistry& Reg, const FMCWorldAccess& World, bool bFar)
-{ GMeshFar = bFar;
-	FMCChunkMeshData Out;
-	if (!Reg.bLoaded) return Out;
-
-	const int32 BaseX = Chunk.ChunkX * 16;
-	const int32 BaseZ = Chunk.ChunkZ * 16;
-	const int32 MinY = Chunk.MinSectionY; // section INDEX of section 0: overworld -64/16 = -4 (MCChunk.h:132)
-
-	int32 WaterOverlayTile = INDEX_NONE; // block/water_overlay, seen through glass and leaves
-	int32 WaterTile = INDEX_NONE, LavaTile = INDEX_NONE, WaterFlowTile = INDEX_NONE, LavaFlowTile = INDEX_NONE;
-	for (int32 t = 0; t < Reg.Tiles.Num(); ++t)
+{
+	FMCChunkMeshData Out; if (!Reg.bLoaded) return Out; static thread_local TUniquePtr<FMCSurround> Round; if (!Round) Round = MakeUnique<FMCSurround>(); FMCSurround& S = *Round; static thread_local int32 Usual = 0; Out.SolidVerts.Reserve(Usual); Out.SolidTris.Reserve(Usual / 4 * 6);
+	const FMCEnvironment& Env = FMCEnvironment::Get(); const bool bSky = Env.HasSkyLight(), bNether = Env.NetherShade(); const int32 X0 = Chunk.ChunkX * 16, Z0 = Chunk.ChunkZ * 16; FMCTints Tints(World, X0, Z0, CVarMCBiomeBlendRadius.GetValueOnAnyThread()); FMCFluids Fluids(Out, bNether);
+	FFaces Faces{ FMCModelStore::Get(), &World, Out, bNether, bFar, CVarMCAO.GetValueOnAnyThread() != 0, CVarMCCutoutLeaves.GetValueOnAnyThread() != 0, [&Tints](int32 Kind, int32 X, int32 Y, int32 Z) { return Tints.At(Kind, X, Y, Z); } };
+	for (int32 I = 0; I < Chunk.Sections.Num(); ++I)
 	{
-		if (Reg.Tiles[t].Key == TEXT("block/water_still")) WaterTile = t;
-		else if (Reg.Tiles[t].Key == TEXT("block/water_overlay")) WaterOverlayTile = t;
-		else if (Reg.Tiles[t].Key == TEXT("block/lava_still")) LavaTile = t;
-		else if (Reg.Tiles[t].Key == TEXT("block/water_flow")) WaterFlowTile = t;
-		else if (Reg.Tiles[t].Key == TEXT("block/lava_flow")) LavaFlowTile = t;
-	}
-
-	const FMCModelStore& Models = FMCModelStore::Get();
-	const FMCEnvironment& Env = FMCEnvironment::Get();
-	const bool bSkyDim = Env.HasSkyLight(), bNether = Env.NetherShade();
-	const TSharedPtr<const FMCBiomeColors, ESPMode::ThreadSafe> Colors = MCBiomeColors();
-	TMap<int64, FColor> TintCache;
-	const int32 BlendDist = CVarMCBiomeBlendRadius.GetValueOnAnyThread();
-	auto BiomeTint = [&](int32 Kind, int32 X, int32 Y, int32 Z) -> FColor
-	{
-		const int64 Key = ((int64)(Y + 2048) << 24) | ((int64)Kind << 16) | ((X & 255) << 8) | (Z & 255); // BlendDist constant per build, not in key
-		if (const FColor* F = TintCache.Find(Key)) return *F;
-		int32 R = 0, G = 0, B = 0;
-		for (int32 DZ = -BlendDist; DZ <= BlendDist; ++DZ) for (int32 DX = -BlendDist; DX <= BlendDist; ++DX)
+		const FMCSection& Section = Chunk.Sections[I]; if (Section.bSingle ? !Section.SingleStateId : !Section.NonEmptyCount) continue; const int32 Y0 = (Chunk.MinSectionY + I) * 16; S.Read(World, X0, Y0, Z0, bSky);
+		for (int32 Y = 0; Y < 16; ++Y) for (int32 Z = 0; Z < 16; ++Z) for (int32 X = 0, P = FMCSurround::At(0, Y, Z); X < 16; ++X, ++P)
 		{
-			int32 Id = World.GetBiomeId(X + DX, Y, Z + DZ); if (Id < 0) Id = World.GetBiomeId(X, Y, Z);
-			FColor C(145, 189, 89);
-			if (Colors && Colors->Grass.IsValidIndex(Id)) C = Kind == 2 ? MCBiome_GrassAt(*Colors, Id, X + DX, Z + DZ) : Kind == 3 ? Colors->Foliage[Id] : Kind == 4 ? Colors->Dry[Id] : Colors->Water[Id];
-			R += C.R; G += C.G; B += C.B;
-		}
-		const int32 Count = (2 * BlendDist + 1) * (2 * BlendDist + 1);
-		return TintCache.Add(Key, FColor((uint8)(R / Count), (uint8)(G / Count), (uint8)(B / Count)));
-	};
-	const TUniquePtr<FSectionCache> Cache = MakeUnique<FSectionCache>();
-
-	int32 DirQuads[6] = { 0, 0, 0, 0, 0, 0 };
-
-	for (int32 Sec = 0; Sec < Chunk.Sections.Num(); ++Sec)
-	{
-		const FMCSection& S = Chunk.Sections[Sec];
-		if (S.bSingle && S.SingleStateId == 0) continue; // all air
-		// NOTE: server sends single-value sections with nonEmptyCount==0 (e.g. the sapling
-		// superflat test world), so only skip non-single empty sections.
-		if (S.NonEmptyCount == 0 && !S.bSingle) continue;
-
-		const int32 SecBaseY = (MinY + Sec) * 16;
-		Cache->Fill(World, BaseX, SecBaseY, BaseZ, bSkyDim);
-		for (int32 Y = 0; Y < 16; ++Y)
-		{
-			for (int32 Z = 0; Z < 16; ++Z)
-			{
-				for (int32 X = 0; X < 16; ++X)
-				{
-					const uint32 StateId = S.GetStateId(X, Y, Z);
-					if (StateId == 0) continue;
-					const FMCBlockState* Info = Reg.GetState(StateId);
-					if (!Info) continue;
-					const int32 WX = BaseX + X;
-					const int32 WY = SecBaseY + Y;
-					const int32 WZ = BaseZ + Z;
-					// Vertices are CHUNK-LOCAL in X/Z, WORLD-Y up (FMCVertex.Pos doc, MCChunkMesher.h:16):
-					// the chunk actor sits at (ChunkX*1600, -ChunkZ*1600, 0) (MCWorldManager.cpp GetOrCreateActor,
-					// MCChunkActor.h:13-14), so vertex X/Z must NOT already include BaseX/BaseZ or the chunk is
-					// offset twice (was: every chunk landed ChunkX*1600 further out — terrain ~490m behind the
-					// camera -> 100% black P2 frame). World queries below still use WX/WY/WZ.
-					// Model-space origin: MC block = 16 model units (CubeModel/FaceInfo quads span
-					// 0..16 within a block), so the block origin is block index * 16, not the index.
-					// (Was Off=(X,WY,Z): every block's quad spanned [idx, idx+16] instead of
-					// [idx*16, idx*16+16] — 16x-overlapping 16m cubes; the camera ended up INSIDE a
-					// solid block's black (sky-light-0, two-sided) inner shell -> 100% black frames.)
-					const FVector3f Off((float)X * 16.0f, (float)WY * 16.0f, (float)Z * 16.0f);
-
-					if (const FMCRenderState& FS = Models.State(StateId); FS.Fluid)
-					{
-						const int32 I = FSectionCache::Idx(X, Y, Z), F = FS.Fluid; const FMCRenderState* const* N = &Cache->Facts[I];
-						const bool bLava = F == 2;
-						auto Own = [](const FMCRenderState& S) { return S.Amount / 9.0f; };
-						auto Height = [&](int32 P) { const FMCRenderState& S = *Cache->Facts[P]; return S.Fluid == F ? (Cache->Facts[P + DirStep[1]]->Fluid == F ? 1.0f : Own(S)) : S.Flags & FMCRenderState::Solid ? -1.0f : 0.0f; };
-						auto Hidden = [&](int32 Dir, float H) { const uint8 C = N[DirStep[Dir]]->Cover[Dir ^ 1]; return C != 0 && (Dir == 1 ? C == 16 && H == 1.0f : H <= C / 16.0f); }; // isFaceOccludedByNeighbor
-						auto Shown = [&](int32 Dir) { return N[DirStep[Dir]]->Fluid != F && FS.Cover[Dir] != 16; };
-						const bool bUp = N[DirStep[1]]->Fluid != F, bDown = Shown(0) && !Hidden(0, 0.8888889f);
-						const float HSelf = Height(I); float NW = 1, NE = 1, SW = 1, SE = 1;
-						if (HSelf < 1.0f)
-						{
-							const float HN = Height(I + DirStep[2]), HS = Height(I + DirStep[3]), HW = Height(I + DirStep[4]), HE = Height(I + DirStep[5]);
-							auto Avg = [&](float H2, float H1, int32 Corner)
-							{
-								if (H1 >= 1.0f || H2 >= 1.0f) return 1.0f;
-								float Sum = 0, W = 0; auto Take = [&](float H) { if (H >= 0.8f) { Sum += H * 10.0f; W += 10.0f; } else if (H >= 0.0f) { Sum += H; W += 1.0f; } };
-								if (H1 > 0.0f || H2 > 0.0f) { const float HC = Height(Corner); if (HC >= 1.0f) return 1.0f; Take(HC); }
-								Take(HSelf); Take(H1); Take(H2); return Sum / W;
-							};
-							NE = Avg(HN, HE, I + DirStep[2] + DirStep[5]); NW = Avg(HN, HW, I + DirStep[2] + DirStep[4]); SE = Avg(HS, HE, I + DirStep[3] + DirStep[5]); SW = Avg(HS, HW, I + DirStep[3] + DirStep[4]);
-						}
-						const FColor T = bLava ? FColor::White : BiomeTint(5, WX, WY, WZ);
-						auto LightAt = [&](int32 P) { const int32 A = Cache->Coords(P), B = Cache->Coords(P + DirStep[1]); return PackLight(FMath::Max(BlockOf(A), BlockOf(B)), FMath::Max(SkyOf(A), SkyOf(B))); };
-						TArray<FMCVertex>& VB = bLava ? Out.SolidVerts : Out.LiquidVerts; TArray<int32>& TB = bLava ? Out.SolidTris : Out.LiquidTris;
-						auto Face = [&](const FVector3f (&P)[4], const float (&U)[4], const float (&V)[4], int32 Tile, float Shade, int32 L, bool bBack)
-						{
-							if (Tile < 0) return;
-							const int32 Base = VB.Num(), B = FMath::RoundToInt32(Shade * 255.0f);
-							for (int32 k = 0; k < 4; ++k)
-							{
-								FMCVertex& Vt = VB.AddDefaulted_GetRef(); Vt.Pos = P[k] * 16.0f + Off; Vt.Tile = (uint16)Tile;
-								FluidSpriteUV(Reg, Tile, FMath::Lerp(U[k], 0.5f, 0.0005f), FMath::Lerp(V[k], 0.5f, 0.0005f), Vt.UV.X, Vt.UV.Y);
-								Vt.Color = FColor((uint8)(T.R * B / 255), (uint8)(T.G * B / 255), (uint8)(T.B * B / 255), 255); Vt.BlockLight = (uint8)(L & 255); Vt.SkyLight = (uint8)(L >> 16 & 255);
-							}
-							TB.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 });
-							if (bBack) TB.Append({ Base, Base + 2, Base + 1, Base, Base + 3, Base + 2 });
-						};
-						bool bUpBack = false;
-						for (int32 ox = -1; ox <= 1 && !bUpBack; ++ox) for (int32 oz = -1; oz <= 1; ++oz)
-						{
-							const FMCRenderState& A = *N[DirStep[1] + ox * DirStep[4] + oz * DirStep[2]];
-							if (A.Fluid != F && !(A.Flags & FMCRenderState::SolidRender)) bUpBack = true;
-						}
-						const int32 Still = bLava ? LavaTile : WaterTile, Flow = bLava ? LavaFlowTile : WaterFlowTile;
-						const float ShUp = CardinalLight(1, bNether), Lo = bDown ? 0.001f : 0.0f;
-						if (bUp && !Hidden(1, FMath::Min(FMath::Min(NW, SW), FMath::Min(SE, NE))))
-						{
-							NW -= 0.001f; SW -= 0.001f; SE -= 0.001f; NE -= 0.001f;
-							double FX = 0, FZ = 0;
-							for (int32 D = 2; D < 6; ++D)
-							{
-								const FMCRenderState& Nb = *N[DirStep[D]]; if (Nb.Fluid && Nb.Fluid != F) continue;
-								float NH = Own(Nb), Dist = 0.0f;
-								if (NH == 0.0f)
-								{
-									if (!(Nb.Flags & FMCRenderState::BlocksFlow)) { const FMCRenderState& Bl = *N[DirStep[D] + DirStep[0]]; if ((!Bl.Fluid || Bl.Fluid == F) && Own(Bl) > 0.0f) Dist = Own(FS) - (Own(Bl) - 0.8888889f); }
-								}
-								else Dist = Own(FS) - NH;
-								FX += (D == 5 ? 1 : D == 4 ? -1 : 0) * Dist; FZ += (D == 3 ? 1 : D == 2 ? -1 : 0) * Dist;
-							}
-							const FVector3f P[4] = { { 0, NW, 0 }, { 0, SW, 1 }, { 1, SE, 1 }, { 1, NE, 0 } };
-							if (FX == 0.0 && FZ == 0.0) Face(P, { 0, 0, 1, 1 }, { 0, 1, 1, 0 }, Still, ShUp, LightAt(I), bUpBack);
-							else
-							{
-								const float A = (float)FMath::Atan2(FZ, FX) - UE_HALF_PI, Sn = FMath::Sin(A) * 0.25f, Cs = FMath::Cos(A) * 0.25f;
-								Face(P, { 0.5f - Cs - Sn, 0.5f - Cs + Sn, 0.5f + Cs + Sn, 0.5f + Cs - Sn }, { 0.5f - Cs + Sn, 0.5f + Cs + Sn, 0.5f + Cs - Sn, 0.5f - Cs - Sn }, Flow, ShUp, LightAt(I), bUpBack);
-							}
-						}
-						if (bDown) Face({ { 0, Lo, 0 }, { 1, Lo, 0 }, { 1, Lo, 1 }, { 0, Lo, 1 } }, { 0, 1, 1, 0 }, { 0, 0, 1, 1 }, Still, CardinalLight(0, bNether), LightAt(I + DirStep[0]), false);
-						for (int32 D = 2; D < 6; ++D)
-						{
-							const float H0 = D == 2 ? NW : D == 3 ? SE : D == 4 ? SW : NE, H1 = D == 2 ? NE : D == 3 ? SW : D == 4 ? NW : SE;
-							if (!Shown(D) || Hidden(D, FMath::Max(H0, H1))) continue;
-							constexpr float E = 0.001f;
-							const float X0 = D == 2 ? 0.0f : D == 3 ? 1.0f : D == 4 ? E : 1.0f - E, X1 = D == 2 ? 1.0f : D == 3 ? 0.0f : X0, Z0 = D == 2 ? E : D == 3 ? 1.0f - E : D == 4 ? 1.0f : 0.0f, Z1 = D < 4 ? Z0 : 1.0f - Z0;
-							const int32 Side = !bLava && WaterOverlayTile >= 0 && (N[DirStep[D]]->Flags & FMCRenderState::WaterOverlay) ? WaterOverlayTile : Flow;
-							Face({ { X0, H0, Z0 }, { X1, H1, Z1 }, { X1, Lo, Z1 }, { X0, Lo, Z0 } }, { 0, 0.5f, 0.5f, 0 }, { (1 - H0) * 0.5f, (1 - H1) * 0.5f, 0.5f, 0.5f }, Side, ShUp * CardinalLight(D, bNether), LightAt(I), Side != WaterOverlayTile);
-						}
-					}
-
-										const EMCSpecial Special = MCSpecial_KindOf(StateId);
-					if (Special != EMCSpecial::None) Out.Specials.Add({ WX, WY, WZ, StateId, Special });
-
-					if (const FMCStateModel* Baked = Models.Model(StateId); Baked && Baked->bAnyQuads)
-					{
-						// bit 6 of Skip = block class chain contains LeavesBlock (MCBlockRegistry.h:77).
-						const int32 HangFrom = Out.SolidVerts.Num(); EmitBaked(*Cache, Models, *Baked, Models.State(StateId), FSectionCache::Idx(X, Y, Z), WX, WY, WZ, Off, bNether, (Info->Skip & 64) != 0, BiomeTint, Out, DirQuads);
-						if (int32 Hd, Ht; MCHang_Kind(StateId) && MCHang_At(StateId, [&](int32 n) { return World.GetStateId(WX, WY + n, WZ); }, Hd, Ht)) for (int32 v = HangFrom; v < Out.SolidVerts.Num(); ++v)
-						{
-							const float Up = (Out.SolidVerts[v].Pos.Y - Off.Y) / 16.0f; const int32 At = Hd - (Up >= 0.9999f ? 1 : 0); Out.SolidVerts[v].Color.A = At < 0 || (Ht == 1 && Up > 0.874f && MCHang_Kind(StateId) == 4) ? 127 : (uint8)(1 + Ht * (Ht - 1) / 2 + At);
-						}
-						continue;
-					}
-				}
-			}
+			const uint32 State = S.State[P]; if (!State) continue; const FIntVector At(X0 + X, Y0 + Y, Z0 + Z); const FVector3f Origin(X * 16.0f, At.Y * 16.0f, Z * 16.0f); // corners are counted from the column, 16 to a block; the column itself stands at its place in the world
+			if (const uint8 Fluid = S.Is[P]->Fluid) { const int32 Mod = S.Is[P]->Other - 1; const MCModModels::FFluid* Of = MCModModels::Fluids().IsValidIndex(Mod) ? &MCModModels::Fluids()[Mod] : nullptr; const auto K = Of ? Of->Kind : 0; Fluids.Add(S, P, Origin, Of ? K == 0 ? FColor::White : K == 1 ? Of->Color : Tints.At(K, At.X, At.Y, At.Z) : Fluid == 2 ? FColor::White : Tints.At(FMCTints::Water, At.X, At.Y, At.Z)); } if (const EMCSpecial Kind = MCSpecial_KindOf(State); Kind != EMCSpecial::None) Out.Specials.Add({ At.X, At.Y, At.Z, State, Kind }); Faces.Add(S, P, At, Origin);
 		}
 	}
-
-	UE_LOG(LogMCNoise, Log, TEXT("MCBuildCensus: verts=%d semi=%d quads D=%d U=%d N=%d S=%d W=%d E=%d"),
-		Out.SolidVerts.Num(), Out.SemiVerts.Num(), DirQuads[0], DirQuads[1], DirQuads[2], DirQuads[3], DirQuads[4], DirQuads[5]);
-
-	return Out;
+	Usual = Out.SolidVerts.Num(); return Out;
 }
 
-// MovingBlockFeatureRenderer: one block as if it stood alone at X, Y, Z with the light of the world around it. Vertices relative to the block. Game thread.
-FMCChunkMeshData FMC_BuildSingleBlock(uint32 StateId, int32 X, int32 Y, int32 Z, const FMCWorldAccess& World)
+FMCChunkMeshData FMC_BuildSingleBlock(uint32 State, int32 X, int32 Y, int32 Z, const FMCWorldAccess& World) // alone in the air, with the light and the colours of a place in the world; corners are counted from the block
 {
-	FMCChunkMeshData Out; const FMCModelStore& Models = FMCModelStore::Get(); const FMCStateModel* Baked = Models.Model(StateId); if (!Baked || !Baked->bAnyQuads) return Out;
-	const FMCEnvironment& Env = FMCEnvironment::Get(); const bool bSky = Env.HasSkyLight(), bNether = Env.NetherShade();
-	static FSectionCache* C = nullptr; if (!C) { C = new FSectionCache(); for (int32 i = 0; i < FSectionCache::N * FSectionCache::N * FSectionCache::N; ++i) { C->State[i] = 0; C->Light[i] = 0; C->Facts[i] = &Models.State(0); } }
-	for (int32 DY = -2; DY <= 2; ++DY) for (int32 DZ = -2; DZ <= 2; ++DZ) for (int32 DX = -2; DX <= 2; ++DX) C->Light[FSectionCache::Idx(8 + DX, 8 + DY, 8 + DZ)] = PackLight(World.GetBlockLight(X + DX, Y + DY, Z + DZ), bSky ? World.GetSkyLight(X + DX, Y + DY, Z + DZ) : 0);
-	const int32 I = FSectionCache::Idx(8, 8, 8); C->State[I] = StateId; C->Facts[I] = &Models.State(StateId);
-	const TSharedPtr<const FMCBiomeColors, ESPMode::ThreadSafe> Colors = MCBiomeColors(); const int32 Id = World.GetBiomeId(X, Y, Z);
-	auto Tint = [&](int32 Kind, int32 TX, int32, int32 TZ) { if (!Colors || !Colors->Grass.IsValidIndex(Id)) return FColor::White; return Kind == 2 ? MCBiome_GrassAt(*Colors, Id, TX, TZ) : Kind == 3 ? Colors->Foliage[Id] : Kind == 4 ? Colors->Dry[Id] : Colors->Water[Id]; };
-	// cutoutLeaves leaf detection (no Reg here): GCBStateSkip bit 6 (MCBlockRegistry.h:77),
-	// same 37840-state bound as GCBStateOf (MCBlockModels.generated.h:116488).
-	const bool bLeaves = StateId < 37840 && (GCBStateSkip[StateId] & 64) != 0;
-	int32 Dirs[6] = {}; EmitBaked(*C, Models, *Baked, *C->Facts[I], I, X, Y, Z, FVector3f::ZeroVector, bNether, bLeaves, Tint, Out, Dirs);
-	C->State[I] = 0; C->Facts[I] = &Models.State(0); return Out;
+	static TUniquePtr<FMCSurround> Alone; const FMCModelStore& Models = FMCModelStore::Get(); if (!Alone) Alone = MakeUnique<FMCSurround>(); FMCSurround& S = *Alone; const FMCEnvironment& Env = FMCEnvironment::Get(); const bool bSky = Env.HasSkyLight(); for (int32 I = 0; I < FMCSurround::All; ++I) { S.State[I] = 0; S.Is[I] = &Models.State(0); }
+	constexpr int32 M = 8; const int32 Mid = FMCSurround::At(M, M, M); S.State[Mid] = State; S.Is[Mid] = &Models.State(State); for (int32 C = -2; C < 3; ++C) for (int32 B = -2; B < 3; ++B) for (int32 A = -2; A < 3; ++A) { const int32 I = FMCSurround::At(M + A, M + B, M + C); S.Raw[I] = (uint8)((bSky ? World.GetSkyLight(X + A, Y + B, Z + C) << 4 : 0) | World.GetBlockLight(X + A, Y + B, Z + C)); S.Seen[I] = FMCSurround::With(*S.Is[I], S.Raw[I]); }
+	const auto Colors = MCBiomeColors(); const int32 Biome = World.GetBiomeId(X, Y, Z); const bool bKnown = Colors && Colors->Grass.IsValidIndex(Biome); FMCChunkMeshData Out;
+	FFaces{ Models, nullptr, Out, Env.NetherShade(), false, CVarMCAO.GetValueOnAnyThread() != 0, CVarMCCutoutLeaves.GetValueOnAnyThread() != 0, [&](int32 Kind, int32 A, int32, int32 B) { return !bKnown ? FColor::White : Kind == FMCTints::Grass ? MCBiome_GrassAt(*Colors, Biome, A, B) : (Kind == FMCTints::Foliage ? Colors->Foliage : Kind == FMCTints::Dry ? Colors->Dry : Colors->Water)[Biome]; } }.Add(S, Mid, FIntVector(X, Y, Z), FVector3f::ZeroVector); return Out;
 }

@@ -5,19 +5,12 @@
 #include "Gui/MCGuiOps.h"
 #include "MCMat.h"
 #include "MCUltra.h"
-#include "MaterialDomain.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialExpressionCustom.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionScreenPosition.h"
-#include "Materials/MaterialExpressionTextureCoordinate.h"
-#include "Materials/MaterialExpressionTextureObjectParameter.h"
-#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Render/MCEnvTexture.h"
+#include "Render/MCGraph.h"
 #include "Render/MCLook.h"
-#include "UObject/Package.h"
-#include "UObject/UnrealType.h"
 #include "World/MCEnvironment.h"
 
 namespace
@@ -34,14 +27,10 @@ FString Stars(int32 Layers) // a function of Uv: every layer as (cosine, sine, s
 }
 UMaterial* Build(EKind Kind, const TCHAR* Name, UTexture2D* Sky, UTexture2D* Star)
 {
-	const bool bScreen = Kind == Screen; UMaterial* M = NewObject<UMaterial>(GetTransientPackage(), FName(Name)); M->MaterialDomain = bScreen ? MD_UI : MD_Surface; M->SetShadingModel(MSM_Unlit); M->BlendMode = BLEND_Opaque; M->TwoSided = false; UMaterialEditorOnlyData* Editor = M->GetEditorOnlyData();
-	auto* Code = NewObject<UMaterialExpressionCustom>(M); Editor->ExpressionCollection.AddExpression(Code); Code->OutputType = CMOT_Float3; Code->Inputs.Reset(); auto Give = [&](const TCHAR* As, UMaterialExpression* E) { Editor->ExpressionCollection.AddExpression(E); FCustomInput I; I.InputName = As; I.Input.Expression = E; Code->Inputs.Add(I); };
-	auto Picture = [&](const TCHAR* As, const TCHAR* Slot, UTexture2D* T) { auto* E = NewObject<UMaterialExpressionTextureObjectParameter>(M); E->ParameterName = Slot; E->Texture = T; E->SamplerType = SAMPLERTYPE_LinearColor; Give(As, E); }; auto Number = [&](const TCHAR* As) { auto* E = NewObject<UMaterialExpressionScalarParameter>(M); E->ParameterName = As; Give(As, E); };
-	const FString Start = TEXT("float2 Uv = float2(Scr.x, 1.0 - Scr.y);\n") + Stars(Kind == Gateway ? 16 : 15); if (bScreen) Code->Code = Start + TEXT("float3 G = saturate(C.rgb); return lerp(G / 12.92, pow((G + 0.055) / 1.055, 2.4), step(0.04045, G));"); // Slate turns linear colours into those of the screen
-	else Code->Code = Start + TEXT("#if PIXELSHADER\n[branch] if (Deep > 0.5) { /* ULTRA: a sky with depth under the frame, seen as through a window: stars of whole pixels in six sheets, the farther the slower, and a slow green and blue haze */\n const float3 Wb = DFFmodDemote(ResolvedView.WorldCameraOrigin, 409600.0) * 0.01 + Rel * 0.01, Dn = normalize(Rel); const float2 Vd = Dn.xy / max(abs(Dn.z), 0.12); const float Tm = GameTime * 1200.0; float3 Ad = 0; float Fd = 1.0;\n [loop] for (int k = 0; k < 6; ++k) { const float Dp = 0.35 * pow(1.75, k), Px = 16.0 / (1.0 + 0.55 * k); const float2 X = Wb.xy + Vd * Dp + float2(0.012, 0.007) * Tm * (k + 1) * 0.35, Cl = floor(X * Px); const float Hh = frac(sin(dot(Cl + k * 17.0, float2(12.9898, 78.233))) * 43758.5453); if (Hh > 0.965) { const float Tw = 0.55 + 0.45 * sin(Tm * (0.6 + 2.0 * frac(Hh * 91.7)) + Hh * 700.0); Ad += lerp(float3(0.30, 0.95, 0.78), float3(0.62, 0.55, 1.0), frac(Hh * 313.0)) * (Hh - 0.955) * 26.0 * Tw * Fd; } Fd *= 0.80; }\n const float2 Nb = Wb.xy * 0.55 + Vd * 1.6; const float Hz = 0.5 + 0.25 * sin(Nb.x * 1.3 + Tm * 0.11 + sin(Nb.y * 1.7 - Tm * 0.07) * 1.4) + 0.25 * sin(Nb.y * 1.9 - Tm * 0.09 + sin(Nb.x * 1.1) * 1.8); C.rgb = C.rgb * 0.60 + Ad + lerp(float3(0.004, 0.035, 0.050), float3(0.030, 0.150, 0.125), Hz * Hz) * 1.3; }\n#endif\n") + TEXT("float3 D = float3(Rel.x, Rel.z, Rel.y) * 0.01;\n") + MCENV_HLSL_FOG + TEXT("return pow(max(C.rgb, 0.0), 2.2);");
-	Give(TEXT("Scr"), bScreen ? (UMaterialExpression*)NewObject<UMaterialExpressionTextureCoordinate>(M) : NewObject<UMaterialExpressionScreenPosition>(M)); Picture(TEXT("SkyTex"), TEXT("EndSky"), Sky); Picture(TEXT("PortalTex"), TEXT("EndStars"), Star); Number(TEXT("GameTime")); Number(TEXT("Deep")); // the picture belongs to the screen, not to the block
-	if (!bScreen) { Picture(TEXT("EnvTex"), TEXT("EnvTex"), MCEnvTexture()); auto* At = NewObject<UMaterialExpressionWorldPosition>(M); At->WorldPositionShaderOffset = WPT_CameraRelative; Give(TEXT("Rel"), At); }
-	if (FExpressionInput* I = M->GetExpressionInputForProperty(MP_EmissiveColor)) { I->Expression = Code; I->OutputIndex = 0; } M->PreEditChange(nullptr); FPropertyChangedEvent Changed(nullptr); M->PostEditChangeProperty(Changed); M->AddToRoot(); MCMat::Keep(M, Name); return M;
+	const bool bScreen = Kind == Screen; const FString Start = TEXT("float2 Uv = float2(Scr.x, 1.0 - Scr.y);\n") + Stars(Kind == Gateway ? 16 : 15); FMCGraph G(Name, BLEND_Opaque, false, bScreen ? Start + TEXT("float3 G = saturate(C.rgb); return lerp(G / 12.92, pow((G + 0.055) / 1.055, 2.4), step(0.04045, G));") /* Slate turns linear colours into those of the screen */
+		: Start + TEXT("#if PIXELSHADER\n[branch] if (Deep > 0.5) { /* ULTRA: a sky with depth under the frame, seen as through a window: stars of whole pixels in six sheets, the farther the slower, and a slow green and blue haze */\n const float3 Wb = DFFmodDemote(ResolvedView.WorldCameraOrigin, 409600.0) * 0.01 + Rel * 0.01, Dn = normalize(Rel); const float2 Vd = Dn.xy / max(abs(Dn.z), 0.12); const float Tm = GameTime * 1200.0; float3 Ad = 0; float Fd = 1.0;\n [loop] for (int k = 0; k < 6; ++k) { const float Dp = 0.35 * pow(1.75, k), Px = 16.0 / (1.0 + 0.55 * k); const float2 X = Wb.xy + Vd * Dp + float2(0.012, 0.007) * Tm * (k + 1) * 0.35, Cl = floor(X * Px); const float Hh = frac(sin(dot(Cl + k * 17.0, float2(12.9898, 78.233))) * 43758.5453); if (Hh > 0.965) { const float Tw = 0.55 + 0.45 * sin(Tm * (0.6 + 2.0 * frac(Hh * 91.7)) + Hh * 700.0); Ad += lerp(float3(0.30, 0.95, 0.78), float3(0.62, 0.55, 1.0), frac(Hh * 313.0)) * (Hh - 0.955) * 26.0 * Tw * Fd; } Fd *= 0.80; }\n const float2 Nb = Wb.xy * 0.55 + Vd * 1.6; const float Hz = 0.5 + 0.25 * sin(Nb.x * 1.3 + Tm * 0.11 + sin(Nb.y * 1.7 - Tm * 0.07) * 1.4) + 0.25 * sin(Nb.y * 1.9 - Tm * 0.09 + sin(Nb.x * 1.1) * 1.8); C.rgb = C.rgb * 0.60 + Ad + lerp(float3(0.004, 0.035, 0.050), float3(0.030, 0.150, 0.125), Hz * Hz) * 1.3; }\n#endif\n") + TEXT("float3 D = float3(Rel.x, Rel.z, Rel.y) * 0.01;\n") + TEXT("return MCScreen(MCThroughAir(EnvTex, C.rgb, Rel.xzy * 0.01, 1), 1).rgb;"), CMOT_Float3);
+	if (bScreen) { G.M->MaterialDomain = MD_UI; G.Coord(TEXT("Scr"), 0); } else { G.Give(TEXT("Scr"), G.Node<UMaterialExpressionScreenPosition>()); G.Picture(TEXT("EnvTex"), MCEnvTexture()); G.Place(); } // the picture belongs to the screen, not to the block
+	G.Picture(TEXT("SkyTex"), Sky, TEXT("EndSky")); G.Picture(TEXT("PortalTex"), Star, TEXT("EndStars")); G.Number(TEXT("GameTime")); G.Number(TEXT("Deep")); return G.Done();
 }
 #endif
 UMaterialInstanceDynamic* Material(EKind Kind)

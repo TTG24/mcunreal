@@ -5,34 +5,28 @@
 #include "Internationalization/Internationalization.h"
 #include "MCUnreal.h"
 #include "Misc/Base64.h"
+#include "Misc/SecureHash.h"
 #include "Render/MCTextureUtil.h"
 
-FMCRichText Rlm_Age(int64 Ms)
+FMCRichText Rlm_Age(int64 Ms) // how long ago
 {
-	if (Ms < 0) return Rlm_T(TEXT("mco.util.time.now")); const int64 S = Ms / 1000; const auto T = [](const TCHAR* Key, int64 N) { return Rlm_T(Key, { LexToString(N) }); };
-	return S < 60 ? T(TEXT("mco.time.secondsAgo"), S) : S < 3600 ? T(TEXT("mco.time.minutesAgo"), S / 60) : S < 86400 ? T(TEXT("mco.time.hoursAgo"), S / 3600) : T(TEXT("mco.time.daysAgo"), S / 86400);
+	struct FUnit { const TCHAR* Name; int64 Seconds; }; static const FUnit Units[] = { { TEXT("days"), 86400 }, { TEXT("hours"), 3600 }, { TEXT("minutes"), 60 }, { TEXT("seconds"), 1 } }; if (Ms < 0) return Rlm_T(TEXT("mco.util.time.now")); const FUnit* U = Units; while (U->Seconds > 1 && Ms / 1000 < U->Seconds) ++U; return Rlm_T(*FString::Printf(TEXT("mco.time.%sAgo"), U->Name), { LexToString(Ms / 1000 / U->Seconds) });
 }
 int64 Rlm_UtcMs() { return (FDateTime::UtcNow() - FDateTime::FromUnixTimestamp(0)).GetTicks() / ETimespan::TicksPerMillisecond; }
 FMCRichText Rlm_AgeFrom(int64 InstantMs) { return Rlm_Age(Rlm_UtcMs() - InstantMs); }
-FString Rlm_LocalDate(int64 InstantMs, bool bWithTime)
+FString Rlm_LocalDate(int64 Ms, bool bWithTime) // as this computer writes dates, by its own clock
 {
-	const FDateTime Utc = FDateTime::FromUnixTimestamp(0) + FTimespan(InstantMs * ETimespan::TicksPerMillisecond); const FCulturePtr C = FInternationalization::Get().GetCulture(FPlatformMisc::GetDefaultLocale());
-	return (bWithTime ? FText::AsDateTime(Utc, EDateTimeStyle::Short, EDateTimeStyle::Short, FString(), C) : FText::AsDate(Utc, EDateTimeStyle::Short, FString(), C)).ToString(); // an empty time zone = the one of this computer
+	const FCulturePtr Here = FInternationalization::Get().GetCulture(FPlatformMisc::GetDefaultLocale()); const FDateTime T = FDateTime::FromUnixTimestamp(Ms / 1000); constexpr auto Short = EDateTimeStyle::Short; return bWithTime ? FText::AsDateTime(T, Short, Short, FString(), Here).ToString() : FText::AsDate(T, Short, FString(), Here).ToString();
 }
 void Rlm_PlayerFace(FRlmG& G, int32 X, int32 Y, int32 Size, const FGuid& Player)
 {
-	FMCProfile P; P.Id = Player; P.bId = true; const FString Skin = Player.IsValid() ? MCSkin_Head(P) : TEXT("mob/") + MCEntity_DefaultSkin(Player);
-	G.L.Texture(TEXT("head:") + Skin, X, Y, 8, 8, Size, Size, 64, 64); G.L.Texture(TEXT("hat:") + Skin, X, Y, 40, 8, Size, Size, 64, 64);
+	FString Skin = TEXT("mob/") + MCEntity_DefaultSkin(Player); if (Player.IsValid()) { FMCProfile Of; Of.Id = Player; Of.bId = true; Skin = MCSkin_Head(Of); } for (const bool bHat : { false, true }) G.L.Texture((bHat ? TEXT("hat:") : TEXT("head:")) + Skin, X, Y, bHat ? 40 : 8, 8, Size, Size, 64, 64);
 }
 
-FString Rlm_TemplateTexture(const FString& Id, const FString& Image, bool bImage)
+FString Rlm_TemplateTexture(const FString& Id, const FString& Encoded, bool bImage)
 {
-	const FString Isles = TEXT("textures/gui/presets/isles.png"); if (!bImage) return Isles; static TMap<FString, TPair<FString, FString>> Known; // id -> the encoded picture and its name
-	if (const TPair<FString, FString>* K = Known.Find(Id)) if (K->Key.Equals(Image, ESearchCase::CaseSensitive)) return K->Value;
-	FString Name = TEXT("realms_dynamic_"); for (const TCHAR C : Id) if (FChar::IsAlnum(C) || C == '-' || C == '_') Name += C; else Name += FString::Printf(TEXT("_%04x"), (uint32)C);
-	TArray<uint8> Png, Px; int32 W = 0, H = 0; if (FBase64::Decode(Image, Png) && MCDecodePngToBGRA(Png, W, H, Px) && W > 0 && H > 0 && Px.Num() >= W * H * 4) { TArray<FColor> C; C.SetNumUninitialized(W * H); FMemory::Memcpy(C.GetData(), Px.GetData(), (SIZE_T)W * H * 4); MCGui_SetPicture(Name, W, H, C); }
-	else { UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: the picture of the template %s cannot be read"), *Id); Name = Isles; } // Java draws its missing texture here
-	Known.Add(Id, { Image, Name }); return Name;
+	const FString Isles = TEXT("textures/gui/presets/isles.png"); struct FKnown { FString Of, Name; }; static TMap<FString, FKnown> All; if (!bImage) return Isles; FKnown& K = All.FindOrAdd(Id); if (!K.Name.IsEmpty() && K.Of.Equals(Encoded, ESearchCase::CaseSensitive)) return K.Name; K.Of = Encoded; K.Name = Isles;
+	TArray<uint8> Png, Px; int32 W = 0, H = 0; if (!FBase64::Decode(Encoded, Png) || !MCDecodePngToBGRA(Png, W, H, Px)) { UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: the picture of the template %s cannot be read"), *Id); return K.Name; } K.Name = TEXT("realms_dynamic_") + FMD5::HashAnsiString(*Id); MCGui_SetPicture(K.Name, W, H, TArray<FColor>((const FColor*)Px.GetData(), W * H)); return K.Name;
 }
 TSharedRef<FRlmImage> Rlm_Logo() { return MakeShared<FRlmImage>(128, 34, TEXT("textures/gui/title/realms.png"), false, 128, 64); }
 
@@ -44,18 +38,12 @@ FMCRichText Rlm_GameModeText(int32 GameMode, bool bHardcore)
 	return bHardcore ? Rlm_Color(Rlm_T(TEXT("gameMode.hardcore")), -65536) : Rlm_T(Keys[GameMode >= 0 && GameMode < 4 ? GameMode : 0]);
 }
 
-FString Rlm_ExtendUrl(const FString& SubscriptionId, const FGuid& Profile, bool bTrial)
+FString Rlm_ExtendUrl(const FString& Subscription, const FGuid& Player, bool bTrial)
 {
-	const FString Url = TEXT("https://aka.ms/ExtendJavaRealms"); return SubscriptionId.IsEmpty() ? Url : Url + TEXT("?subscriptionId=") + SubscriptionId + TEXT("&profileId=") + Profile.ToString(EGuidFormats::Digits).ToLower() + (bTrial ? TEXT("&ref=expiredTrial") : TEXT(""));
+	FString Url = TEXT("https://aka.ms/ExtendJavaRealms"); if (Subscription.IsEmpty()) return Url; Url += FString::Printf(TEXT("?subscriptionId=%s&profileId=%s"), *Subscription, *Player.ToString(EGuidFormats::Digits).ToLower()); if (bTrial) Url += TEXT("&ref=expiredTrial"); return Url;
 }
 
-TArray<FRlmTextLine> Rlm_Decompose(const FString& Text, const TArray<FRlmSegment>& Links)
+TArray<FRlmTextLine> Rlm_Decompose(const FString& Text, const TArray<FRlmSegment>& Links) // each %link is the next of them
 {
-	TArray<FString> Lines; Text.ParseIntoArray(Lines, TEXT("\n"), false); while (Lines.Num() > 1 && Lines.Last().IsEmpty()) Lines.Pop(); if (!Lines.Num()) Lines.Add(FString());
-	const FString Mark = TEXT("%link"); int32 Next = 0; TArray<FRlmTextLine> R; for (const FString& L : Lines)
-	{
-		FRlmTextLine Out; int32 From = 0, At; while ((At = L.Find(Mark, ESearchCase::CaseSensitive, ESearchDir::FromStart, From)) != INDEX_NONE) { if (At > From) Out.Add({ L.Mid(From, At - From), FString() }); if (Links.IsValidIndex(Next)) Out.Add(Links[Next]); ++Next; From = At + Mark.Len(); }
-		if (From < L.Len()) Out.Add({ L.Mid(From), FString() }); R.Add(MoveTemp(Out));
-	}
-	return R;
+	TArray<FRlmTextLine> All; TArray<FString> Lines; Text.ParseIntoArray(Lines, TEXT("\n"), false); int32 Next = 0; for (const FString& Line : Lines) { FRlmTextLine& To = All.AddDefaulted_GetRef(); TArray<FString> Between; Line.ParseIntoArray(Between, TEXT("%link"), false); for (int32 I = 0; I < Between.Num(); ++I) { if (I && Links.IsValidIndex(Next)) To.Add(Links[Next]); Next += I > 0; if (!Between[I].IsEmpty()) To.Add({ Between[I], FString() }); } } while (All.Num() > 1 && !All.Last().Num()) All.Pop(); if (!All.Num()) All.AddDefaulted(); return All;
 }

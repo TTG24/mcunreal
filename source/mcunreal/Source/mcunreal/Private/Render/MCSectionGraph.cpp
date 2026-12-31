@@ -62,16 +62,12 @@ bool FMCCullFrustum::HasPoint(const FVector& P) const
 	return true;
 }
 
-const FMCCullFrustum& MCView_CullFrustum(const APlayerController* PC)
+const FMCCullFrustum& MCView_CullFrustum(const APlayerController* PC) // what the camera can see at most, once a picture. Without the shaking of the steps, so nothing at the edge comes and goes
 {
-	static FMCCullFrustum V; static uint64 Frame = MAX_uint64; if (Frame == GFrameCounter || !PC || !PC->PlayerCameraManager) return V; Frame = GFrameCounter;
-	const APawn* Pawn = PC->GetPawn(); const FVector Cam = (Pawn ? Pawn->GetPawnViewLocation() : PC->PlayerCameraManager->GetCameraLocation()) / 100.0; V.Eye = FVector(Cam.X, Cam.Z, Cam.Y); // UpdateMcView has placed the pawn already; the camera manager follows at the end of the frame
-	const double Vert = FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle() * 0.5)) * 9.0 / 16.0, Opt = FMath::Tan(FMath::DegreesToRadians((double)(int32)(GMCOptions.Get(TEXT("fov")) * 40.0 + 70.0) * 0.5));
-	int32 W = 1280, H = 720; PC->GetViewportSize(W, H); const double TV = FMath::Max(Vert, Opt), TH = TV * FMath::Max(1, W) / FMath::Max(1, H);
-	const double Y = FMath::DegreesToRadians((double)GMCHudViewY), P = FMath::DegreesToRadians((double)GMCHudViewX); // cameraState.yRot, xRot: without the view bobbing, like getViewRotationMatrix
-	V.Fwd = FVector(-FMath::Sin(Y) * FMath::Cos(P), -FMath::Sin(P), FMath::Cos(Y) * FMath::Cos(P)); const FVector Rt(-FMath::Cos(Y), 0, -FMath::Sin(Y)), Up(-FMath::Sin(Y) * FMath::Sin(P), FMath::Cos(P), FMath::Cos(Y) * FMath::Sin(P));
-	V.N[0] = (V.Fwd * TH + Rt).GetSafeNormal(); V.N[1] = (V.Fwd * TH - Rt).GetSafeNormal(); V.N[2] = (V.Fwd * TV + Up).GetSafeNormal(); V.N[3] = (V.Fwd * TV - Up).GetSafeNormal();
-	V.Far = FMath::Max(FMCEnvironment::Get().RenderDistance * 64.0, GMCOptions.Get(TEXT("cloudRange")) * 16.0); return V;
+	static FMCCullFrustum See; static uint64 Made = MAX_uint64; const APlayerCameraManager* Cam = PC ? PC->PlayerCameraManager : nullptr; if (!Cam || Made == GFrameCounter) return See; Made = GFrameCounter; const APawn* Pawn = PC->GetPawn(); const FVector At = Pawn ? Pawn->GetPawnViewLocation() : Cam->GetCameraLocation(); See.Eye = FVector(At.X, At.Z, At.Y) / 100; // the pawn stands in its place already, the camera follows at the end of the picture
+	constexpr double Wide = 16.0 / 9; auto Half = [](double Degrees) { return FMath::Tan(FMath::DegreesToRadians(Degrees / 2)); }; int32 W = 1280, H = 720; PC->GetViewportSize(W, H); const double Up = FMath::Max(Half(Cam->GetFOVAngle()) / Wide, Half(FMath::TruncToDouble(GMCOptions.Get(TEXT("fov")) * 40 + 70))), Side = Up * FMath::Max(W, 1) / FMath::Max(H, 1); // the wider one of what is seen now and what the option says
+	double Sy, Cy, Sx, Cx; FMath::SinCos(&Sy, &Cy, FMath::DegreesToRadians((double)GMCHudViewY)); FMath::SinCos(&Sx, &Cx, FMath::DegreesToRadians((double)GMCHudViewX)); const FVector Ahead(-Sy * Cx, -Sx, Cy * Cx), Right(-Cy, 0, -Sy), Above = FVector(-Sy * Sx, Cx, Cy * Sx); int32 I = 0;
+	for (const FVector& Edge : { Right / Side, -Right / Side, Above / Up, -Above / Up }) See.N[I++] = (Ahead + Edge).GetSafeNormal(); See.Fwd = Ahead; See.Far = FMath::Max(FMCEnvironment::Get().RenderDistance * 4, GMCOptions.Get(TEXT("cloudRange"))) * 16; return See;
 }
 
 FMCViewPlanes MCDebug_ViewPlanes(const APlayerController* PC, const FVector& EyeMC) { FMCViewPlanes V = MCView_CullFrustum(PC); V.Eye = EyeMC; return V; }
@@ -98,14 +94,14 @@ const TMap<FIntVector, FMCSectionNode>& MCSectionGraph::Update(const UMCConnecti
 	};
 	const auto Put = [&](const FMCSectionNode& N) { Q.Add(N); GNodes.Add(N.Pos, N); };
 	if (Cam.Y >= GMinSec && Cam.Y < GMinSec + GNumSec) { FMCSectionNode N; N.Pos = Cam; Put(N); }
-	else // initializeQueueForFullUpdate from above or below the world
+	else
 	{
 		const bool bBelow = Cam.Y < GMinSec; TArray<FMCSectionNode> Add; const int32 Y = bBelow ? GMinSec : GMinSec + GNumSec - 1;
 		for (int32 x = -GRadius; x <= GRadius; ++x) for (int32 z = -GRadius; z <= GRadius; ++z) if (InView(x, z, GRadius)) { FMCSectionNode N; N.Pos = FIntVector(Cam.X + x, Y, Cam.Z + z); N.Source = bBelow ? 2 : 1; N.Dirs = N.Source | (x > 0 ? 32 : x < 0 ? 16 : 0) | (z > 0 ? 8 : z < 0 ? 4 : 0); Add.Add(N); }
 		Add.Sort([&Cam](const FMCSectionNode& A, const FMCSectionNode& B) { const auto D = [&Cam](const FIntVector& P) { return (int64)(P.X - Cam.X) * (P.X - Cam.X) + (int64)(P.Z - Cam.Z) * (P.Z - Cam.Z); }; return D(A.Pos) < D(B.Pos); }); for (const auto& N : Add) Put(N);
 	}
 	const FVector Mid = FVector(Cam) * 16.0 + FVector(8.0); constexpr int32 Far = 60 / 16; const double Diag = FMath::CeilToDouble(FMath::Sqrt(3.0) * 16.0);
-	for (int32 h = 0; h < Q.Num(); ++h) // runUpdates
+	for (int32 h = 0; h < Q.Num(); ++h)
 	{
 		FMCSectionNode* Cur = GNodes.Find(Q[h].Pos); if (!Fill(*Cur)) { GNodes.Remove(Q[h].Pos); continue; } const FMCSectionNode N = *Cur;
 		const bool bFar = FMath::Abs(N.Pos.X - Cam.X) > Far || FMath::Abs(N.Pos.Y - Cam.Y) > Far || FMath::Abs(N.Pos.Z - Cam.Z) > Far;
@@ -147,7 +143,7 @@ void MCSectionGraph::Octree(const FMCViewPlanes& View, TArray<FMCOctNode>& Out)
 		if (!In.Num()) return; FMCOctNode N; N.Lo = FVector(L) * 16.0; N.Hi = N.Lo + FVector(S * 16.0); N.Depth = Depth; N.Size = S; if (!bFull) { const int32 T = View.Test(N.Lo, N.Hi); if (!T) return; bFull = T == 2; }
 		bClose = bClose && Cam.X > N.Lo.X - 32 && Cam.X < N.Hi.X - 1 + 32 && Cam.Y > N.Lo.Y - 32 && Cam.Y < N.Hi.Y - 1 + 32 && Cam.Z > N.Lo.Z - 32 && Cam.Z < N.Hi.Z - 1 + 32; N.bFull = bFull; N.bClose = bClose; Out.Add(N); if (S == 1) return;
 		const int32 H = S / 2; const FIntVector M = L + FIntVector(H); TArray<FIntVector> Part[8]; for (const FIntVector& P : In) Part[(P.X >= M.X ? 4 : 0) | (P.Y >= M.Y ? 2 : 0) | (P.Z >= M.Z ? 1 : 0)].Add(P);
-		const int32 Near = (Cam.X >= M.X * 16 ? 4 : 0) | (Cam.Y >= M.Y * 16 ? 2 : 0) | (Cam.Z >= M.Z * 16 ? 1 : 0); // AxisSorting: the halves on the camera's side first, the longest axis last
+		const int32 Near = (Cam.X >= M.X * 16 ? 4 : 0) | (Cam.Y >= M.Y * 16 ? 2 : 0) | (Cam.Z >= M.Z * 16 ? 1 : 0); // the halves on the camera's side first, the longest axis last
 		const FVector D = (Cam - FVector(M) * 16.0).GetAbs(); int32 SX, SY; if (D.X > D.Y && D.X > D.Z) { SX = 4; SY = D.Y > D.Z ? 2 : 1; } else if (D.Y > D.X && D.Y > D.Z) { SY = 4; SX = D.X > D.Z ? 2 : 1; } else { SX = D.X > D.Y ? 2 : 1; SY = 3 - SX; } const int32 SZ = 7 - SX - SY;
 		for (int32 i = 0; i < 8; ++i) { const int32 F = ((i & SX) ? 4 : 0) | ((i & SY) ? 2 : 0) | ((i & SZ) ? 1 : 0), K = Near ^ F; Visit(L + FIntVector(K & 4 ? H : 0, K & 2 ? H : 0, K & 1 ? H : 0), H, Depth + 1, bFull, bClose, Part[K]); }
 	};

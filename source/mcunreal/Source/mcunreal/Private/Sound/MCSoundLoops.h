@@ -14,7 +14,7 @@ namespace MCSoundLoops
 	void SyncEnvironment(const TSharedPtr<FJsonObject>& Raw); // dimension_types and biomes that the server sent with data (FMCEnvironment::SyncRegistries), attributes as in the registry entries
 	void Tick(UMCConnection* C, UMCWorldManager* WM, bool bInPlay); // music always, the rest in play; before FMCSoundEngine::Tick
 	void TickMusic(bool bInPlay);
-	void EntityAdded(const FMCEntityRecord& E);                     // PostAddEntitySoundInstance: minecarts and bees
+	void EntityAdded(const FMCEntityRecord& E);                     // minecarts and bees
 	void GuardianAttack(int32 Eid);
 	void SnifferDig(int32 Eid);
 	float Mood();

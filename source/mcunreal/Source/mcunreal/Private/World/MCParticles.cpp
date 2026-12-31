@@ -10,6 +10,7 @@
 #include "Entity/MCVisualCtx.h"
 #include "GameFramework/PlayerController.h"
 #include "MCUnreal.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -293,12 +294,12 @@ void MCParticles::Explosion(const FVector& At, float Radius, int32 Blocks, const
 void MCParticles::PickupItem(int32 ItemEid, int32 Taker)
 {
 	const UMCConnection* C = GConn.Get(); const FMCEntityRecord* E = C ? C->EntityStore.Find(ItemEid) : nullptr; FVector To; if (!E || !E->TypeName.EndsWith(TEXT(":item")) || !MCMoteWorld::Entity(Taker, To)) return;
-	const FMCMetaValue* Stack = nullptr; for (const auto& V : E->Metadata) if (V.Value.SerializerId == 7) Stack = &V.Value; if (!Stack || Stack->ItemCount <= 0) return; // 7: an item
+	const FMCEquipItem* Stack = nullptr; for (const auto& V : E->Metadata) if (V.Value.Item) Stack = V.Value.Stack(); if (!Stack) return;
 	static const FMCMoteKind Kind = [] { FMCMoteKind K; K.Group = EMCMoteGroup::Items; K.Fly = [](FMCMote& M)
 	{
 		FMCMoteMore& X = *M.More; X.AimWas = X.Aim; FVector P; if (!MCMoteWorld::Entity(X.Taker, P)) return; const UMCConnection* Cn = GConn.Get(); const FMCEntityRecord* Who = Cn ? Cn->EntityStore.Find(X.Taker) : nullptr; X.Aim = P + FVector(0, (Who ? MCEntity_EyeHeight(*Who) : GMCPlayer.EyeHeight()) / 2, 0);
 	}; return K; }();
-	FMCMote M; M.Kind = &Kind; M.P = M.Was = E->GetRenderPos(); M.Life = 2; M.More = MakeShared<FMCMoteMore>(); FMCMoteMore& X = *M.More; X.Taker = Taker; X.Item = Stack->ItemId; X.Count = Stack->ItemCount; X.ItemAge = E->Anim.AgeTicks + 1.0f; X.ItemBob = E->Anim.BobOffset;
+	FMCMote M; M.Kind = &Kind; M.P = M.Was = E->GetRenderPos(); M.Life = 2; M.More = MakeShared<FMCMoteMore>(); FMCMoteMore& X = *M.More; X.Taker = Taker; X.Item = Stack->ItemId; X.Count = Stack->Count; X.ItemAge = E->Anim.AgeTicks + 1.0f; X.ItemBob = E->Anim.BobOffset;
 	const int32 L = MCMoteWorld::Light(M.P + FVector(0, 0.2, 0)); X.Light = FVector2D(L & 255, L >> 16); Kind.Fly(M); X.AimWas = X.Aim; Put(MoveTemp(M));
 }
 
@@ -308,7 +309,7 @@ bool MCParticles::Read(FMCReader& R, FMCMoteSpec& O, UMCConnection& Conn)
 	switch (L.Kinds[O.Type].Form)
 	{
 	case FormState: O.State = (uint32)R.ReadVarInt(); break;
-	case FormItem: O.ItemId = R.ReadVarInt(); R.ReadVarInt(); return FMCEntityStore::SkipDataComponentPatch(R, Conn.EntityStore.Registries);
+	case FormItem: O.ItemId = R.ReadVarInt(); R.ReadVarInt(); return MC_ReadItemPatch(R, Conn.EntityStore.Registries, nullptr);
 	case FormDust2: O.Color = R.ReadInt(); O.ToColor = R.ReadInt(); O.Scale = R.ReadFloat(); break;
 	case FormDust: O.Color = R.ReadInt(); O.Scale = R.ReadFloat(); break;
 	case FormEffect: O.Color = R.ReadInt(); O.Power = R.ReadFloat(); break;

@@ -74,16 +74,10 @@ namespace
 	}
 }
 
-void MCDrawBlockOutline(UWorld* World, int32 BX, int32 BY, int32 BZ, uint32 State)
+void MCDrawBlockOutline(UWorld* World, int32 X, int32 Y, int32 Z, uint32 State)
 {
-	MCBlockFx::SetOutline(FIntVector(BX, BY, BZ), State);
-	GHitTarget = FIntVector(BX, BY, BZ); GHitState = State;
-	if (GMCOptions.Get(TEXT("highContrastBlockOutline")) <= 0.0) MCClearBlockOutline(World); // switched off while it was shown
-	if (GMCOptions.Get(TEXT("highContrastBlockOutline")) <= 0.0 || !World) return;
-	APlayerController* PC = World->GetFirstPlayerController(); if (!PC || !PC->PlayerCameraManager) return;
-	MCHcOutlinePass(World, PC, (uint32)-16777216, 7.0, 0, 254.0 / 256.0);
-	int32 HcVw = 1280, HcVh = 720; PC->GetViewportSize(HcVw, HcVh);
-	MCHcOutlinePass(World, PC, (uint32)-11010079, FMath::Max(2.5, HcVw / 1920.0 * 2.5), 1, 255.0 / 256.0);
+	GHitTarget = FIntVector(X, Y, Z); GHitState = State; MCBlockFx::SetOutline(GHitTarget, State); const bool bStrong = GMCOptions.Get(TEXT("highContrastBlockOutline")) > 0; if (!bStrong) return MCClearBlockOutline(World); const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr; if (!PC || !PC->PlayerCameraManager) return;
+	int32 W = 1280, H = 720; PC->GetViewportSize(W, H); MCHcOutlinePass(World, PC, 0xFF000000, 7, 0, 254.0 / 256); MCHcOutlinePass(World, PC, 0xFF57FFE1, FMath::Max(1, W / 1920.0) * 2.5, 1, 255.0 / 256); // the strong one: bright on a wide black one, both a little nearer than the block
 }
 
 void MCClearBlockOutline(UWorld* World)

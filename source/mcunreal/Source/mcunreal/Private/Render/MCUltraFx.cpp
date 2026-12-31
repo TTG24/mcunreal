@@ -127,7 +127,7 @@ void MCUltraFx_Tick(UWorld* World, const FVector& Eye, const FMCLitState& S, boo
 		const FShine Burning{ 0.67f, FLinearColor(1.0f, 0.48f, 0.12f), 2, true };
 		if (const UMCConnection* C = MCSound_Connection()) for (const auto& KV : C->EntityStore.Entities)
 		{
-			const FMCEntityRecord& E = KV.Value; const FVector At = U(E.GetRenderPos()); if (FVector::DistSquared(At, EyeB) > 40.0 * 40.0) continue; if (E.TypeName.EndsWith(TEXT(":item"))) { if (const FMCMetaValue* V = E.Metadata.Find(8)) if (V->ItemCount > 0) Put(At + FVector(0, 0, 0.3), ShineOf(V->ItemId)); continue; }
+			const FMCEntityRecord& E = KV.Value; const FVector At = U(E.GetRenderPos()); if (FVector::DistSquared(At, EyeB) > 40.0 * 40.0) continue; if (E.TypeName.EndsWith(TEXT(":item"))) { if (const FMCMetaValue* V = E.Metadata.Find(8)) if (V->Stack()) Put(At + FVector(0, 0, 0.3), ShineOf(V->Item->ItemId)); continue; }
 			if (bBits && FVector::DistSquared(At, EyeB) < 32.0 * 32.0) // a little glow round eyes that shine in the dark: height, way to the front, half the way between them, size, colour
 			{
 				struct FEyes { const TCHAR* Name; float Up, Fwd, Side, Size; FLinearColor C; }; static const FEyes Eyes[] = { { TEXT("enderman"), 2.52f, 0.30f, 0.13f, 0.17f, { 0.62f, 0.16f, 0.95f } }, { TEXT("cave_spider"), 0.40f, 0.58f, 0.08f, 0.11f, { 0.95f, 0.06f, 0.04f } }, { TEXT("spider"), 0.58f, 0.82f, 0.12f, 0.16f, { 0.95f, 0.06f, 0.04f } }, { TEXT("phantom"), 0.28f, 0.45f, 0.12f, 0.15f, { 0.35f, 0.95f, 0.35f } }, { TEXT("creaking"), 2.05f, 0.33f, 0.10f, 0.13f, { 1.0f, 0.45f, 0.08f } }, { TEXT("bogged"), 1.62f, 0.27f, 0.08f, 0.0f, { 0, 0, 0 } } };

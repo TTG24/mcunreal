@@ -7,7 +7,7 @@ class UMaterial; class UMaterialInstanceDynamic; class UMaterialInterface; class
 
 namespace MCMat
 {
-	struct MCTERRAINGPU_API FSlot { FSlot(const TCHAR* Name, UTexture* (*Get)()); }; // at file scope: static MCMat::FSlot A(TEXT("EnvTex"), []() -> UTexture* {
+	struct MCTERRAINGPU_API FSlot { FSlot(const TCHAR* Name, UTexture* (*Get)()); }; // at file scope: -> UTexture* {
 	MCTERRAINGPU_API bool Baking();                        // started with -mcbake
 	MCTERRAINGPU_API UMaterial* Baked(const TCHAR* Name);  // the saved one, once for the whole program; null (and one line in the log) if it is missing
 	MCTERRAINGPU_API UMaterialInstanceDynamic* Use(UMaterialInterface* Base, UObject* Outer = nullptr, FName Name = NAME_None); // an instance with its slots filled; null for null

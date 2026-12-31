@@ -34,7 +34,7 @@ public:
 
 #if !WITH_EDITOR
 // Monolithic game builds: primary game module macro provides GInternalProjectName,
-// GForeignEngineDir, FMemory_Malloc bootstrap, etc. (see ModuleManager.h)
+// GForeignEngineDir, FMemory_Malloc bootstrap, etc.
 IMPLEMENT_PRIMARY_GAME_MODULE(FMCUnrealModule, MCUnreal, mcunreal)
 #else
 IMPLEMENT_MODULE(FMCUnrealModule, MCUnreal)

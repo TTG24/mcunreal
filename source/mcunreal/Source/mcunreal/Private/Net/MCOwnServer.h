@@ -7,13 +7,12 @@ namespace MCOwnServer
 {
 	struct FState
 	{
-		bool bPaused = false, bSaving = false; // isPaused, isCurrentlySaving
-		bool bLan = false; int32 Port = -1;    // getMultiplayerScope, getPort
-		bool bCommands = false, bGuests = false, bForce = true; // worldData.isAllowCommands, getGuestCommandAccess, forceGameMode
+		bool bPaused = false, bSaving = false;
+		bool bLan = false; int32 Port = -1;
+		bool bCommands = false, bGuests = false, bForce = true;
 		int32 Mode = 0, Difficulty = 2; bool bLocked = false; FString Motd;
 		int32 View = -1, Sim = -1, Far = -1;   // the distances the server works with; -1 = not said
 	};
-	bool IsPaper();                          // -mcpaper
 	void Frame(bool bInOwnWorld, bool bPause); // game thread, every frame: keeps the connection, sends the pause and the options, brings the LAN state to GMCLanShare
 	void Far(int32 Radius);                  // the distance beyond Java's 32 chunks, 0 = none; said to every new server again
 	bool Linked();                           // the state is known

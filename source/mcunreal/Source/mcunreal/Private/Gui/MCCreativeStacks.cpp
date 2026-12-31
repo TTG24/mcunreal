@@ -1,4 +1,12 @@
 #include "Gui/MCCreativeStacks.h"
+#include "Algo/Find.h"
+#include "Gui/MCTooltip.h"
+#include "Misc/Base64.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Net/MCStacks.h"
+#include "Net/MCMods.h"
+#include "World/MCBlockRegistry.h"
 #include "Generated/MCItemIcons.generated.h"
 #include "Gui/MCCreativeScreen.h"
 #include "Gui/MCItemTooltip.h"
@@ -64,9 +72,33 @@ struct FWanted // "namespace:path", each of them only a part
 };
 }
 
+// What mods have put into the tabs: "T name title icon things..." is a tab of their own, "A tab place:thing ..." goes into one of the game's. A thing is written as the server sends it.
+struct FOfMods { bool bKnown = false; TArray<FMCModTab> Tabs; TMap<FString, TArray<TPair<int32, FSlot>>> Into; };
+static const FOfMods& OfMods()
+{
+	static FOfMods All; static bool bRead = false; const UMCConnection* C = GMCScr.Conn; if (bRead || !C) return All; bRead = true; const FString File = MCMods().Any() ? MCMods_Table(TEXT("mcmodtabs.txt")) : FString(); TArray<FString> Lines, P; if (!FPaths::FileExists(File) || !FFileHelper::LoadFileToStringArray(Lines, *File)) return All; All.bKnown = true;
+	auto Thing = [C](const FString& Text) { FSlot S; TArray<uint8> B; if (!FBase64::Decode(Text, B)) return FSlot(); FMCReader R(B); return MCStack_Read(R, &C->Registries, S) ? S : FSlot(); };
+	for (const FString& L : Lines)
+	{
+		L.ParseIntoArray(P, TEXT("\t"), false); if (P.Num() >= 4 && P[0] == TEXT("T")) { FMCModTab& T = All.Tabs.AddDefaulted_GetRef(); T.Title = P[2].StartsWith(TEXT("k")) ? MCLang(*P[2].Mid(1)) : P[2].Mid(1); T.Icon = Thing(P[3]); for (int32 I = 4; I < P.Num(); ++I) if (FSlot S = Thing(P[I]); S.Count > 0) T.Items.Add(MoveTemp(S)); }
+		else if (P.Num() >= 3 && P[0] == TEXT("A")) for (int32 I = 2; I < P.Num(); ++I) { FString At, Text; if (P[I].Split(TEXT(":"), &At, &Text)) if (FSlot S = Thing(Text); S.Count > 0) All.Into.FindOrAdd(P[1]).Emplace(FCString::Atoi(*At), MoveTemp(S)); }
+	}
+	UE_LOG(LogMCUnreal, Log, TEXT("MODS: %d tabs of their own, things in %d others"), All.Tabs.Num(), All.Into.Num()); return All;
+}
+const TArray<FMCModTab>& MCCreative_ModTabs() { return OfMods().Tabs; }
 const TArray<FSlot>& MCCreative_Items(int32 Tab)
 {
-	static TArray<FSlot> Built[FMCCreativeScreen::NUM_TABS], None; static bool bDone[FMCCreativeScreen::NUM_TABS]; if (Tab < 0 || Tab >= FMCCreativeScreen::NUM_TABS) return None; TArray<FSlot>& Out = Built[Tab]; if (bDone[Tab]) return Out; bool bWait = false; Out.Reset(); for (const FRow& R : Rows) if (!FCString::Strcmp(R.Tab, TabNames[Tab])) Out.Add(Make(R.Item, bWait)); bDone[Tab] = !bWait; return Out;
+	static TArray<FSlot> Built[FMCCreativeScreen::NUM_TABS], None; static bool bDone[FMCCreativeScreen::NUM_TABS]; if (const TArray<FMCModTab>& Mods = MCCreative_ModTabs(); Mods.IsValidIndex(Tab - FMCCreativeScreen::NUM_TABS)) return Mods[Tab - FMCCreativeScreen::NUM_TABS].Items; if (Tab < 0 || Tab >= FMCCreativeScreen::NUM_TABS) return None; TArray<FSlot>& Out = Built[Tab]; if (bDone[Tab]) return Out; bool bWait = false; Out.Reset(); for (const FRow& R : Rows) if (!FCString::Strcmp(R.Tab, TabNames[Tab])) Out.Add(Make(R.Item, bWait));
+	if (const FOfMods& M = OfMods(); M.bKnown)
+	{
+		if (const auto* In = M.Into.Find(TabNames[Tab])) for (const auto& S : *In) Out.Insert(S.Value, FMath::Clamp(S.Key, 0, Out.Num()));
+		if (Tab == FMCCreativeScreen::SEARCH) { auto Add = [&Out](const FSlot& S) { if (!Out.ContainsByPredicate([&S](const FSlot& O) { return O.ItemId == S.ItemId && O.Ext.Patch == S.Ext.Patch; })) Out.Add(S); }; for (const auto& In : M.Into) for (const auto& S : In.Value) Add(S.Value); for (const FMCModTab& T : M.Tabs) for (const FSlot& S : T.Items) Add(S); }
+	}
+	else
+	{
+		using C = FMCCreativeScreen; if (Tab == C::SEARCH || Tab == C::BUILDING_BLOCKS || Tab == C::INGREDIENTS) for (const auto& I : MCMods_Items()) { const bool bBlock = GMCBlockRegistry.States.ContainsByPredicate([&I](const FMCBlockState& B) { return B.Name == I.Value.Name; }); if (Tab != C::SEARCH && bBlock != (Tab == C::BUILDING_BLOCKS)) continue; FSlot One; One.ItemId = I.Key; One.Count = 1; One.MaxDamage = I.Value.Wear; Out.Add(One); } // what mods have added: their own tabs are known only to a client of Java
+	}
+	bDone[Tab] = !bWait; return Out;
 }
 bool MCCreative_Holds(int32 Tab, const FSlot& S) { return MCCreative_Items(Tab).ContainsByPredicate([&S](const FSlot& O) { return O.ItemId == S.ItemId && O.Ext.Patch == S.Ext.Patch; }); }
 TArray<FString> MCCreative_VisibleTags(const FString& Text) { TArray<FString> Out; if (!Text.StartsWith(TEXT("#"))) return Out; const FWanted Want(Text.RightChop(1).ToLower()); if (const auto* All = GMCTags.Registries.Find(TEXT("minecraft:item"))) for (const auto& T : *All) if (Want.Fits(T.Key)) Out.Add(T.Key); return Out; }

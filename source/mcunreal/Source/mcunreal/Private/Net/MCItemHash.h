@@ -1,32 +1,21 @@
-// A short number for everything that is special about an item: the server compares it to see whether both mean the same.
+// MCItemHash.h: a short number for everything that is special about a stack. A click tells the server only these numbers: when both sides come to the same ones, nothing has to be sent back.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Gui/MCHudState.h"
 #include "Net/MCBuffer.h"
 
-// Reads one component value (the bytes after its type id) completely. ShortName: the type without "minecraft:".
-// False = unknown type or broken bytes, R is then not at the end of the value. bExact false: read correctly, but the hash is not the one of Java:
-//  - creative_slot_lock, map_post_processing, additional_trade_cost: not persistent (Java itself throws for them);
-//  - an inline jukebox song / painting variant (RegistryFixedCodec: Java has no encoding either);
-//  - a dialog written in place in a show_dialog click event;
-//  - can_break / can_place_on with an nbt or predicates part; lock with predicates.
-bool MCItemHash_Component(FMCReader& R, const FString& ShortName, int32& OutHash, bool& bExact);
+// Reads one part of a stack, the bytes behind its number. Name: without "minecraft:". False: unknown or broken, R stands somewhere inside of it.
+// bExact false: read well, but the server cannot make the same number (parts that are never saved, songs and paintings written in place, conditions with data in them).
+bool MCItemHash_Component(FMCReader& R, const FString& Name, int32& OutHash, bool& bExact);
 
-// can_break / can_place_on (AdventureModePredicate) from the wire into the form of BlockPredicate.CODEC: a list of { blocks: "#tag" | name | [names], state: { property: value | { min, max } }, nbt }.
-// The parts about components are read but left out.
-bool MCItemHash_PredicateNbt(FMCReader& R, FNbtTag& Out);
+struct FMCHashedPatch { TArray<TPair<int32, int32>> Added; TArray<int32> Removed; bool bExact = true; }; // number of the part and its fingerprint
+bool MCItemHash_Patch(const TArray<uint8>& Patch, FMCHashedPatch& Out);        // Patch: as the stack came; empty = nothing special
+void MCItemHash_WriteStack(FMCWriter& W, const FMCHudState::FSlot& S);         // for a click
 
-// DataComponentPatch.STREAM_CODEC -> the two parts of HashedPatchMap. Patch empty = no changed components.
-struct FMCHashedPatch { TArray<TPair<int32, int32>> Added; TArray<int32> Removed; bool bExact = true; };
-bool MCItemHash_Patch(const TArray<uint8>& Patch, FMCHashedPatch& Out);
-
-void MCItemHash_WriteStack(FMCWriter& W, const FMCHudState::FSlot& S); // HashedStack.STREAM_CODEC
-
-// ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC, what set_creative_mode_slot carries: DataComponentPatch.DELIMITED_STREAM_CODEC puts the length of every component's bytes before them.
-// Every component is read completely on the way. False = something in the stack is not certain (unknown component, value that does not end where it should, id outside its registry, impossible count):
-// W is unchanged then and Why says what it was. Such a stack must not be sent, because the server ends the connection over a packet it cannot read.
+// For the creative inventory, where the client makes the stacks: whole, with the length before each part. False: something in it is not certain; W is as before and Why says what. Never send such a stack, the server ends the connection over one it cannot read.
 bool MCItemHash_WriteUntrusted(FMCWriter& W, const FMCHudState::FSlot& S, FString& Why);
 
+bool MCItemHash_PredicateNbt(FMCReader& R, FNbtTag& Out);                      // can_break and can_place_on as a tree: [{ blocks: "#tag" or [names], state: { property: value or { min, max } }, nbt }]
 uint32 MCItemHash_Crc32c(const uint8* Data, int32 Num);
 bool MCItemHash_SelfTest(FString& OutReport);

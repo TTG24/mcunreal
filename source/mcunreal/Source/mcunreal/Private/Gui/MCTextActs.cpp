@@ -61,7 +61,7 @@ void MCText_Follow(const FMCTextActs& A, UMCConnection* C, FMCEditBox* Box)
 	case FMCTextActs::OpenFile: FPlatformProcess::ExploreFolder(*A.Target); break;
 	case FMCTextActs::Copy: FPlatformApplicationMisc::ClipboardCopy(*A.Target); break;
 	case FMCTextActs::ShowDialog: if (FMCDialogData D; A.bData && C && FMCDialogData::Read(A.Data, &C->Registries, D)) GMCGameScreens.ShowDialog(MoveTemp(D)); break;
-	case FMCTextActs::Custom: if (C) { FMCWriter W; FMCAction::WriteCustom(W, A.Target, A.bData ? &A.Data : nullptr); C->SendPlayPacket(C->IsInPlay() ? 0x44 : MC264::CFG_SB_CUSTOM_CLICK_ACTION, W.Data); } break;
+	case FMCTextActs::Custom: if (C) { FMCWriter W; FMCAction::WriteCustom(W, A.Target, A.bData ? &A.Data : nullptr); C->SendPlayPacket(C->IsInPlay() ? 0x44 : MCWire::SetupOut::DialogClick, W.Data); } break;
 	default: break;
 	}
 }

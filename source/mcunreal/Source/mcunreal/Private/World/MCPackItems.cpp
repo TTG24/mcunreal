@@ -1,6 +1,8 @@
 // MCPackItems.cpp, see MCPackItems.h.
 #include "World/MCPackItems.h"
+#include "Net/MCMods.h"
 #include "Net/MCRegistryData.h"
+#include "World/MCModModels.h"
 #include "World/MCPackModels.h"
 #include "World/MCEnvironment.h"
 #include "Net/MCServerPacks.h"
@@ -76,7 +78,7 @@ namespace
 		return GMCPackDefs.Add(Id, MoveTemp(D));
 	}
 
-	FQuat4d MCPackI_Quat(const FObj& O, const TCHAR* K) // ExtraCodecs.QUATERNIONF: [x, y, z, w] or { angle, axis }
+	FQuat4d MCPackI_Quat(const FObj& O, const TCHAR* K) // [x, y, z, w] or { angle, axis }
 	{
 		const TArray<TSharedPtr<FJsonValue>>* A = nullptr; if (O->TryGetArrayField(K, A) && A->Num() == 4) return FQuat4d((*A)[0]->AsNumber(), (*A)[1]->AsNumber(), (*A)[2]->AsNumber(), (*A)[3]->AsNumber()).GetNormalized();
 		if (const FObj Q = MCPackI_Child(O, K)) if (Q->TryGetArrayField(TEXT("axis"), A) && A->Num() == 3) return FQuat4d(FVector3d((*A)[0]->AsNumber(), (*A)[1]->AsNumber(), (*A)[2]->AsNumber()).GetSafeNormal(), MCPackI_Num(Q, TEXT("angle"), 0));
@@ -104,7 +106,7 @@ namespace
 		if (!V) return false; if (V->Type == EJson::Number) { const double D = V->AsNumber(); Out = D == FMath::FloorToDouble(D) ? FString::Printf(TEXT("%lld"), (int64)D) : FString::SanitizeFloat(D); return true; }
 		if (V->Type == EJson::Boolean) { Out = V->AsBool() ? TEXT("true") : TEXT("false"); return true; } return V->TryGetString(Out);
 	}
-	bool MCPackI_Bounds(const FObj& O, const TCHAR* K, int32 V) // MinMaxBounds.Ints: absent, a number, or { min, max }
+	bool MCPackI_Bounds(const FObj& O, const TCHAR* K, int32 V) // absent, a number, or { min, max }
 	{
 		double D; if (O->TryGetNumberField(K, D)) return V == (int32)D; const FObj B = MCPackI_Child(O, K); return !B || (V >= MCPackI_Num(B, TEXT("min"), -MAX_dbl) && V <= MCPackI_Num(B, TEXT("max"), MAX_dbl));
 	}
@@ -113,7 +115,7 @@ namespace
 		const TSharedPtr<FJsonValue> V = O->TryGetField(K); if (!V) return true; FString T; if (V->TryGetString(T)) return MCPackI_Full(T) == MCPackI_Full(Name);
 		const TArray<TSharedPtr<FJsonValue>>* A = nullptr; if (V->TryGetArray(A)) for (const auto& X : *A) if (X->TryGetString(T) && MCPackI_Full(T) == MCPackI_Full(Name)) return true; return false;
 	}
-	bool MCPackI_Predicate(const FString& Type, const TSharedPtr<FJsonValue>& Value, const FMCPackItemState& S) // DataComponentPredicate
+	bool MCPackI_Predicate(const FString& Type, const TSharedPtr<FJsonValue>& Value, const FMCPackItemState& S)
 	{
 		const FObj* Vo = nullptr; const FObj O = Value && Value->TryGetObject(Vo) ? *Vo : MakeShared<FJsonObject>();
 		if (Type == TEXT("damage")) return S.MaxDamage > 0 && MCPackI_Bounds(O, TEXT("durability"), S.MaxDamage - S.Damage) && MCPackI_Bounds(O, TEXT("damage"), S.Damage);
@@ -132,7 +134,7 @@ namespace
 		const FString P = MCPackI_Short(MCPackI_Str(O, TEXT("property"))); const int32 I = (int32)MCPackI_Num(O, TEXT("index"), 0);
 		if (P == TEXT("custom_model_data")) return S.Comps && S.Comps->Flags.IsValidIndex(I) && S.Comps->Flags[I];
 		if (P == TEXT("using_item")) return S.UseTicks >= 0;
-		if (P == TEXT("broken")) return S.MaxDamage > 0 && S.Damage >= S.MaxDamage - 1; // nextDamageWillBreak
+		if (P == TEXT("broken")) return S.MaxDamage > 0 && S.Damage >= S.MaxDamage - 1;
 		if (P == TEXT("damaged")) return S.MaxDamage > 0 && S.Damage > 0;
 		if (P == TEXT("fishing_rod/cast")) return S.bRodCast;
 		if (P == TEXT("bundle/has_selected_item")) return S.bBundlePick;
@@ -144,7 +146,7 @@ namespace
 		{
 			const FString C = MCPackI_Short(MCPackI_Str(O, TEXT("component"))); if (S.Comps && S.Comps->Has.Contains(C)) return true;
 			if (S.Comps && S.Comps->Gone.Contains(C) || MCPackI_Bool(O, TEXT("ignore_default"), false)) return false;
-			return (C == TEXT("damage") || C == TEXT("max_damage")) ? S.MaxDamage > 0 : C == TEXT("max_stack_size") || C == TEXT("rarity") || C == TEXT("item_name") || C == TEXT("item_model") || C == TEXT("lore") || C == TEXT("enchantments") || C == TEXT("attribute_modifiers") || C == TEXT("repair_cost"); // the defaults every item has (DataComponents.COMMON_ITEM_COMPONENTS)
+			return (C == TEXT("damage") || C == TEXT("max_damage")) ? S.MaxDamage > 0 : C == TEXT("max_stack_size") || C == TEXT("rarity") || C == TEXT("item_name") || C == TEXT("item_model") || C == TEXT("lore") || C == TEXT("enchantments") || C == TEXT("attribute_modifiers") || C == TEXT("repair_cost"); // the defaults every item has
 		}
 		if (P == TEXT("keybind_down")) { const APlayerController* PC = GEngine && GEngine->GameViewport && GEngine->GameViewport->GetWorld() ? GEngine->GameViewport->GetWorld()->GetFirstPlayerController() : nullptr; return PC && PC->IsInputKeyDown(MCBoundKey(*MCPackI_Str(O, TEXT("keybind")))); }
 		if (P == TEXT("component")) return MCPackI_Predicate(MCPackI_Short(MCPackI_Str(O, TEXT("predicate"))), O->TryGetField(TEXT("value")), S);
@@ -198,7 +200,7 @@ namespace
 		return false;
 	}
 
-	uint32 MCPackI_Color(const FObj& O, const TCHAR* K) // ExtraCodecs.RGB_COLOR_CODEC: a number or three floats
+	uint32 MCPackI_Color(const FObj& O, const TCHAR* K) // a number or three floats
 	{
 		const TArray<TSharedPtr<FJsonValue>>* A = nullptr;
 		if (O->TryGetArrayField(K, A) && A->Num() >= 3) { uint32 V = 0xFF; for (int32 i = 0; i < 3; ++i) V = V << 8 | (uint32)FMath::Clamp(FMath::FloorToInt32((*A)[i]->AsNumber() * 255.0), 0, 255); return V; }
@@ -232,7 +234,7 @@ namespace
 		const int32 Id = MCItemModels::IdOf(N); return Id >= 0 ? Id : Own;
 	}
 
-	const FMCPackModel* MCPackI_Missing() // MissingItemModel: a full cube with the purple and black picture
+	const FMCPackModel* MCPackI_Missing() // a full cube with the purple and black picture
 	{
 		static const FMCPackModel M = []
 		{
@@ -288,8 +290,7 @@ bool MCPackItem_Resolve(const FMCPackItemState& S, const FMCItemTints* Tint, EMC
 {
 	if (S.ItemId < 0 || !MCPackItem_Active(S.Comps)) return false;
 	const FString Own = MCPackI_Full(MCItemModels::NameOf(S.ItemId)), Id = S.Comps && !S.Comps->Model.IsEmpty() ? MCPackI_Full(S.Comps->Model) : Own;
-	const FMCPackDef& D = MCPackI_Def(Id); if (!D.bPack && D.Model && Id == Own) return false;
-	MCPackI_Walk(D.Model, S, Tint, Ctx, FMatrix44d::Identity, Out, 0);
+	if (!MCModModels::Item(Id, Out)) { const FMCPackDef& D = MCPackI_Def(Id); if (!D.bPack && D.Model && Id == Own) return false; MCPackI_Walk(D.Model, S, Tint, Ctx, FMatrix44d::Identity, Out, 0); }
 	if (Hash) { uint32 H = 2166136261u; for (const FMCPackItemLayer& L : Out) { H = HashCombine(H, HashCombine(GetTypeHash(L.Model), (uint32)L.VanillaId)); for (uint32 T : L.Tints) H = HashCombine(H, T); H = HashCombine(H, FCrc::MemCrc32(&L.Local, sizeof(L.Local))); } *Hash = H; }
 	return true;
 }
@@ -308,18 +309,16 @@ FMCPackItemState MCPackItem_Default(int32 ViewId)
 TSharedPtr<FMCPackItemState> MCPackItem_Make(int32 ItemId, int32 Count, int32 Damage, int32 MaxDamage, int32 Charged, const FString& Trim, const TSharedPtr<FMCPackComps>& Comps)
 {
 	if (!MCPackItem_Active(Comps)) return nullptr;
-	TSharedPtr<FMCPackItemState> S = MakeShared<FMCPackItemState>(); S->ItemId = ItemId; S->Count = Count; S->Damage = Damage; S->MaxDamage = MaxDamage > 0 ? MaxDamage : (ItemId >= 0 && ItemId < (int32)MCItemIcons::GItemCount ? MCItemIcons::GItemMaxDamage[ItemId] : 0); S->Charged = Charged; S->Trim = Trim; S->Comps = Comps; return S;
+	TSharedPtr<FMCPackItemState> S = MakeShared<FMCPackItemState>(); S->ItemId = ItemId; S->Count = Count; S->Damage = Damage; S->MaxDamage = MaxDamage > 0 ? MaxDamage : MCItem_Wear(ItemId); S->Charged = Charged; S->Trim = Trim; S->Comps = Comps; return S;
 }
 
 static bool MCPackI_Foil(bool bFoil, int32 ItemId, const TSharedPtr<FMCPackComps>& C) { return C && C->Values.Contains(TEXT("enchantment_glint_override")) ? bFoil : bFoil || MCItemModels::HasFoil(ItemId); }
 FMCItemTints MCPackItem_Tints(const FMCEquipItem& It) { return MCPackItem_With(MCItemModels::TintsOf(It.Dye, It.bHasPotion, It.PotionColor, It.FireworkExplosion, It.bFoil, It.BannerPatterns, It.BaseColor), It); }
-FMCItemTints MCPackItem_Tints(const FMCMetaValue& It) { return MCPackItem_With(MCItemModels::TintsOf(It.Dye, It.bHasPotion, It.PotionColor, It.FireworkExplosion, It.bFoil, It.BannerPatterns, It.BaseColor), It); }
 FMCItemTints MCPackItem_With(FMCItemTints T, const FMCEquipItem& It, int32 UseTicks)
 {
 	T.bFoil = MCPackI_Foil(T.bFoil, It.ItemId, It.Pack); T.Trim = It.TrimMaterial; T.Comps = It.Pack;
 	T.Pack = MCPackItem_Make(It.ItemId, It.Count, It.Damage, 0, It.Charged, It.TrimMaterial, It.Pack); if (T.Pack) { T.Pack->UseTicks = UseTicks; T.Pack->UseLeft = FMath::Max(0, 72000 - UseTicks); } return T;
 }
-FMCItemTints MCPackItem_With(FMCItemTints T, const FMCMetaValue& It) { T.bFoil = MCPackI_Foil(T.bFoil, It.ItemId, It.Pack); T.Trim = It.Trim; T.Comps = It.Pack; T.Pack = MCPackItem_Make(It.ItemId, It.ItemCount, (int32)It.LongVal, 0, 0, It.Trim, It.Pack); return T; }
 FMCItemTints MCPackItem_With(FMCItemTints T, const FMCHudState::FSlot& It, bool bUse, bool bCarried)
 {
 	T.Trim = It.Ext.TrimMaterial; T.Comps = It.Ext.Pack;
@@ -335,7 +334,7 @@ FMCItemTints MCPackItem_With(FMCItemTints T, const FMCHudState::FSlot& It, bool 
 bool MCPackItem_Picture(const FString& Name, int32& W, int32& H, TArray<uint8>& BGRA)
 {
 	FString Plain = Name; Plain.RemoveFromStart(TEXT("minecraft:")); if (!Plain.IsEmpty() && (MCItemModels::PackPicture(Name, W, H, BGRA) || MCItemModels::SpritePicture(Plain, W, H, BGRA))) return true;
-	W = H = 16; BGRA.SetNumUninitialized(16 * 16 * 4); // MissingTextureAtlasSprite: 0xFFF800F8 and black
+	W = H = 16; BGRA.SetNumUninitialized(16 * 16 * 4); // 0xFFF800F8 and black
 	for (int32 i = 0; i < 256; ++i) { const bool b = (i % 16 < 8) != (i / 16 < 8); BGRA[i * 4] = BGRA[i * 4 + 2] = b ? 0xF8 : 0; BGRA[i * 4 + 1] = 0; BGRA[i * 4 + 3] = 255; }
 	return true;
 }

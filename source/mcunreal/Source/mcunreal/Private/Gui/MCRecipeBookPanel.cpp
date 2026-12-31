@@ -1,4 +1,5 @@
 #include "Gui/MCRecipeBookPanel.h"
+#include "Player/MCPhysics.h"
 #include "Gui/MCGuiDraw.h"
 #include "Gui/MCItemDecor.h"
 #include "Gui/MCItemTooltip.h"

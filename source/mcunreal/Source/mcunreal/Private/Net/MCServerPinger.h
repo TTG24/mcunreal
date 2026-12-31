@@ -1,66 +1,22 @@
-// Asks servers how they are: their words, how many play, how far away they are. Several at once.
+// Asks servers how they are: their words, their picture, how many play, how far away they are. Several at once, each on a thread of its own that ends with the answer.
 #pragma once
-
 #include "CoreMinimal.h"
+#include "Gui/MCGuiOps.h"
 #include "Templates/Function.h"
-#include <atomic>
-#include "Gui/MCGuiOps.h" // FMCRichText
+struct FNbtTag; FMCRichText MCStatus_ComponentFromJson(const FString& Json); // a text that comes as JSON
 
-class FMCTransport;
-
-struct FMCStatusSample
-{
-	FString Id;
-	FString Name;
-};
-
+struct FMCStatusSample { FString Id, Name; };
 struct FMCServerStatus
 {
-	bool bOk = false;
-	FString ErrorTextKey;
-	bool bUnreachable = false;
-	FMCRichText Description;
-	bool bHasPlayers = false;
-	int32 MaxPlayers = 0;
-	int32 OnlinePlayers = 0;
-	TArray<FMCStatusSample> Sample;
-	bool bHasVersion = false;
-	FString VersionName;
-	int32 VersionProtocol = 0;
-	TArray<uint8> Favicon;
-	bool bEnforcesSecureChat = false;
-	FString Contact;
-	int64 PingMs = -1;
+	bool bOk = false, bUnreachable = false; FMCRichText Description; TArray<uint8> Favicon; int64 PingMs = -1;    // bUnreachable: the name is known, but nobody answers there; Favicon: a png; PingMs: -1 if it never said
+	bool bHasPlayers = false, bHasVersion = false; int32 MaxPlayers = 0, OnlinePlayers = 0, VersionProtocol = 0; FString VersionName; TArray<FMCStatusSample> Sample; // Sample: some of those who play
 };
 
 class FMCServerPinger
 {
 public:
-	~FMCServerPinger();
-
-	void Ping(const FString& Address, TFunction<void(const FMCServerStatus&)> Done);
-	void Tick();
-	void Cancel();
-
+	using FDone = TFunction<void(const FMCServerStatus&)>; ~FMCServerPinger() { Cancel(); }
+	void Ping(const FString& Address, FDone Done); void Tick(); void Cancel(); // Tick tells of the answers that have come, on the game thread; after Cancel nobody is told
 private:
-	struct FJob { std::atomic<bool> bReady{ false }; bool bResolved = false; TUniquePtr<FMCTransport> Transport; ~FJob(); }; // the background part
-	struct FPing
-	{
-		TSharedPtr<FJob, ESPMode::ThreadSafe> Job; // look up and connect, never on the game thread
-		TUniquePtr<FMCTransport> Transport;
-		double LastData = 0;
-		FString Host;
-		uint16 Port = 25565;
-		TArray<uint8> Buf;              // received bytes not yet consumed as packets
-		bool bReceivedPing = false;
-		bool bSuccess = false;
-		bool bDone = false;
-		int64 PingStart = 0;
-		FMCServerStatus Status;
-		TFunction<void(const FMCServerStatus&)> Done;
-	};
-
-	TArray<TUniquePtr<FPing>> Pings;
+	struct FAsk; TArray<TPair<TSharedPtr<FAsk>, FDone>> Asks;
 };
-
-FMCRichText MCStatus_ComponentFromJson(const FString& Json); // a text component sent as JSON (login disconnect)

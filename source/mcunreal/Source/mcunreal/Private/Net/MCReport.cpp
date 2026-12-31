@@ -21,7 +21,7 @@
 
 TFunction<bool(const FGuid&)> GMCReportIsFriend;
 
-bool FMCLoggedMessage::Same(const FMCLoggedMessage& O) const // PlayerChatMessage is a record: link, signature, body, unsigned content, filter mask
+bool FMCLoggedMessage::Same(const FMCLoggedMessage& O) const // link, signature, body, unsigned content, filter mask
 {
 	return Index == O.Index && Sender == O.Sender && Session == O.Session && TimeMs == O.TimeMs && Salt == O.Salt && Signed == O.Signed && Sig == O.Sig && Seen == O.Seen && MCTextString(Content) == MCTextString(O.Content);
 }
@@ -39,7 +39,7 @@ FString FMCLoggedMessage::Narration() const { return bPlayer ? MCNarrate_Text(TE
 void FMCChatLog::Push(const TSharedPtr<FMCLoggedMessage>& M) { if (Buf.Num() != Cap) Buf.SetNum(Cap); Buf[Next++ % Cap] = M; }
 const FMCLoggedMessage* FMCChatLog::Lookup(int32 Id) const { return Id >= Start() && Id <= End() && Id >= 0 ? Buf[Id % Cap].Get() : nullptr; }
 
-// ---- ReportReason, ReportType, BanReason ----
+
 namespace
 {
 	const TCHAR* const MCRep_Reasons[] = { TEXT("i_want_to_report_them"), TEXT("hate_speech"), TEXT("harassment_or_bullying"), TEXT("self_harm_or_suicide"), TEXT("imminent_harm"),
@@ -97,7 +97,7 @@ const TCHAR* FMCReport::CannotBuild() const
 }
 bool FMCReport::UnreportableLater() const { return Type == EMCReportType::Chat || !(GMCReportIsFriend && GMCReportIsFriend(Player)); }
 
-// ---- ReportingContext ----
+
 FMCReportingContext& MCReport_Context() { return GMCRepContext; }
 void MCReport_UpdateEnvironment(const FMCReportEnvironment& E) { if (!(GMCRepContext.Environment == E)) { GMCRepContext = FMCReportingContext(); GMCRepContext.Environment = E; } }
 void MCReport_ThirdParty(const FString& Ip) { FMCReportEnvironment E; E.Kind = 1; E.Ip = Ip; bMCRepSetForConnection = true; MCReport_UpdateEnvironment(E); }
@@ -109,7 +109,7 @@ void MCReport_LoginFallback(const FString& HostPort, bool bOwnWorld)
 	bMCRepSetForConnection = false;
 }
 
-// ---- ChatReportContextBuilder ----
+
 void FMCReportCollector::Track(const FMCLoggedMessage& M) { FOne& O = Active.AddDefaulted_GetRef(); for (const TArray<uint8>& S : M.Seen) O.Seen.AddUnique(S); O.Last = M; }
 bool FMCReportCollector::Accept(const FMCLoggedMessage& M)
 {
@@ -135,7 +135,7 @@ void FMCReportCollector::CollectAll(const FMCChatLog& Log, const TSet<int32>& Ro
 		if (const FMCLoggedMessage* M = Log.Lookup(Id); M && M->bPlayer) { const bool bContext = C.Accept(*M); if (Left.Remove(Id)) { C.Track(*M); Handler(Id, *M); } else if (bContext) Handler(Id, *M); }
 }
 
-// ---- AbuseReportSender ----
+
 bool MCReport_Enabled() { return MCAccount().IsValid(); }
 
 static FString MCRep_SkinUrl(const FGuid& Player)
@@ -151,7 +151,7 @@ FString MCReport_Json(const FMCReport& R)
 {
 	FString Out; const auto W = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Out); const FMCReportEnvironment& Env = GMCRepContext.Environment;
 	W->WriteObjectStart(); W->WriteValue(TEXT("version"), 1); W->WriteValue(TEXT("id"), MCRep_Uuid(R.Id));
-	W->WriteObjectStart(TEXT("report")); W->WriteValue(TEXT("opinionComments"), R.Comments); // AbuseReport; a field that is null is left out
+	W->WriteObjectStart(TEXT("report")); W->WriteValue(TEXT("opinionComments"), R.Comments); // a field that is null is left out
 	if (R.Type != EMCReportType::Username && R.Reason >= 0) W->WriteValue(TEXT("reason"), FString(MCRep_Reasons[R.Reason]).ToUpper());
 	if (R.Type == EMCReportType::Chat)
 	{

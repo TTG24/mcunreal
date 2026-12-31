@@ -1,4 +1,4 @@
-// MCPackAtlas.cpp, see MCPackAtlas.h. Java: renderer/texture/atlas (SpriteSourceList, sources/*), resources/palette, FallbackResourceManager.
+// MCPackAtlas.cpp, see MCPackAtlas.h. Java: renderer/texture/atlas
 #include "Net/MCPackAtlas.h"
 #include "RenderingThread.h"
 #include "MCUnreal.h"
@@ -62,7 +62,7 @@ namespace
 	void MCPackA_Put(uint8* P, uint32 C) { P[0] = (uint8)C; P[1] = (uint8)(C >> 8); P[2] = (uint8)(C >> 16); P[3] = (uint8)(C >> 24); }
 
 	bool MCPackA_Map(const TArray<uint32>& Base, const TArray<uint32>& Target, TMap<uint32, uint32>& Out) { if (Base.Num() != Target.Num()) return false; for (int32 i = 0; i < Base.Num(); ++i) if (Base[i] >> 24) Out.Add(Base[i] | 0xFF000000u, Target[i]); return true; }
-	void MCPackA_Recolour(FMCGPackTexture& T, const TMap<uint32, uint32>& M)
+	void MCPackA_Recolour(FMCPackTexture& T, const TMap<uint32, uint32>& M)
 	{
 		for (int32 i = 0; i + 3 < T.BGRA.Num(); i += 4)
 		{
@@ -70,10 +70,10 @@ namespace
 		}
 	}
 
-	const FMCGPackTexture& MCPackA_Sheet(const FString& File) // under GMCOwnLock; kept while the game runs only for the sheets, not for single files
+	const FMCPackTexture& MCPackA_Sheet(const FString& File) // under GMCOwnLock; kept while the game runs only for the sheets, not for single files
 	{
-		static TMap<FString, TUniquePtr<FMCGPackTexture>> S; if (const TUniquePtr<FMCGPackTexture>* F = S.Find(File)) return **F;
-		TUniquePtr<FMCGPackTexture> N = MakeUnique<FMCGPackTexture>(); TArray<uint8> Png; if (!FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures") / File)) || !MCDecodePngToBGRA(Png, N->W, N->H, N->BGRA)) N->W = N->H = 0; return *S.Add(File, MoveTemp(N));
+		static TMap<FString, TUniquePtr<FMCPackTexture>> S; if (const TUniquePtr<FMCPackTexture>* F = S.Find(File)) return **F;
+		TUniquePtr<FMCPackTexture> N = MakeUnique<FMCPackTexture>(); TArray<uint8> Png; if (!FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures") / File)) || !MCDecodePngToBGRA(Png, N->W, N->H, N->BGRA)) N->W = N->H = 0; return *S.Add(File, MoveTemp(N));
 	}
 
 	struct FMCSheetPart { FString Key; FIntRect R; int32 Frames = 1; }; // R = one frame; the others follow below it
@@ -104,19 +104,19 @@ namespace
 	TArray<FMCSheetPart> MCPackA_Strip(const TCHAR* Path, int32 N, int32 Size) { TArray<FMCSheetPart> O; for (int32 i = 0; i < N; ++i) O.Add({ FString(MCPackA_Mc) + Path + FString::FromInt(i) + TEXT(".png"), FIntRect(i * Size, 0, (i + 1) * Size, Size) }); return O; }
 
 	// A sheet with the packs' pictures in it, made bigger as a whole when they have more pixels, so that places in 0..1 stay the same. False = no pack has any of them.
-	bool MCPackA_Compose(const FString& File, const TArray<FMCSheetPart>& Parts, const TMap<FString, FMCGPackTexture>& Tex, int32 MaxK, FMCGPackTexture& Out)
+	bool MCPackA_Compose(const FString& File, const TArray<FMCSheetPart>& Parts, const TMap<FString, FMCPackTexture>& Tex, int32 MaxK, FMCPackTexture& Out)
 	{
-		int32 K = 1; bool bAny = false; TArray<const FMCGPackTexture*> P; P.SetNumZeroed(Parts.Num()); TArray<int32> Fr; Fr.Init(1, Parts.Num());
+		int32 K = 1; bool bAny = false; TArray<const FMCPackTexture*> P; P.SetNumZeroed(Parts.Num()); TArray<int32> Fr; Fr.Init(1, Parts.Num());
 		for (int32 i = 0; i < Parts.Num(); ++i)
 		{
-			const FMCGPackTexture* T = Tex.Find(Parts[i].Key); if (!T || T->W < 1 || T->H < 1 || T->BGRA.Num() < T->W * T->H * 4) continue; P[i] = T; bAny = true;
+			const FMCPackTexture* T = Tex.Find(Parts[i].Key); if (!T || T->W < 1 || T->H < 1 || T->BGRA.Num() < T->W * T->H * 4) continue; P[i] = T; bAny = true;
 			if (Parts[i].Frames > 1) Fr[i] = FMath::Max(1, T->H / T->W); while (K < MaxK && Parts[i].R.Width() * K < T->W) K *= 2;
 		}
 		for (int32 k = 1; k <= MaxK; ++k) { bool bFits = true; for (int32 i = 0; i < Parts.Num(); ++i) if (P[i]) bFits &= Parts[i].R.Width() * k % P[i]->W == 0 && Parts[i].R.Height() * k % FMath::Max(1, P[i]->H / Fr[i]) == 0; if (bFits) { K = k; break; } } // the smallest at which every picture keeps whole pixels
-		if (!bAny) return false; FMCGPackTexture B; { FScopeLock L(&GMCOwnLock); B = MCPackA_Sheet(File); } if (!B.W) return false; while (K > 1 && FMath::Max(B.W, B.H) * K > 8192) K /= 2;
+		if (!bAny) return false; FMCPackTexture B; { FScopeLock L(&GMCOwnLock); B = MCPackA_Sheet(File); } if (!B.W) return false; while (K > 1 && FMath::Max(B.W, B.H) * K > 8192) K /= 2;
 		Out.W = B.W * K; Out.H = B.H * K; Out.BGRA.SetNumUninitialized((int64)Out.W * Out.H * 4);
 		for (int32 y = 0; y < Out.H; ++y) for (int32 x = 0; x < Out.W; ++x) FMemory::Memcpy(&Out.BGRA[((int64)y * Out.W + x) * 4], &B.BGRA[((int64)(y / K) * B.W + x / K) * 4], 4);
-		for (int32 i = 0; i < Parts.Num(); ++i) if (const FMCGPackTexture* T = P[i])
+		for (int32 i = 0; i < Parts.Num(); ++i) if (const FMCPackTexture* T = P[i])
 		{
 			const FIntRect R = Parts[i].R; const int32 W = R.Width() * K, H = R.Height() * K, FH = T->H / Fr[i];
 			for (int32 f = 0; f < Parts[i].Frames; ++f) for (int32 y = 0; y < H; ++y) for (int32 x = 0; x < W; ++x)
@@ -149,7 +149,7 @@ void MCPackVanilla_Init()
 	for (const FMCOwnPalette& P : MCOwnPalettes) M.Add(T + TEXT("palettes/") + P.Name + TEXT(".png"), { TEXT("#palette"), FIntRect() });
 }
 
-bool MCPackVanilla_Picture(const FString& Key, FMCGPackTexture& Out)
+bool MCPackVanilla_Picture(const FString& Key, FMCPackTexture& Out)
 {
 	FScopeLock L(&GMCOwnLock); const FMCOwnPic* O = GMCOwnPics.Find(Key); if (!O) return false;
 	if (O->File == TEXT("#palette")) { const FString N = Key.Mid(FCString::Strlen(MCPackA_Mc) + 9).LeftChop(4); for (const FMCOwnPalette& P : MCOwnPalettes) if (N == P.Name) { Out.W = 8; Out.H = 1; Out.BGRA.SetNum(32); for (int32 i = 0; i < 8; ++i) MCPackA_Put(&Out.BGRA[i * 4], P.C[i]); return true; } return false; }
@@ -159,11 +159,11 @@ bool MCPackVanilla_Picture(const FString& Key, FMCGPackTexture& Out)
 		if (O->R.Min.X < 0) { TArray<uint32> Base, Q; Base.Append(MCOwnPalettes[0].C, 8); for (const FMCOwnPalette& P : MCOwnPalettes) if (!FCString::Strcmp(P.Name, TEXT("trim/quartz"))) Q.Append(P.C, 8); TMap<uint32, uint32> Back; MCPackA_Map(Q, Base, Back); MCPackA_Recolour(Out, Back); } // only the recoloured trims are kept: turned back into the grey ones
 		return true;
 	}
-	const FMCGPackTexture& S = MCPackA_Sheet(O->File); const FIntRect R = O->R; if (R.Max.X > S.W || R.Max.Y > S.H) return false;
+	const FMCPackTexture& S = MCPackA_Sheet(O->File); const FIntRect R = O->R; if (R.Max.X > S.W || R.Max.Y > S.H) return false;
 	Out.W = R.Width(); Out.H = R.Height(); Out.BGRA.SetNumUninitialized(Out.W * Out.H * 4); for (int32 y = 0; y < Out.H; ++y) FMemory::Memcpy(&Out.BGRA[y * Out.W * 4], &S.BGRA[((R.Min.Y + y) * S.W + R.Min.X) * 4], Out.W * 4); return true;
 }
 
-void MCPack_MissingPicture(FMCGPackTexture& T)
+void MCPack_MissingPicture(FMCPackTexture& T)
 {
 	T.W = T.H = 16; T.BGRA.SetNumUninitialized(1024); for (int32 i = 0; i < 256; ++i) MCPackA_Put(&T.BGRA[i * 4], (i % 16 < 8) != (i / 16 < 8) ? 0xFFF800F8u : 0xFF000000u);
 }
@@ -173,7 +173,7 @@ bool MCPackRes_Hidden(const FMCPackStack& Stack, const FString& Key)
 	FString Ns, P; for (const auto& S : Stack) if (S->Filter.Num() && (Ns.Len() || Key.Mid(7).Split(TEXT("/"), &Ns, &P))) for (const auto& F : S->Filter) if (MCPackA_Find(F.Key, Ns) && MCPackA_Find(F.Value, P)) return true; return false;
 }
 
-// ---- SpriteSourceList
+
 
 namespace
 {
@@ -198,7 +198,7 @@ namespace
 		{ TEXT("shulker_boxes"), TEXT("{\"sources\":[{\"type\":\"directory\",\"prefix\":\"entity/shulker/\",\"source\":\"entity/shulker\"}]}") },
 	};
 
-	// SpriteSources.FILE_CODEC: all sources of a file or, with one broken entry, none (getOrThrow)
+	// all sources of a file or, with one broken entry, none
 	bool MCPackA_ParseSources(const TSharedPtr<FJsonObject>& Root, TArray<FMCSrc>& Out)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (!Root || !Root->TryGetArrayField(TEXT("sources"), L)) return false; TArray<FMCSrc> R;
@@ -269,16 +269,16 @@ FString MCPackAtlas_Key(const FString& Atlas, const FString& Sprite)
 	return TEXT("assets/") + Ns + TEXT("/textures/") + Dir + P + TEXT(".png");
 }
 
-void MCPackAtlas_Apply(const FMCPackStack& Stack, TMap<FString, FMCGPackTexture>& Tex, TMap<FString, FString>& Meta)
+void MCPackAtlas_Apply(const FMCPackStack& Stack, TMap<FString, FMCPackTexture>& Tex, TMap<FString, FString>& Meta)
 {
 	if (!Stack.Num()) return; bool bFilter = false, bTrims = false; for (const auto& P : Stack) bFilter |= P->Filter.Num() > 0;
 	TSet<FString> Files, Hidden; { FScopeLock L(&GMCOwnLock); for (const auto& O : GMCOwnPics) if (bFilter && MCPackRes_Hidden(Stack, O.Key)) Hidden.Add(O.Key); else Files.Add(O.Key); }
 	for (const auto& T : Tex) { Files.Add(T.Key); bTrims |= T.Key.Contains(TEXT("/textures/trims/")) || T.Key.Contains(TEXT("/textures/palettes/")); }
-	TMap<FString, FMCGPackTexture> New; TMap<FString, FString> NewMeta; TSet<FString> NoMeta; // written at the end: every source reads the files, not another atlas's result
-	const auto Read = [&Tex, &Hidden](const FString& Key, FMCGPackTexture& O) { if (const FMCGPackTexture* T = Tex.Find(Key)) { O = *T; return true; } return !Hidden.Contains(Key) && MCPackVanilla_Picture(Key, O); };
-	const auto Palette = [&Read](const FString& Id, TArray<uint32>& C) { FMCGPackTexture T; if (!Read(MCPackA_Key(Id, TEXT("textures/palettes/"), TEXT(".png")), T)) return false; for (int32 i = 0; i + 3 < T.BGRA.Num(); i += 4) C.Add(MCPackA_Argb(&T.BGRA[i])); return true; };
+	TMap<FString, FMCPackTexture> New; TMap<FString, FString> NewMeta; TSet<FString> NoMeta; // written at the end: every source reads the files, not another atlas's result
+	const auto Read = [&Tex, &Hidden](const FString& Key, FMCPackTexture& O) { if (const FMCPackTexture* T = Tex.Find(Key)) { O = *T; return true; } return !Hidden.Contains(Key) && MCPackVanilla_Picture(Key, O); };
+	const auto Palette = [&Read](const FString& Id, TArray<uint32>& C) { FMCPackTexture T; if (!Read(MCPackA_Key(Id, TEXT("textures/palettes/"), TEXT(".png")), T)) return false; for (int32 i = 0; i + 3 < T.BGRA.Num(); i += 4) C.Add(MCPackA_Argb(&T.BGRA[i])); return true; };
 
-	// atlases the packs or their filters change (AtlasManager loads all of them; the others come out as the baked ones)
+
 	for (const auto& Def : MCPackA_OwnAtlases)
 	{
 		const FString File = FString(TEXT("assets/minecraft/atlases/")) + Def[0] + TEXT(".json"); bool bOwn = !bFilter || !MCPackRes_Hidden(Stack, File), bPack = false; TArray<FMCSrc> Src; TArray<FMCSrc> Vanilla; MCPackA_ParseSources(MCPackA_Json(FString(Def[1])), Vanilla);
@@ -290,11 +290,11 @@ void MCPackAtlas_Apply(const FMCPackStack& Stack, TMap<FString, FMCGPackTexture>
 		int32 Changed = 0;
 		for (const auto& E : M)
 		{
-			const FString Key = MCPackAtlas_Key(Def[0], E.Key); const FMCSpr& S = E.Value; if (S.Kind == EMCSpr::File && S.Key == Key) continue; FMCGPackTexture T; bool bOk = false;
+			const FString Key = MCPackAtlas_Key(Def[0], E.Key); const FMCSpr& S = E.Value; if (S.Kind == EMCSpr::File && S.Key == Key) continue; FMCPackTexture T; bool bOk = false;
 			if (S.Kind == EMCSpr::File) { bOk = Read(S.Key, T); if (const FString* Mt = Meta.Find(S.Key)) NewMeta.Add(Key, *Mt); else NoMeta.Add(Key); }
 			else if (S.Kind == EMCSpr::Region)
 			{
-				NoMeta.Add(Key); FMCGPackTexture F; const bool bRead = Read(S.Key, F); const double KX = F.W / S.DX, KY = F.H / S.DY; const int32 X = FMath::FloorToInt32(S.X * KX), Y = FMath::FloorToInt32(S.Y * KY), W = FMath::FloorToInt32(S.W * KX), H = FMath::FloorToInt32(S.H * KY);
+				NoMeta.Add(Key); FMCPackTexture F; const bool bRead = Read(S.Key, F); const double KX = F.W / S.DX, KY = F.H / S.DY; const int32 X = FMath::FloorToInt32(S.X * KX), Y = FMath::FloorToInt32(S.Y * KY), W = FMath::FloorToInt32(S.W * KX), H = FMath::FloorToInt32(S.H * KY);
 				if (bRead && W > 0 && H > 0 && X >= 0 && Y >= 0 && X + W <= F.W && Y + H <= F.H) { T.W = W; T.H = H; T.BGRA.SetNumUninitialized(W * H * 4); for (int32 y = 0; y < H; ++y) FMemory::Memcpy(&T.BGRA[y * W * 4], &F.BGRA[((Y + y) * F.W + X) * 4], W * 4); bOk = true; }
 				else UE_LOG(LogMCUnreal, Error, TEXT("PACK: Failed to unstitch region %s"), *E.Key);
 			}
@@ -305,13 +305,13 @@ void MCPackAtlas_Apply(const FMCPackStack& Stack, TMap<FString, FMCGPackTexture>
 			}
 			if (!bOk) MCPack_MissingPicture(T); New.Add(Key, MoveTemp(T)); ++Changed;
 		}
-		for (const FString& Id : Before) if (!M.Contains(Id)) { FMCGPackTexture T; MCPack_MissingPicture(T); const FString Key = MCPackAtlas_Key(Def[0], Id); New.Add(Key, MoveTemp(T)); NoMeta.Add(Key); ++Changed; }
+		for (const FString& Id : Before) if (!M.Contains(Id)) { FMCPackTexture T; MCPack_MissingPicture(T); const FString Key = MCPackAtlas_Key(Def[0], Id); New.Add(Key, MoveTemp(T)); NoMeta.Add(Key); ++Changed; }
 		UE_LOG(LogMCUnreal, Log, TEXT("PACK: atlas %s: %d sprites, %d from another place"), Def[0], M.Num(), Changed);
 	}
 
-	for (const FString& K : Hidden) if (!Tex.Contains(K) && !New.Contains(K)) { FMCGPackTexture T; MCPack_MissingPicture(T); New.Add(K, MoveTemp(T)); }
+	for (const FString& K : Hidden) if (!Tex.Contains(K) && !New.Contains(K)) { FMCPackTexture T; MCPack_MissingPicture(T); New.Add(K, MoveTemp(T)); }
 
-	// PalettedTextureManager for worn trims: textures/trims/entity/<layer>/<pattern>.png with every palette of textures/palettes/trim
+	// textures/trims/entity/<layer>/<pattern>.png with every palette of textures/palettes/trim
 	if (bTrims || bFilter)
 	{
 		TSet<FString> Pals; for (const FString& K : Files) { FString N = K; if (N.RemoveFromStart(TEXT("assets/minecraft/textures/palettes/trim/"))) Pals.Add(N.LeftChop(4)); }
@@ -323,24 +323,24 @@ void MCPackAtlas_Apply(const FMCPackStack& Stack, TMap<FString, FMCGPackTexture>
 			for (const FString& P : Pals)
 			{
 				if (bOwnPic && Base == TEXT("trim_base") && !Tex.Contains(TEXT("assets/minecraft/textures/palettes/trim_base.png")) && !Tex.Contains(TEXT("assets/minecraft/textures/palettes/trim/") + P + TEXT(".png"))) continue;
-				FMCGPackTexture T; if (!Read(K, T)) continue; TArray<uint32> B; TMap<uint32, uint32> Map; if (bBase && Palette(TEXT("trim/") + P, B) && MCPackA_Map(A, B, Map)) MCPackA_Recolour(T, Map); New.Add(FString(MCPackA_Mc) + TEXT("entity/trims/") + Rel + TEXT("_") + P + TEXT(".png"), MoveTemp(T));
+				FMCPackTexture T; if (!Read(K, T)) continue; TArray<uint32> B; TMap<uint32, uint32> Map; if (bBase && Palette(TEXT("trim/") + P, B) && MCPackA_Map(A, B, Map)) MCPackA_Recolour(T, Map); New.Add(FString(MCPackA_Mc) + TEXT("entity/trims/") + Rel + TEXT("_") + P + TEXT(".png"), MoveTemp(T));
 			}
 		}
 	}
 	for (auto& N : New) Tex.Add(N.Key, MoveTemp(N.Value)); for (const FString& K : NoMeta) if (!NewMeta.Contains(K)) Meta.Remove(K); for (const auto& N : NewMeta) Meta.Add(N.Key, N.Value);
 
-	// SpriteResourceLoader: broken .mcmeta or a picture that is no multiple of its frame: "Using missing texture"
+	// broken .mcmeta or a picture that is no multiple of its frame: "Using missing texture"
 	for (auto It = Meta.CreateIterator(); It; ++It)
 	{
-		FMCGPackTexture* T = Tex.Find(It.Key()); const bool bAtlas = It.Key().Contains(TEXT("/textures/block/")) || It.Key().Contains(TEXT("/textures/item/")) || It.Key().Contains(TEXT("/textures/gui/sprites/")) || It.Key().Contains(TEXT("/textures/particle/")) || It.Key().Contains(TEXT("/textures/painting/")) || It.Key().Contains(TEXT("/textures/mob_effect/")); if (!T || !bAtlas) continue;
+		FMCPackTexture* T = Tex.Find(It.Key()); const bool bAtlas = It.Key().Contains(TEXT("/textures/block/")) || It.Key().Contains(TEXT("/textures/item/")) || It.Key().Contains(TEXT("/textures/gui/sprites/")) || It.Key().Contains(TEXT("/textures/particle/")) || It.Key().Contains(TEXT("/textures/painting/")) || It.Key().Contains(TEXT("/textures/mob_effect/")); if (!T || !bAtlas) continue;
 		const TSharedPtr<FJsonObject> R = MCPackA_Json(It.Value()); const TSharedPtr<FJsonObject>* A = nullptr; bool bBad = !R;
 		if (R && R->TryGetObjectField(TEXT("animation"), A)) { int32 W = 0, H = 0; const bool bW = (*A)->TryGetNumberField(TEXT("width"), W), bH = (*A)->TryGetNumberField(TEXT("height"), H); if (bW && !bH) H = T->H; else if (bH && !bW) W = T->W; else if (!bW) W = H = FMath::Min(T->W, T->H); bBad = W <= 0 || H <= 0 || T->W % W || T->H % H; }
 		if (bBad) { UE_LOG(LogMCUnreal, Error, TEXT("PACK: Using missing texture, unable to load %s"), *It.Key()); MCPack_MissingPicture(*T); It.RemoveCurrent(); }
 	}
 
 	// the sheets that world textures show by name: MCModelDraw finds them as "textures/<name>.png"
-	FMCGPackTexture S; if (MCPackA_Compose(TEXT("mcparticles.png"), MCPackA_Particles(), Tex, 16, S)) Tex.Add(FString(MCPackA_Mc) + TEXT("mcparticles.png"), MoveTemp(S));
-	FMCGPackTexture F; if (MCPackA_Compose(TEXT("mcfont.png"), MCPackA_Font(), Tex, 16, F)) Tex.Add(FString(MCPackA_Mc) + TEXT("mcfont.png"), MoveTemp(F));
+	FMCPackTexture S; if (MCPackA_Compose(TEXT("mcparticles.png"), MCPackA_Particles(), Tex, 16, S)) Tex.Add(FString(MCPackA_Mc) + TEXT("mcparticles.png"), MoveTemp(S));
+	FMCPackTexture F; if (MCPackA_Compose(TEXT("mcfont.png"), MCPackA_Font(), Tex, 16, F)) Tex.Add(FString(MCPackA_Mc) + TEXT("mcfont.png"), MoveTemp(F));
 }
 
 // ---- textures of the project that hold several files of the game
@@ -352,18 +352,18 @@ namespace
 	bool MCPackA_SheetFor(const FString& Tag, FString& File, TArray<FMCSheetPart>& Parts)
 	{
 		File = Tag + TEXT(".png"); const FString E = FString(MCPackA_Mc) + TEXT("environment/");
-		if (Tag == TEXT("mcdestroy") || Tag == TEXT("mcbecracks")) { File = TEXT("mcdestroy.png"); Parts = MCPackA_Strip(TEXT("block/destroy_stage_"), 10, 16); }
+		if (Tag == TEXT("mcdestroy")) { File = TEXT("mcdestroy.png"); Parts = MCPackA_Strip(TEXT("block/destroy_stage_"), 10, 16); }
 		else if (Tag == TEXT("mcwea_splash")) Parts = MCPackA_Strip(TEXT("particle/splash_"), 4, 8); else if (Tag == TEXT("mcwea_generic")) Parts = MCPackA_Strip(TEXT("particle/generic_"), 8, 8);
 		else if (Tag == TEXT("mcwea_rain")) Parts.Add({ E + TEXT("rain.png"), FIntRect(0, 0, 64, 256) }); else if (Tag == TEXT("mcwea_snow")) Parts.Add({ E + TEXT("snow.png"), FIntRect(0, 0, 64, 256) }); else return false; return true;
 	}
-	void MCPackA_Upload(UTexture2D* T, const FMCGPackTexture& P, bool bFlip) // the texture object stays, so its materials do
+	void MCPackA_Upload(UTexture2D* T, const FMCPackTexture& P, bool bFlip) // the texture object stays, so its materials do
 	{
 		FTexturePlatformData* D = T->GetPlatformData(); if (!D || !D->Mips.Num() || P.BGRA.Num() < P.W * P.H * 4) return; FlushRenderingCommands(); T->ReleaseResource(); D->SizeX = P.W; D->SizeY = P.H; FTexture2DMipMap& M = D->Mips[0]; M.SizeX = P.W; M.SizeY = P.H;
 		M.BulkData.Lock(LOCK_READ_WRITE); if (uint8* B = (uint8*)M.BulkData.Realloc((int64)P.W * P.H * 4)) for (int32 y = 0; y < P.H; ++y) FMemory::Memcpy(B + (SIZE_T)(bFlip ? P.H - 1 - y : y) * P.W * 4, &P.BGRA[(int64)y * P.W * 4], (SIZE_T)P.W * 4); M.BulkData.Unlock(); T->UpdateResource();
 	}
 	void MCPackA_Refill(const FString& Tag, UTexture2D* T)
 	{
-		FString File; TArray<FMCSheetPart> Parts; if (!T || !MCPackA_SheetFor(Tag, File, Parts)) return; FMCGPackTexture P; const bool bPack = MCPackA_Compose(File, Parts, GMCServerPackTextures, 16, P); if (!bPack && !GMCPackSheetPacked.Contains(Tag)) return;
+		FString File; TArray<FMCSheetPart> Parts; if (!T || !MCPackA_SheetFor(Tag, File, Parts)) return; FMCPackTexture P; const bool bPack = MCPackA_Compose(File, Parts, GMCServerPackTextures, 16, P); if (!bPack && !GMCPackSheetPacked.Contains(Tag)) return;
 		if (bPack) GMCPackSheetPacked.Add(Tag); else { GMCPackSheetPacked.Remove(Tag); FScopeLock L(&GMCOwnLock); P = MCPackA_Sheet(File); } MCPackA_Upload(T, P, true);
 	}
 }
@@ -373,14 +373,14 @@ void MCPackSheets_Created(const TCHAR* Tag, UTexture2D* Tex) { FString F; TArray
 void MCPackSheets_Refill()
 {
 	for (const auto& S : GMCPackSheetTex) MCPackA_Refill(S.Key, S.Value.Get());
-	FMCGPackTexture P; const bool bSky = MCPackA_Compose(TEXT("mcskyenv.png"), MCPackA_Sky(), GMCServerPackTextures, 32, P); if (!bSky && !bMCPackSkyPacked) return;
+	FMCPackTexture P; const bool bSky = MCPackA_Compose(TEXT("mcskyenv.png"), MCPackA_Sky(), GMCServerPackTextures, 32, P); if (!bSky && !bMCPackSkyPacked) return;
 	if (!bSky) { FScopeLock L(&GMCOwnLock); P = MCPackA_Sheet(TEXT("mcskyenv.png")); } bMCPackSkyPacked = bSky; if (UTexture2D* T = MCSkyTexture()) MCPackA_Upload(T, P, false);
 }
 
 bool MCPackRes_ColorMaps(TArray<uint8>& Maps)
 {
 	const TCHAR* N[] = { TEXT("grass"), TEXT("foliage"), TEXT("dry_foliage") }; bool bAny = false; if (Maps.Num() < 3 * 65536 * 3) return false;
-	for (int32 m = 0; m < 3; ++m) if (const FMCGPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("colormap/") + N[m] + TEXT(".png")))
+	for (int32 m = 0; m < 3; ++m) if (const FMCPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("colormap/") + N[m] + TEXT(".png")))
 	{
 		bAny = true; for (int32 i = 0; i < 65536; ++i) { uint8* D = &Maps[(m * 65536 + i) * 3]; const bool bIn = i < T->W * T->H; D[0] = bIn ? T->BGRA[i * 4 + 2] : 255; D[1] = bIn ? T->BGRA[i * 4 + 1] : 0; D[2] = bIn ? T->BGRA[i * 4] : 255; }
 	}
@@ -389,7 +389,7 @@ bool MCPackRes_ColorMaps(TArray<uint8>& Maps)
 
 bool MCPackRes_Clouds(int32& W, int32& H, TArray<bool>& Cells)
 {
-	const FMCGPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("environment/clouds.png")); if (!T) return false; W = T->W; H = T->H; Cells.SetNum(W * H); for (int32 i = 0; i < W * H; ++i) Cells[i] = T->BGRA[i * 4 + 3] >= 10; return true;
+	const FMCPackTexture* T = GMCServerPackTextures.Find(FString(MCPackA_Mc) + TEXT("environment/clouds.png")); if (!T) return false; W = T->W; H = T->H; Cells.SetNum(W * H); for (int32 i = 0; i < W * H; ++i) Cells[i] = T->BGRA[i * 4 + 3] >= 10; return true;
 }
 
 // ---- files

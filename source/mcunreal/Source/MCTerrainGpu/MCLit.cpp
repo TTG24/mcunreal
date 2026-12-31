@@ -128,7 +128,7 @@ namespace
 		UMaterialExpressionCustom* Hlsl(const TCHAR* File, ECustomMaterialOutputType Out, const TCHAR* Code)
 		{
 			auto* C = Add<UMaterialExpressionCustom>(); C->Inputs.Reset(); C->OutputType = Out; C->IncludeFilePaths.Add(FString(TEXT("/MCTerrain/")) + File);
-			uint32 Crc = 0; for (const TCHAR* F : { TEXT("MCLit.ush"), TEXT("MCLitSky.ush"), TEXT("MCLens.ush") }) { FString S; FFileHelper::LoadFileToString(S, *(FPaths::ProjectDir() / TEXT("Shaders/MCTerrain") / F)); Crc = FCrc::StrCrc32(*S, Crc); } // the engine does not notice changes of files a material includes: their sum is part of the code
+			uint32 Crc = 0; for (const TCHAR* F : { TEXT("MCColour.ush"), TEXT("MCLit.ush"), TEXT("MCLitSky.ush"), TEXT("MCLens.ush") }) { FString S; FFileHelper::LoadFileToString(S, *(FPaths::ProjectDir() / TEXT("Shaders/MCTerrain") / F)); Crc = FCrc::StrCrc32(*S, Crc); } // the engine does not notice changes of files a material includes: their sum is part of the code
 			C->Code = FString::Printf(TEXT("// %08x\n"), Crc) + Code; return C;
 		}
 		static void In(UMaterialExpressionCustom* C, const TCHAR* Name, UMaterialExpression* E, int32 Output = 0) { FCustomInput& I = C->Inputs.AddDefaulted_GetRef(); I.InputName = Name; I.Input.Expression = E; I.Input.OutputIndex = Output; }
@@ -218,12 +218,12 @@ namespace
 		return K.Done();
 	}
 
-	UMaterial* MakeGlass(UTexture2D* Atlas, UTexture2D* Classes, UTexture2D* Relief, bool bMesh) // ice, stained glass, slime, honey
+	UMaterial* MakeGlass(UTexture2D* Atlas, UTexture2D* Classes, UTexture2D* Relief) // ice, stained glass, slime, honey
 	{
-		FMaker K(bMesh ? TEXT("MCLit_GlassMesh") : TEXT("MCLit_Glass")); K.M->BlendMode = BLEND_Translucent; K.M->SetShadingModel(MSM_DefaultLit); K.M->bTangentSpaceNormal = false; K.M->TranslucencyLightingMode = TLM_SurfacePerPixelLighting; K.M->bScreenSpaceReflections = true;
-		auto* C = K.Hlsl(TEXT("MCLit.ush"), CMOT_Float3, *(FString(TEXT("#if PIXELSHADER\n")) + (bMesh ? TEXT("UV += UV2; const float3 Hue = float3(1.0, 0.62, 0.32); float3 N = normalize(cross(ddx(Rel), ddy(Rel))); N *= dot(N, Rel) > 0 ? -1.0 : 1.0;\n") : TEXT("const float3 Hue = float3(UV2, UV3.y);\n")) + TEXT("[branch] if (W4.w > 0.5 && max(abs(Rel.x), abs(Rel.y)) < 96000.0) { const int2 Ch = int2(floor((MCBlocks(Rel) - N * 0.02).xy / 16.0)) & 127; if ((uint)(Ready.Load(int3(Ch, 0)).r * 255.0 + 0.5) & 2) if (W4.w > 1.5 || length(Rel.xy) * 0.01 < MCGoes(U6.z, Parameters.SvPosition.xy)) clip(-1); } /* ULTRA: the rays draw it */\nconst FMCLitOut O = MCLitSolid(UV, Light, float4(VC, VCA), Hue, N, Rel, Atlas, AtlasSampler, Classes, Relief, ReliefSampler, W0, W1, W2, 0.0, 0.0);\nconst float F = pow(1.0 - saturate(abs(dot(normalize(Rel), N))), 4.0);\n"
-			"Normal = O.Normal; Rough = 0.12; Glow = O.Glow + O.Base * O.AO * W3.w * 1.6 * (0.10 + pow(saturate(dot(normalize(Rel), W3.xyz)), 3.0)); Opac = saturate(Atlas.SampleLevel(AtlasSampler, UV, 0).a + F * 0.5); return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Glow = 0; Opac = 1; return 0.5;\n#endif")));
-		FMaker::In(C, TEXT("UV"), K.Coord(0)); FMaker::In(C, TEXT("Light"), K.Coord(1)); FMaker::In(C, TEXT("UV2"), K.Coord(2)); FMaker::In(C, TEXT("UV3"), K.Coord(3)); K.VertexColor(C); if (!bMesh) FMaker::In(C, TEXT("N"), K.Add<UMaterialExpressionVertexNormalWS>()); FMaker::In(C, TEXT("Rel"), K.Place());
+		FMaker K(TEXT("MCLit_Glass")); K.M->BlendMode = BLEND_Translucent; K.M->SetShadingModel(MSM_DefaultLit); K.M->bTangentSpaceNormal = false; K.M->TranslucencyLightingMode = TLM_SurfacePerPixelLighting; K.M->bScreenSpaceReflections = true;
+		auto* C = K.Hlsl(TEXT("MCLit.ush"), CMOT_Float3, TEXT("#if PIXELSHADER\nconst float3 Hue = float3(UV2, UV3.y);\n[branch] if (W4.w > 0.5 && max(abs(Rel.x), abs(Rel.y)) < 96000.0) { const int2 Ch = int2(floor((MCBlocks(Rel) - N * 0.02).xy / 16.0)) & 127; if ((uint)(Ready.Load(int3(Ch, 0)).r * 255.0 + 0.5) & 2) if (W4.w > 1.5 || length(Rel.xy) * 0.01 < MCGoes(U6.z, Parameters.SvPosition.xy)) clip(-1); } /* ULTRA: the rays draw it */\nconst FMCLitOut O = MCLitSolid(UV, Light, float4(VC, VCA), Hue, N, Rel, Atlas, AtlasSampler, Classes, Relief, ReliefSampler, W0, W1, W2, 0.0, 0.0);\nconst float F = pow(1.0 - saturate(abs(dot(normalize(Rel), N))), 4.0);\n"
+			"Normal = O.Normal; Rough = 0.12; Glow = O.Glow + O.Base * O.AO * W3.w * 1.6 * (0.10 + pow(saturate(dot(normalize(Rel), W3.xyz)), 3.0)); Opac = saturate(Atlas.SampleLevel(AtlasSampler, UV, 0).a + F * 0.5); return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Glow = 0; Opac = 1; return 0.5;\n#endif"));
+		FMaker::In(C, TEXT("UV"), K.Coord(0)); FMaker::In(C, TEXT("Light"), K.Coord(1)); FMaker::In(C, TEXT("UV2"), K.Coord(2)); FMaker::In(C, TEXT("UV3"), K.Coord(3)); K.VertexColor(C); FMaker::In(C, TEXT("N"), K.Add<UMaterialExpressionVertexNormalWS>()); FMaker::In(C, TEXT("Rel"), K.Place());
 		FMaker::In(C, TEXT("W0"), K.Vec(TEXT("W0"))); FMaker::In(C, TEXT("W1"), K.Vec(TEXT("W1"))); FMaker::In(C, TEXT("W2"), K.Vec(TEXT("W2"))); FMaker::In(C, TEXT("W3"), K.Vec(TEXT("W3"))); FMaker::In(C, TEXT("Atlas"), K.Tex(TEXT("Atlas"), Atlas, SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Classes"), K.Tex(TEXT("Classes"), Classes, SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Relief"), K.Tex(TEXT("Relief"), Relief, SAMPLERTYPE_LinearColor));
 		FMaker::Out(C, { { TEXT("Normal"), CMOT_Float3 }, { TEXT("Rough"), CMOT_Float1 }, { TEXT("Glow"), CMOT_Float3 }, { TEXT("Opac"), CMOT_Float1 } });
 		{ FMaker::In(C, TEXT("Ready"), K.Tex(TEXT("Ready"), MCUltra_Ready(), SAMPLERTYPE_LinearGrayscale)); FMaker::In(C, TEXT("W4"), K.Vec(TEXT("W4"))); FMaker::In(C, TEXT("U6"), K.Vec(TEXT("U6"))); }
@@ -254,7 +254,7 @@ namespace
 	UMaterial* MakeUltra(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCUltra_Solid")); }
 	UMaterial* MakeSkin(UTexture2D*, bool bMesh) { return MCMat::Baked(bMesh ? TEXT("MCLit_Mesh") : TEXT("MCLit_Model")); }
 	UMaterial* MakeWater() { return MCMat::Baked(TEXT("MCLit_Water")); }
-	UMaterial* MakeGlass(UTexture2D*, UTexture2D*, UTexture2D*, bool bMesh) { return MCMat::Baked(bMesh ? TEXT("MCLit_GlassMesh") : TEXT("MCLit_Glass")); }
+	UMaterial* MakeGlass(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCLit_Glass")); }
 	UMaterial* MakeLens() { return MCMat::Baked(TEXT("MCUltra_Lens")); }
 	UMaterial* MakeSky() { return MCMat::Baked(TEXT("MCLit_Sky")); }
 }
@@ -307,7 +307,7 @@ FLinearColor AMCLitLook::UnlitLight(float Block, float Sky) const
 void AMCLitLook::Start(UTexture2D* InAtlas, UTexture2D* Classes, UTexture2D* Relief)
 {
 	static UMaterial* Base[(int32)EMCLitMaterial::Num] = {}; // once for the whole program: the look can be switched off and on again
-	if (!Base[0]) { UMaterial* Made[] = { MakeSolid(InAtlas, Classes, Relief), MakeWater(), MakeGlass(InAtlas, Classes, Relief, false), MakeGlass(InAtlas, Classes, Relief, true), nullptr, nullptr, MakeSky() }; for (int32 i = 0; i < UE_ARRAY_COUNT(Made); ++i) { Base[i] = Made[i]; if (Base[i]) Base[i]->AddToRoot(); } }
+	if (!Base[0]) { UMaterial* Made[] = { MakeSolid(InAtlas, Classes, Relief), MakeWater(), MakeGlass(InAtlas, Classes, Relief), nullptr, nullptr, MakeSky() }; for (int32 i = 0; i < UE_ARRAY_COUNT(Made); ++i) { Base[i] = Made[i]; if (Base[i]) Base[i]->AddToRoot(); } }
 	for (UMaterial* M : Base) Mats.Add(MCMat::Use(M, this)); Atlas(InAtlas, Classes, Relief);
 	Dome->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"))); Dome->SetWorldScale3D(FVector(40000.0)); if (Mats.Num()) Dome->SetMaterial(0, Mats[(int32)EMCLitMaterial::Sky]);
 

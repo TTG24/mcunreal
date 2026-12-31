@@ -1,0 +1,10 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "See the MCUnreal source"
+[[mods]]
+modId = "mcunreal"
+version = "1.0.0"
+displayName = "MCUnreal"
+description = "Opens worlds for MCUnreal."
+[[mixins]]
+config = "mcunreal.mixins.json"

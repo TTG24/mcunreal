@@ -18,7 +18,7 @@ namespace
 		TUniquePtr<FImg> I = MakeUnique<FImg>(); TArray<uint8> Png;
 		if (MCSkin_Picture(Name, I->W, I->H, I->P)) return *Cache.Add(Name, MoveTemp(I));
 		if (Name.StartsWith(TEXT("pk/"))) { FString N = Name.Mid(3); const int32 S = N.Find(TEXT("/")); if (S >= 0) N[S] = TEXT(':'); MCPackItem_Picture(N, I->W, I->H, I->P); return *Cache.Add(Name, MoveTemp(I)); }
-		if (const FMCGPackTexture* O = MCPackWorldTexture(Name)) { I->W = O->W; I->H = O->H; I->P = O->BGRA; }
+		if (const FMCPackTexture* O = MCPackWorldTexture(Name)) { I->W = O->W; I->H = O->H; I->P = O->BGRA; }
 		else if (!FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures") / Name + TEXT(".png"))) || !MCDecodePngToBGRA(Png, I->W, I->H, I->P)) { UE_LOG(LogMCUnreal, Warning, TEXT("GUIENTITY: no texture %s"), *Name); I->W = I->H = 0; }
 		return *Cache.Add(Name, MoveTemp(I));
 	}

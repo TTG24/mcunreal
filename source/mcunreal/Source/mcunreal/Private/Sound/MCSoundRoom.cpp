@@ -22,12 +22,12 @@ namespace
 	struct FWalk { FIntVector At; FVector Next, Step; FIntVector Dir; double T = 0; }; // cell by cell along a line
 	void Start(FWalk& W, const FVector& P, const FVector& D) { W.At = FIntVector(FMath::FloorToInt32(P.X), FMath::FloorToInt32(P.Y), FMath::FloorToInt32(P.Z)); for (int32 a = 0; a < 3; ++a) { const double d = D[a]; W.Dir[a] = d > 0 ? 1 : -1; W.Step[a] = FMath::Abs(d) < 1e-9 ? 1e30 : 1.0 / FMath::Abs(d); W.Next[a] = FMath::Abs(d) < 1e-9 ? 1e30 : (d > 0 ? W.At[a] + 1 - P[a] : P[a] - W.At[a]) * W.Step[a]; } W.T = 0; }
 	void Go(FWalk& W) { const int32 a = W.Next.X < W.Next.Y ? (W.Next.X < W.Next.Z ? 0 : 2) : (W.Next.Y < W.Next.Z ? 1 : 2); W.T = W.Next[a]; W.At[a] += W.Dir[a]; W.Next[a] += W.Step[a]; }
-	float Walls = 0, Far = 8, Hard = 0; int32 Turn = 0; double Next = 0; bool bWas = false; FString Said;
+	float Walls = 0, Far = 8, Hard = 0; int32 Turn = 0; double Again = 0; bool bWas = false; FString Said;
 }
 
 void MCSoundRoom_Tick(const FVector& Ear) // Minecraft's axes; every frame
 {
-	FMCSoundEngine& E = FMCSoundEngine::Get(); const UMCConnection* C = MCSound_Connection(); const FMCOption* O = GMCOptions.Find(TEXT("ultraSound")); const bool bOn = MCUltra_On() && C && E.HasRoom() && (!O || O->Value > 0.0); const double Now = FPlatformTime::Seconds(); if (bOn && Now < Next) return; Next = Now + 0.05;
+	FMCSoundEngine& E = FMCSoundEngine::Get(); const UMCConnection* C = MCSound_Connection(); const FMCOption* O = GMCOptions.Find(TEXT("ultraSound")); const bool bOn = MCUltra_On() && C && E.HasRoom() && (!O || O->Value > 0.0); const double Now = FPlatformTime::Seconds(); if (bOn && Now < Again) return; Again = Now + 0.05;
 	if (!bOn) { if (bWas) { bWas = false; E.SetRoom(0, 1, 1, 8); E.EachSound([](const FMCSoundInstance&, FMCMuffle&) { return true; }); } return; } bWas = true;
 	float Hits = 0, Way = 0, Stone = 0; constexpr int32 Rays = 14; // a few in all directions each time, others the next time
 	for (int32 i = 0; i < Rays; ++i)

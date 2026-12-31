@@ -18,7 +18,7 @@ void Item(const FThing& T)
 void Drop(const FThing& T, bool bRolls) { FVector& V = T.E.Delta; V.Y -= T.M.Gravity; T.Go(); V *= 0.98; if (bRolls && T.E.bOnGround) V *= FVector(0.7, -0.5, 0.7); }
 void Strider(const FThing& T) // stands on lava
 {
-	FVector& V = T.E.Delta; if (!T.E.IsInterpolating()) V *= 0.98; for (int32 A = 0; A < 3; ++A) if (FMath::Abs(V[A]) < 0.003) V[A] = 0; if (!T.Lava.bPresent) return; const FIntVector B = MCBody::Cell(T.E.Pos); if (T.E.Pos.Y > B.Y + 0.5 - 1e-5 && MCBody::At(T.W, B + FIntVector(0, 1, 0)).Fluid != 2) T.E.bOnGround = true; else V = V * 0.5 + FVector(0, 0.05, 0);
+	FVector& V = T.E.Delta; if (!T.E.Glide.Goes()) V *= 0.98; for (int32 A = 0; A < 3; ++A) if (FMath::Abs(V[A]) < 0.003) V[A] = 0; if (!T.Lava.bPresent) return; const FIntVector B = MCBody::Cell(T.E.Pos); if (T.E.Pos.Y > B.Y + 0.5 - 1e-5 && MCBody::At(T.W, B + FIntVector(0, 1, 0)).Fluid != 2) T.E.bOnGround = true; else V = V * 0.5 + FVector(0, 0.05, 0);
 }
 void Experience(const FThing& T) // flies to a player close by
 {

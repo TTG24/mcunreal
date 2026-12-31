@@ -28,8 +28,8 @@ namespace
 	struct FPic { int32 W = 0, H = 0; TArray<uint8> P; };
 	TMap<FString, FPic> GPics;                                             // by picture name
 	struct FTex { EState State = Loading; }; TMap<FString, FTex> GTex;      // downloads by picture name
-	struct FPacked { bool bSecure = false, bChecked = false, bHasSkin = false, bSlim = false; FString Skin, Cape, Elytra; }; TMap<FString, TSharedPtr<FPacked>> GPacked; // unpackTextures, by the property's value + signature
-	struct FLookup { EState State = Loading; FMCProfile Found; }; TMap<FString, TSharedPtr<FLookup>> GLookups; // ProfileResolver, by name or id
+	struct FPacked { bool bSecure = false, bChecked = false, bHasSkin = false, bSlim = false; FString Skin, Cape, Elytra; }; TMap<FString, TSharedPtr<FPacked>> GPacked;
+	struct FLookup { EState State = Loading; FMCProfile Found; }; TMap<FString, TSharedPtr<FLookup>> GLookups;
 	struct FHead { FMCProfile P; FString Shown; }; TMap<FString, FHead> GHeads; // by picture name
 
 	void Fetch(const FString& Url, TFunction<void(int32, const TArray<uint8>&)> Done)
@@ -39,14 +39,14 @@ namespace
 		Q->ProcessRequest();
 	}
 
-	bool Legacy(FPic& I) // processLegacySkin
+	bool Legacy(FPic& I)
 	{
 		if (I.W != 64 || (I.H != 32 && I.H != 64)) return false; const bool bLegacy = I.H == 32; if (bLegacy) { I.P.SetNumZeroed(64 * 64 * 4); I.H = 64; }
 		uint32* Px = (uint32*)I.P.GetData(); const auto At = [Px](int32 X, int32 Y) -> uint32& { return Px[Y * 64 + X]; };
-		const auto Copy = [&](int32 X, int32 Y, int32 DX, int32 DY, int32 W, int32 H) { for (int32 y = 0; y < H; ++y) for (int32 x = 0; x < W; ++x) At(X + DX + W - 1 - x, Y + DY + y) = At(X + x, Y + y); }; // copyRect, mirrored in x
+		const auto Copy = [&](int32 X, int32 Y, int32 DX, int32 DY, int32 W, int32 H) { for (int32 y = 0; y < H; ++y) for (int32 x = 0; x < W; ++x) At(X + DX + W - 1 - x, Y + DY + y) = At(X + x, Y + y); };
 		if (bLegacy) { static const int32 R[12][6] = { { 4, 16, 16, 32, 4, 4 }, { 8, 16, 16, 32, 4, 4 }, { 0, 20, 24, 32, 4, 12 }, { 4, 20, 16, 32, 4, 12 }, { 8, 20, 8, 32, 4, 12 }, { 12, 20, 16, 32, 4, 12 }, { 44, 16, -8, 32, 4, 4 }, { 48, 16, -8, 32, 4, 4 }, { 40, 20, 0, 32, 4, 12 }, { 44, 20, -8, 32, 4, 12 }, { 48, 20, -16, 32, 4, 12 }, { 52, 20, -8, 32, 4, 12 } }; for (const int32* C : R) Copy(C[0], C[1], C[2], C[3], C[4], C[5]); }
 		const auto Solid = [&](int32 X0, int32 Y0, int32 X1, int32 Y1) { for (int32 y = Y0; y < Y1; ++y) for (int32 x = X0; x < X1; ++x) At(x, y) |= 0xFF000000u; };
-		Solid(0, 0, 32, 16); if (bLegacy) { bool bAny = false; for (int32 y = 0; y < 32; ++y) for (int32 x = 32; x < 64; ++x) bAny |= (At(x, y) >> 24) < 128; if (!bAny) for (int32 y = 0; y < 32; ++y) for (int32 x = 32; x < 64; ++x) At(x, y) &= 0xFFFFFFu; } // doNotchTransparencyHack
+		Solid(0, 0, 32, 16); if (bLegacy) { bool bAny = false; for (int32 y = 0; y < 32; ++y) for (int32 x = 32; x < 64; ++x) bAny |= (At(x, y) >> 24) < 128; if (!bAny) for (int32 y = 0; y < 32; ++y) for (int32 x = 32; x < 64; ++x) At(x, y) &= 0xFFFFFFu; }
 		Solid(0, 16, 64, 32); Solid(16, 48, 48, 64); return true;
 	}
 
@@ -60,7 +60,7 @@ namespace
 
 	EState Texture(const FString& Url, const TCHAR* Kind, FString& OutName)
 	{
-		FString Id; if (!Url.Split(TEXT("textures.minecraft.net/texture/"), &OutName, &Id) || (OutName != TEXT("https://") && OutName != TEXT("http://")) || Id.IsEmpty() || Id.Len() > 128) { OutName.Reset(); return Failed; } for (const TCHAR C : Id) if (!FChar::IsAlnum(C) && C != TEXT('_') && C != TEXT('-')) { OutName.Reset(); return Failed; } // the only allowed address (discovery: getTexture.validUris)
+		FString Id; if (!Url.Split(TEXT("textures.minecraft.net/texture/"), &OutName, &Id) || (OutName != TEXT("https://") && OutName != TEXT("http://")) || Id.IsEmpty() || Id.Len() > 128) { OutName.Reset(); return Failed; } for (const TCHAR C : Id) if (!FChar::IsAlnum(C) && C != TEXT('_') && C != TEXT('-')) { OutName.Reset(); return Failed; }
 		const FString Hash = FSHA1::HashBuffer(TCHAR_TO_ANSI(*Id), Id.Len()).ToString().ToLower(); OutName = FString::Printf(TEXT("mob/skins/%s/%s"), Kind, *Hash); if (const FTex* T = GTex.Find(OutName)) return T->State;
 		GTex.Add(OutName); const FString File = FPaths::ProjectSavedDir() / TEXT("assets/skins") / Kind / Hash.Left(2) / Hash, Name = OutName; const bool bSkin = FCString::Strcmp(Kind, TEXT("skin")) == 0; TArray<uint8> Png;
 		if (FFileHelper::LoadFileToArray(Png, *File, FILEREAD_Silent)) { Arrived(Name, bSkin, Png); return GTex[Name].State; }
@@ -69,7 +69,7 @@ namespace
 		return Loading;
 	}
 
-	TSharedPtr<FPacked> Unpack(const FString& Value, const FString& Signature) // sessionService.unpackTextures
+	TSharedPtr<FPacked> Unpack(const FString& Value, const FString& Signature)
 	{
 		const FString Key = Value + TEXT("|") + Signature; if (const TSharedPtr<FPacked>* P = GPacked.Find(Key)) return *P; const TSharedPtr<FPacked> P = MakeShared<FPacked>(); if (GPacked.Num() > 2000) GPacked.Empty(); GPacked.Add(Key, P);
 		TArray<uint8> Raw; TSharedPtr<FJsonObject> J; const TSharedPtr<FJsonObject>*T = nullptr, *O = nullptr, *M = nullptr;
@@ -109,7 +109,7 @@ namespace
 		return L;
 	}
 
-	FString PatchName(const FString& Id) { if (Id.IsEmpty()) return FString(); FString N, P; if (!Id.Split(TEXT(":"), &N, &P)) { N = TEXT("minecraft"); P = Id; } return N == TEXT("minecraft") && P.StartsWith(TEXT("entity/")) ? TEXT("mob/") + P.Mid(7) : TEXT("pk/") + N + TEXT("/") + P; } // ClientAsset.ResourceTexture: textures/<path>.png
+	FString PatchName(const FString& Id) { if (Id.IsEmpty()) return FString(); FString N, P; if (!Id.Split(TEXT(":"), &N, &P)) { N = TEXT("minecraft"); P = Id; } return N == TEXT("minecraft") && P.StartsWith(TEXT("entity/")) ? TEXT("mob/") + P.Mid(7) : TEXT("pk/") + N + TEXT("/") + P; } // textures/<path>.png
 }
 
 FGuid FMCProfile::ProfileId() const { return bId ? Id : bName ? Offline(Name) : FGuid(); }

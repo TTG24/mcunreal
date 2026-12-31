@@ -3,8 +3,8 @@
 // the parts it needs are found once, when the model is made. Table() at the end says which model uses which motion.
 // Plain C++ without Unreal, so Tools/check_poses.sh can compare every motion outside the engine.
 #include "Entity/MCModelRuntime.h"
+#include <algorithm>
 #include <functional>
-#undef PI
 #undef min
 #undef max
 
@@ -17,13 +17,13 @@ using Part = ModelPart*;
 using Motion = std::function<void(const State&)>;
 using Clock = AnimClock State::*;
 
-constexpr float Half = (float)(Math::PI / 2), Pi = (float)Math::PI, Turn = (float)(Math::PI * 2); // quarter, half and full circle
-constexpr float Deg(double A) { return (float)(A * Math::PI / 180.0); }
-float Sin(double A) { return Mth::sin(A); }
-float Cos(double A) { return Mth::cos(A); }
+constexpr float Half = (float)(Circle / 4), Pi = (float)(Circle / 2), Turn = (float)Circle; // quarter, half and full circle
+constexpr float Deg(double A) { return (float)(A * Circle / 360); }
+float Sin(double A) { return (float)std::sin(A); }
+float Cos(double A) { return (float)std::cos(A); }
 float Mix(float T, float A, float B) { return A + T * (B - A); }
 float Clamp(float V, float Lo, float Hi) { return V < Lo ? Lo : V > Hi ? Hi : V; }
-float ToAngle(float T, float A, float B) { return Mth::rotLerpRad(T, A, B); } // the short way round, radians
+float ToAngle(float T, float A, float B) { return MixRad(T, A, B); } // the short way round, radians
 
 void Turned(Part P, float X, float Y, float Z) { P->xRot = X; P->yRot = Y; P->zRot = Z; }
 void TurnedDeg(Part P, const Vector3f& D) { Turned(P, Deg(1) * D.X, Deg(1) * D.Y, Deg(1) * D.Z); }
@@ -38,13 +38,13 @@ struct Rig
 	Part operator()(const std::string& Path) const
 	{
 		Part P = Drawn; size_t At = 0;
-		while (At <= Path.size()) { size_t End = Path.find('/', At); if (End == std::string::npos) End = Path.size(); P = P->getChild(Path.substr(At, End - At)); At = End + 1; }
+		while (At <= Path.size()) { size_t End = Path.find('/', At); if (End == std::string::npos) End = Path.size(); P = P->Child(Path.substr(At, End - At)); At = End + 1; }
 		return P;
 	}
 	std::vector<Part> Row(const std::string& Path, int32 Count) const { std::vector<Part> V; for (int32 I = 0; I < Count; ++I) V.push_back((*this)(Path + std::to_string(I))); return V; }
-	KeyframeAnimation Clip(const std::string& Name) const { return KeyframeAnimation(Name.c_str(), Whole); }
-	Motion Timed(const std::string& Name, Clock When) const { KeyframeAnimation A = Clip(Name); return [A, When](const State& S) { A.apply(S.*When, S.ageInTicks); }; }
-	Motion Steps(const std::string& Name, float Pace, float Size) const { KeyframeAnimation A = Clip(Name); return [A, Pace, Size](const State& S) { A.applyWalk(S.walkAnimationPos, S.walkAnimationSpeed, Pace, Size); }; }
+	Recording Clip(const std::string& Name) const { return Recording(Name, Whole); }
+	Motion Timed(const std::string& Name, Clock When) const { Recording A = Clip(Name); return [A, When](const State& S) { A.Since(S.*When, S.ageInTicks); }; }
+	Motion Steps(const std::string& Name, float Pace, float Size) const { Recording A = Clip(Name); return [A, Pace, Size](const State& S) { A.Walked(S.walkAnimationPos, S.walkAnimationSpeed, Pace, Size); }; }
 	Motion AllTimed(const std::string& Set, std::vector<std::pair<const char*, Clock>> List) const
 	{
 		std::vector<Motion> Ms; for (auto& L : List) Ms.push_back(Timed(Set + L.first, L.second));
@@ -239,7 +239,7 @@ Motion Fox(const Rig& R, bool bCub)
 Motion FoxAdult(const Rig& R) { return Fox(R, false); }
 Motion FoxCub(const Rig& R) { return Fox(R, true); }
 
-float BlendTurn(float T, float A, float B) { return Mth::rotLerp(T, A, B); }
+float BlendTurn(float T, float A, float B) { return MixDeg(T, A, B); }
 Motion Cat(const Rig& R, bool bKitten)
 {
 	Beast B(R); Part Tail = R("tail1"), Tip = R("tail2");
@@ -383,7 +383,7 @@ struct Biped
 	{
 		Part M = A.Of(Side), O = A.Of(1 - Side); const float W = Arms::Sign(Side);
 		auto Relaxed = [M](float Lift) { M->xRot = M->xRot * 0.5f - Lift; M->yRot = 0; }; // half the walking swing, lifted a little
-		switch (S.getArmPose(Side))
+		switch (S.Arm(Side))
 		{
 		case HeldNothing: M->yRot = 0; break;
 		case HeldItem: Relaxed(Deg(18)); break;
@@ -405,7 +405,7 @@ struct Biped
 	void Hit(const State& S) const // the arm that swings, and the body turning with it
 	{
 		const float T = S.swingAnimation; if (T <= 0 || S.swingHand < 0) return;
-		const int32 Side = asArm(S.swingHand, S.mainArm); const float Twist = Sin(std::sqrt(T) * Turn) * 0.2f * Arms::Sign(Side), Out = 5 * S.ageScale; Part M = A.Of(Side);
+		const int32 Side = SideOfHand(S.swingHand, S.mainArm); const float Twist = Sin(std::sqrt(T) * Turn) * 0.2f * Arms::Sign(Side), Out = 5 * S.ageScale; Part M = A.Of(Side);
 		Body->yRot = Twist; A.R->z = Sin(Twist) * Out; A.R->x = -Cos(Twist) * Out; A.L->z = -A.R->z; A.L->x = -A.R->x;
 		if (S.swingType != SwingAnimationType::STAB) { A.R->yRot += Twist; A.L->yRot += Twist; A.L->xRot += Twist; }
 		if (S.swingType == SwingAnimationType::WHACK)
@@ -425,7 +425,7 @@ struct Biped
 		if (!S.isUsingItem)
 		{
 			const float Pull = (At - 14) / 8, Join = (At - 22) / 4, Lift = Half * (At < 14 ? 0 : At < 22 ? Pull : 1 - Join), Open = 1.8707964f * (At < 14 ? At * (65 - At) / 714 : At < 22 ? 1 - Pull : 0);
-			const int32 Busy = S.swingHand >= 0 ? asArm(S.swingHand, S.mainArm) : -1; const float TR = S.rightArmPose == HeldSpear || Busy == 1 ? 0 : T, TL = S.leftArmPose == HeldSpear || Busy == 0 ? 0 : T;
+			const int32 Busy = S.swingHand >= 0 ? SideOfHand(S.swingHand, S.mainArm) : -1; const float TR = S.rightArmPose == HeldSpear || Busy == 1 ? 0 : T, TL = S.leftArmPose == HeldSpear || Busy == 0 ? 0 : T;
 			Turned(A.L, ToAngle(TL, A.L->xRot, Lift), ToAngle(TL, A.L->yRot, Pi), ToAngle(TL, A.L->zRot, Pi + Open)); Turned(A.R, Mix(TR, A.R->xRot, Lift), Mix(TR, A.R->yRot, Pi), Mix(TR, A.R->zRot, Pi - Open));
 		}
 		LegL->xRot = Mix(T, LegL->xRot, 0.3f * Cos(S.walkAnimationPos / 3 + Pi)); LegR->xRot = Mix(T, LegR->xRot, 0.3f * Cos(S.walkAnimationPos / 3));
@@ -438,8 +438,8 @@ struct Biped
 		A.R->xRot = Far; A.L->xRot = Near; Turned(LegR, Near * 1.4f, 0.005f, 0.005f); Turned(LegL, Far * 1.4f, -0.005f, -0.005f);
 		if (S.isPassenger) { A.R->xRot -= Deg(36); A.L->xRot -= Deg(36); Turned(LegR, Deg(-81), Deg(18), Deg(4.5)); Turned(LegL, Deg(-81), Deg(-18), Deg(-4.5)); }
 		// The arm that matters more goes first; it may place the other one too.
-		const int32 Off = 1 - S.mainArm, First = S.isUsingItem ? asArm(S.useItemHand, S.mainArm) : UsesBothHands(S.getArmPose(Off)) ? S.mainArm : Off;
-		Hold(S, First); if (!LeadsOtherArm(S.getArmPose(First))) Hold(S, 1 - First);
+		const int32 Off = 1 - S.mainArm, First = S.isUsingItem ? SideOfHand(S.useItemHand, S.mainArm) : UsesBothHands(S.Arm(Off)) ? S.mainArm : Off;
+		Hold(S, First); if (!LeadsOtherArm(S.Arm(First))) Hold(S, 1 - First);
 		if (OnHit) OnHit(S); else Hit(S);
 		if (S.isCrouching) { Body->xRot = 0.5f; for (Part P : { A.R, A.L }) { P->xRot += 0.4f; P->y += 3.2f; } LegR->z += 4; LegL->z += 4; Head->y += 4.2f; Body->y += 3.2f; }
 		if (S.rightArmPose != HeldSpyglass) Arms::Breathe(A.R, S.ageInTicks, 1);
@@ -464,7 +464,7 @@ Motion Cape(const Rig& R)
 	return [=](const State& S)
 	{
 		P(S); const float Side = S.capeLean2 / 2;
-		C->rotateBy(Quat::Axis(-Pi, 0, 1, 0) * Quat::Axis(Deg(1) * (6 + S.capeLean / 2 + S.capeFlap), 1, 0, 0) * Quat::Axis(Deg(1) * Side, 0, 0, 1) * Quat::Axis(Deg(1) * (180 - Side), 0, 1, 0));
+		C->TurnBy(Quat::Axis(-Pi, 0, 1, 0) * Quat::Axis(Deg(1) * (6 + S.capeLean / 2 + S.capeFlap), 1, 0, 0) * Quat::Axis(Deg(1) * Side, 0, 0, 1) * Quat::Axis(Deg(1) * (180 - Side), 0, 1, 0));
 	};
 }
 Motion Zombie(const Rig& R) { Biped B(R); Motion Hit = [=](const State& S) { B.Hit(S); B.A.Reach(S.isAggressive, S); }; return [=](const State& S) { B.Act(S, Hit); }; }
@@ -579,7 +579,7 @@ Motion Witch(const Rig& R)
 	return [=](const State& S)
 	{
 		Look(Head, S); LegR->xRot = Step(S, 0, 0.7f); LegL->xRot = Step(S, Pi, 0.7f); const float T = S.ageInTicks * 0.01f * (S.entityId % 10); // every witch twitches at its own pace
-		Nose->xRot = Sin(T) * Deg(4.5); Nose->zRot = Cos(T) * Deg(2.5); if (S.isHoldingItem) { Nose->setPos(0, 1, -1.5f); Nose->xRot = -0.9f; }
+		Nose->xRot = Sin(T) * Deg(4.5); Nose->zRot = Cos(T) * Deg(2.5); if (S.isHoldingItem) { Nose->MoveTo(0, 1, -1.5f); Nose->xRot = -0.9f; }
 	};
 }
 Motion IronGolem(const Rig& R)
@@ -587,9 +587,9 @@ Motion IronGolem(const Rig& R)
 	Part Head = R("head"), ArmR = R("right_arm"), ArmL = R("left_arm"), LegR = R("right_leg"), LegL = R("left_leg");
 	return [=](const State& S)
 	{
-		const float Stomp = 1.5f * Mth::triangleWave(S.walkAnimationPos, 13), Speed = S.walkAnimationSpeed;
-		if (S.attackTicksRemaining > 0) ArmR->xRot = ArmL->xRot = -2 + 1.5f * Mth::triangleWave(S.attackTicksRemaining, 10);
-		else if (S.offerFlowerTick > 0) { ArmR->xRot = -0.8f + 0.025f * Mth::triangleWave((float)S.offerFlowerTick, 70); ArmL->xRot = 0; }
+		const float Stomp = 1.5f * ZigZag(S.walkAnimationPos, 13), Speed = S.walkAnimationSpeed;
+		if (S.attackTicksRemaining > 0) ArmR->xRot = ArmL->xRot = -2 + 1.5f * ZigZag(S.attackTicksRemaining, 10);
+		else if (S.offerFlowerTick > 0) { ArmR->xRot = -0.8f + 0.025f * ZigZag((float)S.offerFlowerTick, 70); ArmL->xRot = 0; }
 		else { ArmR->xRot = (Stomp - 0.2f) * Speed; ArmL->xRot = (-Stomp - 0.2f) * Speed; }
 		Look(Head, S); LegR->xRot = -Stomp * Speed; LegL->xRot = Stomp * Speed; LegR->yRot = LegL->yRot = 0;
 	};
@@ -609,12 +609,12 @@ Motion Ravager(const Rig& R)
 	{
 		if (const float T = S.attackTicksRemaining; T > 0) // lunges with an open mouth
 		{
-			const float Out = (1 + Mth::triangleWave(T, 10)) / 2, Far = Out * Out * Out * 12; Neck->z = Far - 6.5f; Neck->y = -7 - Far * Sin(Neck->xRot);
+			const float Out = (1 + ZigZag(T, 10)) / 2, Far = Out * Out * Out * 12; Neck->z = Far - 6.5f; Neck->y = -7 - Far * Sin(Neck->xRot);
 			Mouth->xRot = T > 5 ? Sin((T - 4) / 4) * Deg(72) : Deg(9) * Sin(Pi * T / 10);
 		}
 		else
 		{
-			const bool bDazed = S.stunnedTicksRemaining > 0; Neck->setPos(bDazed ? Sin(S.stunnedTicksRemaining / 4) * 3 : 0, Sin(Neck->xRot) - 7, 5.5f); Neck->xRot = bDazed ? Deg(12.6) : 0;
+			const bool bDazed = S.stunnedTicksRemaining > 0; Neck->MoveTo(bDazed ? Sin(S.stunnedTicksRemaining / 4) * 3 : 0, Sin(Neck->xRot) - 7, 5.5f); Neck->xRot = bDazed ? Deg(12.6) : 0;
 			Mouth->xRot = bDazed ? Deg(9) : S.roarAnimation > 0 ? Half * Sin(S.roarAnimation * Deg(45)) : Deg(1.8);
 		}
 		Look(Head, S); L.Diagonal(Step(S, 0, 0.4f), Step(S, Pi, 0.4f));
@@ -725,7 +725,7 @@ Motion Guardian(const Rig& R)
 	return [=](const State& S)
 	{
 		Look(Head, S); const float In = (1 - S.spikesAnimation) * 0.55f;
-		for (int32 I = 0; I < 12; ++I) { const float Out = 1 + Cos(S.ageInTicks * 1.5f + I) * 0.01f - In; Spikes[I]->setPos(Way[I].X * Out, 16 + Way[I].Y * Out, Way[I].Z * Out); }
+		for (int32 I = 0; I < 12; ++I) { const float Out = 1 + Cos(S.ageInTicks * 1.5f + I) * 0.01f - In; Spikes[I]->MoveTo(Way[I].X * Out, 16 + Way[I].Y * Out, Way[I].Z * Out); }
 		if (S.hasLookTarget) // the pupil slides towards what it watches
 		{
 			Eye->y = S.lookAtPosition.y > S.eyePosition.y ? 0.0f : 1.0f;
@@ -737,8 +737,8 @@ Motion Guardian(const Rig& R)
 }
 Motion Nautilus(const Rig& R)
 {
-	Part Body = R("root/body"); KeyframeAnimation Swim = R.Clip("NautilusAnimation.SWIMMING");
-	return [=](const State& S) { Body->yRot = Deg(1) * Clamp(S.yRot, -10, 10); Body->xRot = Deg(1) * Clamp(S.xRot, -10, 10); Swim.applyWalk(S.walkAnimationPos + S.ageInTicks / 5, S.walkAnimationSpeed + 0.2f, 2, 3); };
+	Part Body = R("root/body"); Recording Swim = R.Clip("NautilusAnimation.SWIMMING");
+	return [=](const State& S) { Body->yRot = Deg(1) * Clamp(S.yRot, -10, 10); Body->xRot = Deg(1) * Clamp(S.xRot, -10, 10); Swim.Walked(S.walkAnimationPos + S.ageInTicks / 5, S.walkAnimationSpeed + 0.2f, 2, 3); };
 }
 Motion NautilusCorals(const Rig& R) { Motion M = Nautilus(R); Part Corals = R("root/shell/corals"); return [=](const State& S) { M(S); Corals->visible = S.bodyArmorEmpty; }; }
 
@@ -780,7 +780,7 @@ Motion AxolotlBaby(const Rig& R)
 {
 	const std::string N = "BabyAxolotlAnimation."; Motion Walk = R.Steps(N + "AXOLOTL_WALK_FLOOR", 15, 30);
 	Motion Rest = R.AllTimed(N, { { "BABY_AXOLOTL_SWIM", &State::swimAnimation }, { "WALK_FLOOR_UNDERWATER", &State::walkAnimationState }, { "BABY_AXOLOTL_IDLE_FLOOR", &State::idleOnGroundAnimationState }, { "IDLE_UNDERWATER", &State::idleUnderWaterAnimationState }, { "IDLE_FLOOR_UNDERWATER", &State::idleUnderWaterOnGroundAnimationState }, { "BABY_AXOLOTL_PLAY_DEAD", &State::playDeadAnimationState } });
-	return [=](const State& S) { if (S.walkAnimationState.isStarted()) Walk(S); Rest(S); };
+	return [=](const State& S) { if (S.walkAnimationState.Runs()) Walk(S); Rest(S); };
 }
 
 // ---- small crawlers, cubes, ghasts and the rest ----
@@ -794,7 +794,7 @@ Motion Spider(const Rig& R)
 		for (const Pair& P : Legs) { const float Fore = Cos(T * 2 + P.Phase) * Size, Lift = std::fabs(Sin(T + P.Phase)) * Size; P.R->yRot -= Fore; P.L->yRot += Fore; P.R->zRot += Lift; P.L->zRot -= Lift; }
 	};
 }
-void Wriggle(const std::vector<Part>& Links, float Age, float TurnBy, float Side) { for (int32 I = 0; I < Len(Links); ++I) { const float T = Age * 0.9f + I * Deg(27); const int32 Off = std::abs(I - 2); Links[I]->yRot = Cos(T) * TurnBy * (1 + Off); Links[I]->x = Sin(T) * Side * Off; } }
+void Wriggle(const std::vector<Part>& Links, float Age, float TurnBy, float Side) { for (int32 I = 0; I < (int32)Links.size(); ++I) { const float T = Age * 0.9f + I * Deg(27); const int32 Off = std::abs(I - 2); Links[I]->yRot = Cos(T) * TurnBy * (1 + Off); Links[I]->x = Sin(T) * Side * Off; } }
 Motion Endermite(const Rig& R) { auto Links = R.Row("segment", 4); return [=](const State& S) { Wriggle(Links, S.ageInTicks, Deg(1.8), Pi * 0.1f); }; }
 Motion Silverfish(const Rig& R)
 {
@@ -802,7 +802,7 @@ Motion Silverfish(const Rig& R)
 	return [=](const State& S) { Wriggle(Links, S.ageInTicks, Deg(9), Pi * 0.2f); Scales[0]->yRot = Links[2]->yRot; for (int32 I : { 1, 2 }) { Part On = Links[I == 1 ? 4 : 1]; Scales[I]->yRot = On->yRot; Scales[I]->x = On->x; } };
 }
 Motion MagmaCube(const Rig& R) { auto Slices = R.Row("cube", 8); return [=](const State& S) { for (int32 I = 0; I < 8; ++I) Slices[I]->y = (I - 4) * std::max(0.0f, S.squish) * 1.7f; }; }
-void Dangle(const std::vector<Part>& Ps, float Age) { for (int32 I = 0; I < Len(Ps); ++I) Ps[I]->xRot = 0.4f + 0.2f * Sin(Age * 0.3f + I); }
+void Dangle(const std::vector<Part>& Ps, float Age) { for (int32 I = 0; I < (int32)Ps.size(); ++I) Ps[I]->xRot = 0.4f + 0.2f * Sin(Age * 0.3f + I); }
 Motion Ghast(const Rig& R) { auto Ts = R.Row("tentacle", 9); return [=](const State& S) { Dangle(Ts, S.ageInTicks); }; }
 Motion HappyGhast(const Rig& R) { Part Body = R("body"); auto Ts = R.Row("body/tentacle", 9); return [=](const State& S) { if (!S.bodyItemEmpty) Body->xScale = Body->yScale = Body->zScale = 0.9375f; Dangle(Ts, S.ageInTicks); }; }
 Motion HappyGhastHarness(const Rig& R) { Part Goggles = R("goggles"); return [=](const State& S) { Goggles->xRot = S.isRidden ? 0 : -0.7854f; Goggles->y = S.isRidden ? 14.0f : 9.0f; }; }
@@ -813,7 +813,7 @@ Motion Blaze(const Rig& R) // three rings of four rods
 	Part Head = R("head"); auto Rods = R.Row("part", 12);
 	return [=](const State& S)
 	{
-		Look(Head, S); for (int32 I = 0; I < 12; ++I) { const Ring& G = Rings[I / 4]; const float A = Deg(1) * (G.Start + G.Spin * S.ageInTicks + 90 * (I % 4)); Rods[I]->setPos(Cos(A) * G.Radius, G.Height + Cos((I * G.Apart + S.ageInTicks) * G.Rate), Sin(A) * G.Radius); }
+		Look(Head, S); for (int32 I = 0; I < 12; ++I) { const Ring& G = Rings[I / 4]; const float A = Deg(1) * (G.Start + G.Spin * S.ageInTicks + 90 * (I % 4)); Rods[I]->MoveTo(Cos(A) * G.Radius, G.Height + Cos((I * G.Apart + S.ageInTicks) * G.Rate), Sin(A) * G.Radius); }
 	};
 }
 Motion Shulker(const Rig& R)
@@ -821,7 +821,7 @@ Motion Shulker(const Rig& R)
 	Part Lid = R("lid"), Head = R("head");
 	return [=](const State& S)
 	{
-		const float T = (0.5f + S.peekAmount) * Pi, Up = Sin(T), Q = (Up - 1) * (Up - 1); Lid->setPos(0, 16 + Up * 8 + (T > Pi ? Sin(S.ageInTicks * 0.1f) * 0.7f : 0), 0); Lid->yRot = S.peekAmount > 0.3f ? Q * Q * Deg(22.5) : 0;
+		const float T = (0.5f + S.peekAmount) * Pi, Up = Sin(T), Q = (Up - 1) * (Up - 1); Lid->MoveTo(0, 16 + Up * 8 + (T > Pi ? Sin(S.ageInTicks * 0.1f) * 0.7f : 0), 0); Lid->yRot = S.peekAmount > 0.3f ? Q * Q * Deg(22.5) : 0;
 		Head->xRot = Deg(1) * S.xRot; Head->yRot = Deg(1) * (S.yHeadRot - 180 - S.yBodyRot);
 	};
 }
@@ -831,7 +831,7 @@ Motion Wither(const Rig& R)
 	return [=](const State& S)
 	{
 		for (int32 I = 0; I < 2; ++I) { Sides[I]->yRot = Deg(1) * (S.yHeadRots[I] - S.bodyRot); Sides[I]->xRot = Deg(1) * S.xHeadRots[I]; }
-		const float Breath = Cos(S.ageInTicks * 0.1f); Ribs->xRot = Deg(11.7) + Deg(9) * Breath; Tail->setPos(-2, 6.9f + Cos(Ribs->xRot) * 10, Sin(Ribs->xRot) * 10 - 0.5f); Tail->xRot = Deg(47.7) + Deg(18) * Breath; Look(Middle, S);
+		const float Breath = Cos(S.ageInTicks * 0.1f); Ribs->xRot = Deg(11.7) + Deg(9) * Breath; Tail->MoveTo(-2, 6.9f + Cos(Ribs->xRot) * 10, Sin(Ribs->xRot) * 10 - 0.5f); Tail->xRot = Deg(47.7) + Deg(18) * Breath; Look(Middle, S);
 	};
 }
 Motion Strider(const Rig& R, bool bBaby)
@@ -866,14 +866,14 @@ Motion Dragon(const Rig& R)
 	Part Root = R.Drawn, Head = R("head"), Jaw = R("head/jaw"), Body = R("body"), WingL = R("body/left_wing"), WingR = R("body/right_wing"), EndL = R("body/left_wing/left_wing_tip"), EndR = R("body/right_wing/right_wing_tip"); auto Neck = R.Row("neck", 5), Tail = R.Row("tail", 12);
 	return [=](const State& S)
 	{
-		const float Flap = S.flapTime * Turn, Wave = Sin(Flap - 1) + 1, Bounce = Wave * (Wave + 2) * 0.05f, K = Deg(1.5); auto Past = [&](int32 Ago) { return S.getHistoricalPos(Ago); }; auto Between = [](float A, float B) { return Mth::wrapDegrees(A - B); };
+		const float Flap = S.flapTime * Turn, Wave = Sin(Flap - 1) + 1, Bounce = Wave * (Wave + 2) * 0.05f, K = Deg(1.5); auto Past = [&](int32 Ago) { return S.Past(Ago); }; auto Rise = [&S](int32 I, const State::Sample& Body, const State::Sample& At) { return (float)(S.isLandingOrTakingOff ? I / std::max(S.distanceToEgg / 4.0, 1.0) : S.isSitting ? I : I == 6 ? 0 : At.Y - Body.Y); }; auto Between = [](float A, float B) { return WrapDeg(A - B); };
 		Jaw->xRot = (Sin(Flap) + 1) * 0.2f; Root->y = (Bounce - 2) * 16; Root->z = -48; Root->xRot = Deg(2) * Bounce;
 		// Neck and tail are chains: every link follows where the dragon was a few ticks ago and starts where the link before ends.
-		const float Bend = Between(Past(5).YRot, Past(10).YRot), Course = Mth::wrapDegrees(Past(5).YRot + Bend / 2);
-		Vector3f Pen; auto Link = [&](Part P, float X, float Y, float Z) { P->setPos(Pen.X, Pen.Y, Pen.Z); Turned(P, X, Y, Z); const float Flat = Cos(X) * 10; Pen.X -= Sin(Y) * Flat; Pen.Y += Sin(X) * 10; Pen.Z -= Cos(Y) * Flat; };
+		const float Bend = Between(Past(5).YRot, Past(10).YRot), Course = WrapDeg(Past(5).YRot + Bend / 2);
+		Vector3f Pen; auto Link = [&](Part P, float X, float Y, float Z) { P->MoveTo(Pen.X, Pen.Y, Pen.Z); Turned(P, X, Y, Z); const float Flat = Cos(X) * 10; Pen.X -= Sin(Y) * Flat; Pen.Y += Sin(X) * 10; Pen.Z -= Cos(Y) * Flat; };
 		State::Sample From = Past(6); Pen = { Neck[0]->x, Neck[0]->y, Neck[0]->z };
-		for (int32 I = 0; I < 5; ++I) { const State::Sample At = Past(5 - I); Link(Neck[I], Cos(I * 0.45f + Flap) * 0.15f + S.getHeadPartYOffset(I, From, At) * K * 5, Between(At.YRot, From.YRot) * K, -Between(At.YRot, Course) * K); }
-		const State::Sample Now = Past(0); Head->setPos(Pen.X, Pen.Y, Pen.Z); Turned(Head, Mth::wrapDegrees(S.getHeadPartYOffset(6, From, Now)) * K * 5, Between(Now.YRot, From.YRot) * Deg(1), -Between(Now.YRot, Course) * Deg(1));
+		for (int32 I = 0; I < 5; ++I) { const State::Sample At = Past(5 - I); Link(Neck[I], Cos(I * 0.45f + Flap) * 0.15f + Rise(I, From, At) * K * 5, Between(At.YRot, From.YRot) * K, -Between(At.YRot, Course) * K); }
+		const State::Sample Now = Past(0); Head->MoveTo(Pen.X, Pen.Y, Pen.Z); Turned(Head, WrapDeg(Rise(6, From, Now)) * K * 5, Between(Now.YRot, From.YRot) * Deg(1), -Between(Now.YRot, Course) * Deg(1));
 		From = Past(11); Pen = { Tail[0]->x, Tail[0]->y, Tail[0]->z }; float Curl = 0;
 		for (int32 I = 0; I < 12; ++I) { const State::Sample At = Past(12 + I); Curl += Sin(I * 0.45f + Flap) * 0.05f; Link(Tail[I], Curl + (float)(At.Y - From.Y) * K * 5, Between(At.YRot, From.YRot) * K + Pi, Between(At.YRot, Course) * K); }
 		Body->zRot = -Bend * K; Turned(WingL, 0.125f - Cos(Flap) * 0.2f, -0.25f, -(Sin(Flap) + 0.125f) * 0.8f); Turned(WingR, WingL->xRot, 0.25f, -WingL->zRot); EndL->zRot = (Sin(Flap + 2) + 0.5f) * 0.75f; EndR->zRot = -EndL->zRot;
@@ -900,7 +900,7 @@ Motion ArmadilloBaby(const Rig& R) { return Armadillo(R, "BabyArmadilloAnimation
 Motion Rabbit(const Rig& R, const std::string& Set)
 {
 	Part Head = R("body/head"); Motion M = R.AllTimed(Set, { { "HOP", &State::hopAnimationState }, { "IDLE_HEAD_TILT", &State::idleHeadTiltAnimationState } });
-	return [=](const State& S) { if (!S.idleHeadTiltAnimationState.isStarted()) Look(Head, S); M(S); };
+	return [=](const State& S) { if (!S.idleHeadTiltAnimationState.Runs()) Look(Head, S); M(S); };
 }
 Motion RabbitAdult(const Rig& R) { return Rabbit(R, "RabbitAnimation."); }
 Motion RabbitBaby(const Rig& R) { return Rabbit(R, "BabyRabbitAnimation."); }
@@ -910,7 +910,7 @@ Motion Frog(const Rig& R)
 {
 	const std::string N = "FrogAnimation.FROG_"; Part Throat = R("body/croaking_body"); Motion Swim = R.Steps(N + "SWIM", 1, 2.5f), Walk = R.Steps(N + "WALK", 1.5f, 2.5f), Idle = R.Timed(N + "IDLE_WATER", &State::swimIdleAnimationState);
 	Motion M = R.AllTimed(N, { { "JUMP", &State::jumpAnimationState }, { "CROAK", &State::croakAnimationState }, { "TONGUE", &State::tongueAnimationState } });
-	return [=](const State& S) { M(S); (S.isSwimming ? Swim : Walk)(S); Idle(S); Throat->visible = S.croakAnimationState.isStarted(); };
+	return [=](const State& S) { M(S); (S.isSwimming ? Swim : Walk)(S); Idle(S); Throat->visible = S.croakAnimationState.Runs(); };
 }
 Motion Sniffer(const Rig& R)
 {
@@ -918,7 +918,7 @@ Motion Sniffer(const Rig& R)
 	Motion M = R.AllTimed(N, { { "DIG", &State::diggingAnimationState }, { "LONGSNIFF", &State::sniffingAnimationState }, { "STAND_UP", &State::risingAnimationState }, { "HAPPY", &State::feelingHappyAnimationState }, { "SNIFFSNIFF", &State::scentingAnimationState } });
 	return [=](const State& S) { Look(Head, S); (S.isSearching ? Search : Walk)(S); M(S); };
 }
-Motion Snifflet(const Rig& R) { Motion M = Sniffer(R); KeyframeAnimation Small = R.Clip("SnifferAnimation.BABY_TRANSFORM"); return [=](const State& S) { M(S); Small.applyStatic(); }; }
+Motion Snifflet(const Rig& R) { Motion M = Sniffer(R); Recording Small = R.Clip("SnifferAnimation.BABY_TRANSFORM"); return [=](const State& S) { M(S); Small.At(0); }; }
 
 Motion CopperGolem(const Rig& R)
 {
@@ -946,7 +946,7 @@ Motion Warden(const Rig& R)
 	{
 		const float Big = std::min(0.5f, 3 * S.walkAnimationSpeed), Small = std::min(0.35f, Big), T = S.walkAnimationPos * 0.8662f, Sn = Sin(T), Cs = Cos(T), BreathS = Sin(S.ageInTicks * 0.1f), BreathC = Cos(S.ageInTicks * 0.1f); Look(Head, S);
 		Head->zRot += 0.3f * Sn * Big + 0.06f * BreathC; Head->xRot += 1.2f * Cos(T + Half) * Small + 0.06f * BreathS; Body->zRot = 0.1f * Sn * Big + 0.025f * BreathS; Body->xRot = Cs * Small + 0.025f * BreathC;
-		LegL->xRot = Cs * Big; LegR->xRot = Cos(T + Pi) * Big; Turned(ArmL, -0.8f * Cs * Big, 0, 0); Turned(ArmR, -0.8f * Sn * Big, 0, 0); ArmL->setPos(13, -13, 1); ArmR->setPos(-13, -13, 1);
+		LegL->xRot = Cs * Big; LegR->xRot = Cos(T + Pi) * Big; Turned(ArmL, -0.8f * Cs * Big, 0, 0); Turned(ArmR, -0.8f * Sn * Big, 0, 0); ArmL->MoveTo(13, -13, 1); ArmR->MoveTo(-13, -13, 1);
 		EarL->xRot = S.tendrilAnimation * Cos(S.ageInTicks * 2.25f) * Deg(18); EarR->xRot = -EarL->xRot; M(S);
 	};
 }
@@ -968,7 +968,7 @@ Motion PiglinSkull(const Rig& R) { Part Head = R("head"), EarL = R("head/left_ea
 Motion ShulkerBullet(const Rig& R) { Part Main = R("main"); return [=](const State& S) { Look(Main, S); }; }
 Motion Elytra(const Rig& R) { Part L = R("left_wing"), Rr = R("right_wing"); return [=](const State& S) { L->y = Rr->y = S.isCrouching ? 3.0f : 0.0f; Turned(L, S.elytraRotX, S.elytraRotY, S.elytraRotZ); Turned(Rr, S.elytraRotX, -S.elytraRotY, -S.elytraRotZ); }; }
 Motion WindCharge(const Rig& R) { Part Wind = R("bone/wind"), Core = R("bone/wind_charge"); return [=](const State& S) { Wind->yRot = S.ageInTicks * Deg(16); Core->yRot = -Wind->yRot; }; }
-Motion Riptide(const Rig& R) { auto Boxes = R.Row("box", 2); return [=](const State& S) { for (int32 I : { 0, 1 }) Boxes[I]->yRot = Deg(1) * Mth::wrapDegrees(S.ageInTicks * -(50 + I * 5)); }; }
+Motion Riptide(const Rig& R) { auto Boxes = R.Row("box", 2); return [=](const State& S) { for (int32 I : { 0, 1 }) Boxes[I]->yRot = Deg(1) * WrapDeg(S.ageInTicks * -(50 + I * 5)); }; }
 Motion Fangs(const Rig& R)
 {
 	Part Root = R.Drawn, Base = R("base"), Up = R("base/upper_jaw"), Low = R("base/lower_jaw");
@@ -983,7 +983,7 @@ Motion EndCrystal(const Rig& R)
 	return [=](const State& S)
 	{
 		const float Up = Sin(S.ageInTicks * 0.2f) / 2 + 0.5f; const Quat Spin = Quat::Axis(S.ageInTicks * Deg(3), 0, 1, 0);
-		Base->visible = S.showsBottom; Outer->y += (Up * (Up + 1) * 0.4f - 1.4f) * 8; Outer->rotateBy(Spin * Tilt); Inner->rotateBy(Tilt * Spin); Core->rotateBy(Tilt * Spin);
+		Base->visible = S.showsBottom; Outer->y += (Up * (Up + 1) * 0.4f - 1.4f) * 8; Outer->TurnBy(Spin * Tilt); Inner->TurnBy(Tilt * Spin); Core->TurnBy(Tilt * Spin);
 	};
 }
 
@@ -1024,15 +1024,13 @@ const std::unordered_map<std::string, Entry>& Table()
 
 struct MovingModel : Model
 {
-	Motion Move; MovingModel(Part Drawn, Motion M) : Model(Drawn), Move(std::move(M)) {}
-	virtual void Animate(const State& S) override { resetPose(); if (Move) Move(S); }
+	Motion Move; using Model::Model; virtual void Animate(const State& S) override { Model::Animate(S); if (Move) Move(S); }
 };
 }
 
 std::unique_ptr<Model> MakeModel(const std::string& Kind, const std::string& Layer)
 {
-	auto K = Table().find(Kind); auto L = Layers().find(Layer); if (K == Table().end() || L == Layers().end()) return nullptr;
-	std::unique_ptr<ModelPart> Whole(new ModelPart(L->second)); const Part Drawn = K->second.bInner ? Whole->getChild("root") : Whole.get();
-	std::unique_ptr<Model> M(new MovingModel(Drawn, K->second.Build({ Drawn, Whole.get() }))); M->Owned = std::move(Whole); return M;
+	const auto K = Table().find(Kind); const auto L = Layers().find(Layer); if (K == Table().end() || L == Layers().end()) return nullptr;
+	auto M = std::make_unique<MovingModel>(L->second); const Part Whole = M->root; if (K->second.bInner) M->root = Whole->Child("root"); M->Move = K->second.Build({ M->root, Whole }); return M;
 }
 }

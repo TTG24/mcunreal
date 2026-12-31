@@ -4,7 +4,7 @@
 
 namespace RlmBackup
 {
-FMCRichText KeyText(const FString& Key) // "game_mode" is said as "gameMode"
+FMCRichText KeyText(const FString& Key)
 {
 	static const TCHAR* const Known[] = { TEXT("template_name"), TEXT("game_difficulty"), TEXT("name"), TEXT("game_server_version"), TEXT("uploaded"), TEXT("enabled_packs"), TEXT("description"), TEXT("game_mode"), TEXT("seed"), TEXT("world_type") }; FString Name = TEXT("undefined"); for (const TCHAR* K : Known) if (Key.Equals(K)) { Name.Reset(); bool bUp = false; for (const TCHAR C : Key) { if (C == '_') { bUp = true; continue; } Name.AppendChar(bUp ? FChar::ToUpper(C) : C); bUp = false; } } if (Name == TEXT("enabledPacks")) Name = TEXT("enabledPack"); return Rlm_T(*(TEXT("mco.backup.entry.") + Name));
 }

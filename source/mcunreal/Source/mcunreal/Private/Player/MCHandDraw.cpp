@@ -36,8 +36,8 @@ void Drawn(FSide& H, const FAim& A, float Force, float Held) // stretched the mo
 }
 const mcm::ModelPart* ArmModel(bool bSlim, bool bRight)
 {
-	static std::unique_ptr<mcm::Model> Bodies[2]; std::unique_ptr<mcm::Model>& Body = Bodies[bSlim]; if (!Body && MCModels_Load()) Body = mcm::MakeModel("PlayerModel", bSlim ? "player_slim#main" : "player#main"); mcm::ModelPart* Arm = Body ? Body->root->Lookup(bRight ? "right_arm" : "left_arm") : nullptr; if (!Arm) return nullptr; Arm->resetPose(); Arm->visible = true; Arm->zRot = bRight ? 0.1f : -0.1f;
-	const UMCConnection* C = MCSound_Connection(); const FMCMetaValue* Worn = C ? C->Self.Metadata.Find(MCKey::Avatar::DATA_PLAYER_MODE_CUSTOMISATION) : nullptr; if (mcm::ModelPart* Sleeve = Arm->Find(bRight ? "right_sleeve" : "left_sleeve")) Sleeve->visible = Worn && Worn->IntVal & (bRight ? 8 : 4); return Arm;
+	static std::unique_ptr<mcm::Model> Bodies[2]; std::unique_ptr<mcm::Model>& Body = Bodies[bSlim]; if (!Body && MCModels_Load()) Body = mcm::MakeModel("PlayerModel", bSlim ? "player_slim#main" : "player#main"); mcm::ModelPart* Arm = Body ? Body->root->Below(bRight ? "right_arm" : "left_arm") : nullptr; if (!Arm) return nullptr; Arm->Rest(); Arm->visible = true; Arm->zRot = bRight ? 0.1f : -0.1f;
+	const UMCConnection* C = MCSound_Connection(); const FMCMetaValue* Worn = C ? C->Self.Metadata.Find(MCKey::Avatar::DATA_PLAYER_MODE_CUSTOMISATION) : nullptr; if (mcm::ModelPart* Sleeve = Arm->Below(bRight ? "right_sleeve" : "left_sleeve")) Sleeve->visible = Worn && Worn->IntVal & (bRight ? 8 : 4); return Arm;
 }
 void Skin(const FMCHand& Of, bool bRight, const FMCPose& P, FMCItemMeshes& Out) { if (const mcm::ModelPart* Arm = ArmModel(Of.bSlim, bRight)) MCModel_Emit(*Arm, P, FColor::White, 255, 0, Out.FindOrAdd(Of.Skin)); }
 void BareArm(const FMCHand& Of, FSide H, float Down, int32 Kind, float T, FMCItemMeshes& Out)

@@ -31,13 +31,13 @@ void FMCSignedChat::Login(UMCConnection& C, bool bOnline, bool bServerEnforces)
 	bEnforced = bServerEnforces && MCAccount_HasServiceKeys(); if (bOnline) Prepare();
 }
 
-void FMCSignedChat::Prepare() // prepareKeyPair: at most once an hour (MINIMUM_PROFILE_KEY_REFRESH_INTERVAL)
+void FMCSignedChat::Prepare() // at most once an hour (MINIMUM_PROFILE_KEY_REFRESH_INTERVAL)
 {
 	NextTry = FPlatformTime::Seconds() + 3600.0; if (!MCAccount().IsValid() || MCAccount().Id != Profile) return; if (GKeys.IsValid() && NowMs() < GKeys.RefreshMs) { StartSession(); return; }
 	const int32 E = Epoch; MCAccount_FetchKeys([this, E](const FMCAccountKeys& K) { if (K.IsValid()) GKeys = K; if (E == Epoch && GKeys.IsValid()) StartSession(); });
 }
 
-void FMCSignedChat::StartSession() // setKeyPair: ServerboundChatSessionUpdatePacket
+void FMCSignedChat::StartSession()
 {
 	UMCConnection* C = Conn.Get(); if (!C || !C->IsInPlay()) return;
 	FMCChatKey Own; Own.Expires = GKeys.ExpiresMs; Own.Key = GKeys.PublicDer; Own.LastSig = GKeys.Signature; // the server's own check, done here first: with a key that does not fit it kicks, without one only the chat is unsigned
@@ -51,10 +51,10 @@ void FMCSignedChat::Tick(UMCConnection& C) { if (Session.IsValid() && Conn.Get()
 void FMCSignedChat::Processed(const TArray<uint8>& Sig, bool bShown)
 {
 	if (Sig.Num() != 256 || Sig == LastTracked) return; LastTracked = Sig; FSeen& S = Tracked[Tail]; Tail = (Tail + 1) % 20; ++Offset; S.bUsed = bShown; S.Sig = bShown ? Sig : TArray<uint8>();
-	if (Offset > 64) if (UMCConnection* C = Conn.Get(); C && C->IsInPlay()) { FMCWriter W; W.WriteVarInt(Offset); Offset = 0; C->SendPlayPacket(0x06, W.Data); } // sendChatAcknowledgement
+	if (Offset > 64) if (UMCConnection* C = Conn.Get(); C && C->IsInPlay()) { FMCWriter W; W.WriteVarInt(Offset); Offset = 0; C->SendPlayPacket(0x06, W.Data); }
 }
 
-FMCSignedChat::FUpdate FMCSignedChat::Generate() // generateAndApplyUpdate
+FMCSignedChat::FUpdate FMCSignedChat::Generate()
 {
 	FUpdate U; U.Offset = Offset; Offset = 0; int32 Sum = 1;
 	for (int32 i = 0; i < 20; ++i) if (const FSeen& S = Tracked[(Tail + i) % 20]; S.bUsed) { U.Bits[i / 8] |= 1 << (i % 8); int32 H = 1; for (const uint8 B : S.Sig) H = (int32)((uint32)H * 31u + (uint32)(int32)(int8)B); Sum = (int32)((uint32)Sum * 31u + (uint32)H); U.Sigs.Add(S.Sig); }

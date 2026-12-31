@@ -54,7 +54,7 @@ void SaveTextures() // the pictures that are made while the game runs
 }
 void SayVersion()
 {
-	MCDDebugFeedbackTranslated(TEXT("debug.version.header")); Line(TEXT("commands.version.id"), { MC_VERSION_NAME }); Line(TEXT("commands.version.name"), { MC_VERSION_NAME }); Line(TEXT("commands.version.data"), { LexToString(MC264::DataVersion) }); Line(TEXT("commands.version.series"), { TEXT("main") }); Line(TEXT("commands.version.protocol"), { LexToString(MC264::ProtocolVersion), FString::Printf(TEXT("0x%x"), MC264::ProtocolVersion) });
+	MCDDebugFeedbackTranslated(TEXT("debug.version.header")); Line(TEXT("commands.version.id"), { MC_VERSION_NAME }); Line(TEXT("commands.version.name"), { MC_VERSION_NAME }); Line(TEXT("commands.version.data"), { LexToString(MCWire::World) }); Line(TEXT("commands.version.series"), { TEXT("main") }); Line(TEXT("commands.version.protocol"), { LexToString(MCWire::Protocol), FString::Printf(TEXT("0x%x"), MCWire::Protocol) });
 	Line(TEXT("commands.version.build_time"), { FString(TEXT(__DATE__)) + TEXT(" ") + TEXT(__TIME__) }); Line(TEXT("commands.version.pack.resource"), { TEXT("104.0") }); Line(TEXT("commands.version.pack.data"), { TEXT("129.0") }); Line(TEXT("commands.version.stable.yes"), {});
 }
 }
@@ -93,7 +93,7 @@ void AMCUnrealPlayerController::MCDebugComboKey(FKey Key)
 		case FocusPause: FlipOption(TEXT("pauseOnLostFocus"), TEXT("debug.pause_focus")); break; case Textures: SaveTextures(); break; case Packs: MCDDebugFeedbackTranslated(TEXT("debug.reload_resourcepacks.message")); MCPacks_Reload(); break; case Profile: TimesFlip(); break;
 		case Where: bNow = bPlays && bOpen; if (bNow) { FPlatformApplicationMisc::ClipboardCopy(*FString::Printf(TEXT("/execute in %s run tp @s %.2f %.2f %.2f %.2f %.2f"), *FMCEnvironment::Get().DimensionType(), McX, McY, McZ, McYaw, McPitch)); MCDDebugFeedbackTranslated(TEXT("debug.copy_location.message")); } break;
 		case Pie: MCDChart_ToggleProfiler(); break; case Fps: MCDChart_ToggleFps(); break; case Network: MCDChart_ToggleNetwork(); break; case Light: { const TCHAR* const Entry = TEXT("lightmap_texture"); const int32 S = GMCDebugEntries.GetStatus(Entry); const bool bSeen = S == FMCDebugLines::Always || (GMCF3Open && S == FMCDebugLines::WithF3); GMCDebugEntries.SetStatus(Entry, bSeen ? FMCDebugLines::Never : FMCDebugLines::WithF3); GMCF3Open |= !bSeen; break; } case Glass: FlipOption(TEXT("improvedTransparency"), TEXT("debug.improvedTransparency")); break;
-		case Entries: { const bool bWas = G.Kind == EKind::DebugOptions; if (G.Kind != EKind::None) G.Close(); if (!bWas) G.Open(EKind::DebugOptions); break; } case Air: bNow = bOpen; if (bNow && G.Kind == EKind::EnvAttributes) { const EKind Under = G.EnvAttrPrevKind; G.Close(); if (Under != EKind::None) G.Open(Under); } else if (bNow) { G.EnvAttrPrevKind = G.Kind; G.Open(EKind::EnvAttributes); } break; default: break;
+		case Entries: { const bool bWas = G.Kind == EKind::DebugOptions; if (G.Kind != EKind::None) G.Close(); if (!bWas) G.Open(EKind::DebugOptions); break; } case Air: bNow = bOpen; if (bNow && G.Kind == EKind::EnvAttributes) G.CloseAttributes(); else if (bNow) G.Open(EKind::EnvAttributes); break; default: break;
 		}
 		bDid |= bNow;
 	}

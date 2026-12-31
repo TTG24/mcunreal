@@ -17,7 +17,7 @@ import net.minecraft.server.players.*;
  * asks for something (the skin of a player head by name), so that starting a world asks nobody. "mcunreal-services=false" (test runs) never makes them.
  */
 final class OwnServices {
-	static Services create(OwnServer.Settings settings, File folder) {
+	static Services create(OwnSettings settings, File folder) {
 		if (settings.online && settings.services) return Services.create(discovery(), folder);
 		Supplier<MinecraftServicesDiscoveryService> real = settings.services ? new Supplier<>() {
 			private MinecraftServicesDiscoveryService made;

@@ -24,41 +24,12 @@ bool FMCTransport::Connect(const FString& Host, uint16 Port)
 	return S != INVALID_SOCKET && Adopt(S, Host, Port);
 }
 
-SOCKET FMCTransport::Open(const FString& Host, uint16 Port, FString* Why)
+SOCKET FMCTransport::Open(const FString& Host, uint16 Port, FString* Why) // Why: in the words that Java players know from this case
 {
-	const SOCKET S = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
-	if (S == INVALID_SOCKET)
-	{
-		UE_LOG(LogMCUnreal, Error, TEXT("WSASocket failed: %d"), WSAGetLastError());
-		return INVALID_SOCKET;
-	}
-	const int NoDelay = 1; setsockopt(S, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&NoDelay), sizeof(NoDelay));
-
-	sockaddr_in Addr{};
-	Addr.sin_family = AF_INET;
-	if (inet_pton(AF_INET, TCHAR_TO_ANSI(*Host), &Addr.sin_addr) != 1)
-	{
-		addrinfo Hints{}, *Res = nullptr;
-		Hints.ai_family = AF_INET; // the socket is IPv4
-		if (getaddrinfo(TCHAR_TO_ANSI(*Host), nullptr, &Hints, &Res) != 0 || !Res)
-		{
-			UE_LOG(LogMCUnreal, Error, TEXT("DNS resolve failed for %s"), *Host);
-			closesocket(S);
-			return INVALID_SOCKET;
-		}
-		Addr = *(sockaddr_in*)Res->ai_addr;
-		freeaddrinfo(Res);
-	}
-	Addr.sin_port = htons(Port); // after the lookup, which fills in port 0
-
-	if (connect(S, (sockaddr*)&Addr, sizeof(Addr)) == SOCKET_ERROR)
-	{
-		const int32 Code = WSAGetLastError(); UE_LOG(LogMCUnreal, Error, TEXT("connect to %s:%d failed: %d"), *Host, Port, Code);
-		if (Why) *Why = FString(Code == WSAECONNREFUSED ? TEXT("Connection refused") : Code == WSAETIMEDOUT ? TEXT("Connection timed out") : Code == WSAEHOSTUNREACH ? TEXT("No route to host") : Code == WSAENETUNREACH ? TEXT("Network is unreachable") : Code == WSAEACCES ? TEXT("Permission denied") : TEXT("Unknown error")) + TEXT(": getsockopt");
-		closesocket(S);
-		return INVALID_SOCKET;
-	}
-	return S;
+	struct FFound { addrinfo* All = nullptr; ~FFound() { if (All) freeaddrinfo(All); } } Found; addrinfo Want{}; Want.ai_family = AF_INET; Want.ai_socktype = SOCK_STREAM; Want.ai_protocol = IPPROTO_TCP; if (getaddrinfo(TCHAR_TO_UTF8(*Host), TCHAR_TO_ANSI(*LexToString(Port)), &Want, &Found.All) || !Found.All) { UE_LOG(LogMCUnreal, Error, TEXT("DNS resolve failed for %s"), *Host); return INVALID_SOCKET; } // a number as well as a name
+	const SOCKET S = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT); if (S == INVALID_SOCKET) { UE_LOG(LogMCUnreal, Error, TEXT("WSASocket failed: %d"), WSAGetLastError()); return S; } const int On = 1; setsockopt(S, IPPROTO_TCP, TCP_NODELAY, (const char*)&On, sizeof On); if (!connect(S, Found.All->ai_addr, (int)Found.All->ai_addrlen)) return S;
+	const int32 Code = WSAGetLastError(); closesocket(S); UE_LOG(LogMCUnreal, Error, TEXT("connect to %s:%d failed: %d"), *Host, Port, Code); static const TMap<int32, FString> Known = { { WSAECONNREFUSED, TEXT("Connection refused") }, { WSAETIMEDOUT, TEXT("Connection timed out") }, { WSAEHOSTUNREACH, TEXT("No route to host") }, { WSAENETUNREACH, TEXT("Network is unreachable") }, { WSAEACCES, TEXT("Permission denied") } };
+	if (Why) { const FString* Text = Known.Find(Code); *Why = (Text ? *Text : FString(TEXT("Unknown error"))) + TEXT(": getsockopt"); } return INVALID_SOCKET;
 }
 
 void FMCTransport::Discard(SOCKET S)
@@ -70,7 +41,7 @@ bool FMCTransport::Adopt(SOCKET S, const FString& Host, uint16 Port)
 {
 	// A second Connect() (autojoin and the late-cvar join both fire at boot) used to leave the first IO thread
 	// running on the shared Socket member: two threads then recv() one stream and append out of order in bursts
-	// (ZFAIL storms, "malformed frame length", the 2026-12-21 14:07:44 ProcessInBuf crash). Join it first.
+	// Join it first.
 	Close();
 	{
 		FScopeLock Lock(&QueueLock);

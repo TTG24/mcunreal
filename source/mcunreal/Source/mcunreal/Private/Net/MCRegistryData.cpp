@@ -70,16 +70,11 @@ FMCRichText MCReg_Text(const FNbtTag* T, const TCHAR* Path) { T = MCReg_Get(T, P
 FString MCReg_Sound(const FNbtTag* T, const TCHAR* Path) { T = MCReg_Get(T, Path); return !T ? FString() : T->Type == ENbtType::String ? T->Str : MCReg_Str(T, TEXT("sound_id")); }
 
 static FString MCRegD_Type(const FNbtTag* T) { FString S = MCReg_Str(T, TEXT("type")); S.RemoveFromStart(TEXT("minecraft:")); return S; }
-float MCReg_Level(const FNbtTag* V, int32 Level)
+float MCReg_Level(const FNbtTag* V, int32 Level) // a value that grows with the level of an enchantment, as data packs describe it: a number, or a formula with others inside
 {
-	if (!V) return 0.0f; if (V->Type != ENbtType::Compound) return (float)MCRegD_Number(V, 0.0); const FString T = MCRegD_Type(V); const auto Sub = [&](const TCHAR* K) { return MCReg_Level(V->Find(K), Level); };
-	if (T == TEXT("linear")) return (float)MCReg_Num(V, TEXT("base"), 0.0) + (float)MCReg_Num(V, TEXT("per_level_above_first"), 0.0) * (Level - 1);
-	if (T == TEXT("clamped")) return FMath::Clamp(Sub(TEXT("value")), (float)MCReg_Num(V, TEXT("min"), 0.0), (float)MCReg_Num(V, TEXT("max"), 0.0));
-	if (T == TEXT("fraction")) { const float D = Sub(TEXT("denominator")); return D == 0.0f ? 0.0f : Sub(TEXT("numerator")) / D; }
-	if (T == TEXT("levels_squared")) return (float)(Level * Level) + (float)MCReg_Num(V, TEXT("added"), 0.0);
-	if (T == TEXT("exponent")) return FMath::Pow(Sub(TEXT("base")), Sub(TEXT("power")));
-	if (T == TEXT("lookup")) { const FNbtTag* L = V->Find(TEXT("values")); return L && Level >= 1 && Level <= L->List.Num() ? (float)MCRegD_Number(L->List[Level - 1].Get(), 0.0) : Sub(TEXT("fallback")); }
-	return (float)MCReg_Num(V, TEXT("value"), 0.0); // constant
+	if (!V || V->Type != ENbtType::Compound) return (float)MCRegD_Number(V, 0); const auto Is = [Kind = MCRegD_Type(V)](const TCHAR* K) { return Kind == K; }; const auto Of = [&](const TCHAR* K) { return MCReg_Level(V->Find(K), Level); }; // plain numbers go the same way
+	if (Is(TEXT("linear"))) return Of(TEXT("base")) + Of(TEXT("per_level_above_first")) * (Level - 1); if (Is(TEXT("levels_squared"))) return Level * Level + Of(TEXT("added")); if (Is(TEXT("clamped"))) return FMath::Clamp(Of(TEXT("value")), Of(TEXT("min")), Of(TEXT("max"))); if (Is(TEXT("exponent"))) return FMath::Pow(Of(TEXT("base")), Of(TEXT("power")));
+	if (Is(TEXT("fraction"))) { const float Under = Of(TEXT("denominator")); return Under ? Of(TEXT("numerator")) / Under : 0; } if (Is(TEXT("lookup"))) { const FNbtTag* All = V->Find(TEXT("values")); return All && All->List.IsValidIndex(Level - 1) ? (float)MCRegD_Number(All->List[Level - 1].Get(), 0) : Of(TEXT("fallback")); } return Of(TEXT("value"));
 }
 float MCReg_ValueEffect(const FNbtTag* E, int32 Level, float In) // remove_binomial is random and only the server's: nothing the client works out uses it
 {
@@ -105,13 +100,10 @@ int32 MCReg_EnchantMax(const FString& Name)
 	if (const FNbtTag* D = MCReg_Find(TEXT("enchantment"), Name)) return (int32)MCReg_Num(D, TEXT("max_level"), 1); FString N = Name; N.RemoveFromStart(TEXT("minecraft:"));
 	for (const MCMenuRulesGen::FEnchant& G : MCMenuRulesGen::GEnchants) if (N == UTF8_TO_TCHAR(G.Name)) return G.MaxLevel; return 0;
 }
-FMCRichText MCReg_EnchantName(int32 NetId, int32 Level)
+FMCRichText MCReg_EnchantName(int32 Id, int32 Level) // "Sharpness V": grey, curses red, unless its name has colours of its own
 {
-	const FString Full = MCEntity_RegistryName(TEXT("minecraft:enchantment"), NetId); if (Full.IsEmpty()) return FMCRichText(); const FNbtTag* D = MCReg_Find(TEXT("enchantment"), Full);
-	FMCRichText T = D ? MCReg_Text(D, TEXT("description")) : MCPlainText(MCLang(*(TEXT("enchantment.") + (Full.Contains(TEXT(":")) ? Full : TEXT("minecraft:") + Full).Replace(TEXT(":"), TEXT(".")).Replace(TEXT("/"), TEXT(".")))));
-	const int32 Color = GMCTags.Has(TEXT("minecraft:enchantment"), TEXT("minecraft:curse"), NetId) ? 0xFF5555 : 0xAAAAAA; for (FMCTextRun& R : T) if (!R.bHasColor) { R.bHasColor = true; R.Color = Color; } // mergeStyles: the description's own colour stays
-	if (Level != 1 || MCReg_EnchantMax(Full) != 1) { FMCTextRun R; if (T.Num()) { R = T[0]; } else { R.bHasColor = true; R.Color = Color; } R.Text = TEXT(" ") + MCLang(*FString::Printf(TEXT("enchantment.level.%d"), Level)); T.Add(R); } // appended to the root: it takes the root's style
-	return T;
+	FString Name = MCEntity_RegistryName(TEXT("minecraft:enchantment"), Id); if (Name.IsEmpty()) return FMCRichText(); const FNbtTag* Data = MCReg_Find(TEXT("enchantment"), Name); FMCRichText T; if (Data) T = MCReg_Text(Data, TEXT("description")); else { FString Key = TEXT("enchantment.") + (Name.Contains(TEXT(":")) ? Name : TEXT("minecraft:") + Name); Key.ReplaceCharInline(':', '.'); Key.ReplaceCharInline('/', '.'); T = MCPlainText(MCLang(*Key)); }
+	if (Level != 1 || MCReg_EnchantMax(Name) != 1) { FMCTextRun Number; if (T.Num()) Number = T[0]; Number.Text = TEXT(" ") + MCLang(*FString::Printf(TEXT("enchantment.level.%d"), Level)); T.Add(Number); } const int32 Usual = GMCTags.Has(TEXT("minecraft:enchantment"), TEXT("minecraft:curse"), Id) ? 0xFF5555 : 0xAAAAAA; for (FMCTextRun& R : T) if (!R.bHasColor) { R.bHasColor = true; R.Color = Usual; } return T;
 }
 FString MCReg_PatternTexture(const FString& Pattern, const TCHAR* Kind)
 {

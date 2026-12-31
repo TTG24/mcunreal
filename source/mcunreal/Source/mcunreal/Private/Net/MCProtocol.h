@@ -1,278 +1,60 @@
-// MCProtocol.h: the numbers of the packets, by phase and direction, and other numbers that both sides have to agree on.
+// MCProtocol.h: what both sides have to agree on: the version, and the number of every packet by phase and direction ("In" comes from the server, "Out" goes to it).
 #pragma once
 
 #define MC_VERSION_NAME TEXT("26.4.1")
 
-namespace MC264
+namespace MCWire
 {
-	constexpr int32 ProtocolVersion = 779;
-	constexpr int32 DataVersion = 5141;
-	constexpr int32 BrandMaxLen = 256;
+	constexpr int32 Protocol = 779, World = 5141; // World: the version of saved worlds and of data in them
 
-	// Handshake (serverbound only)
-	enum EHandshakeSb : uint8
+	enum EWhy : int32 { ToStatus = 1, ToPlay = 2, ToPlayMovedHere = 3 };  // what a connection is for
+	enum EOption : uint8 { Secret = 1, Packed = 2 };                      // how the bytes travel after the login
+	enum EMode : uint8 { Survival, Creative, Adventure, Spectator };
+	enum EDig : uint8 { DigStart, DigOtherSide, DigStop, DigDone };
+	enum ESide : uint8 { Down, Up, North, South, West, East };
+
+	namespace LoginIn { enum : uint8 { Leave, Key, Done, Threshold, Question, CookieAsk, Options }; }
+	namespace LoginOut { enum : uint8 { Hello, Key, Answer, Ready, Cookie, OptionsSet }; }
+
+	namespace SetupIn { enum : uint8 { CookieAsk, Channel, Leave, Done, Alive, Ping, ChatReset, Registry, PackRemove, PackAdd, Shaders, CookieKeep, Transfer, Features, Tags, KnownPacks, ReportDetails, Links, DialogClose, Dialog, Conduct, Commands }; }
+	namespace SetupOut { enum : uint8 { Options, Cookie, Channel, Done, Alive, Pong, Pack, KnownPacks, DialogClick, ConductAccept }; }
+
+	namespace In
 	{
-		HS_CLIENT_INTENTION = 0x00,
-	};
-
-	constexpr int32 IntentLogin = 2;
-	constexpr int32 IntentTransfer = 3;
-
-	// Login state — serverbound IDs
-	enum ELoginSb : uint8
+		enum : uint8
+		{
+			Bundle = 0x00, EntityNew, EntityPush, EntityAct, Statistics, BlockAnswer, BlockCracks, BlockData, BlockAct, BlockNew, BossBar, Difficulty, ChunksDone, ChunksBegin, ChunkBiomes, TitleClear,
+			Suggestions = 0x10, Commands, MenuClose, MenuAll, MenuValue, MenuSlot, CookieAsk, Cooldown, ChatWords, Channel, EntityDamage, DebugBlock, DebugChunk, DebugEntity, DebugEvent, DebugTimes,
+			ChatRemove = 0x20, Leave, ChatAs, EntityEvent, EntityPlace, Explosion, BlockPassing, ChunkForget, GameEvent, RuleValues, TestMark, MenuMount, EntityHurt, Border, Alive, Chunk,
+			WorldEvent = 0x30, Particles, Light, Join, DiskFull, Map, Trades, EntityStep, EntityStepTurn, CartPath, EntityTurn, VehicleMove, BookOpen, MenuOpen, SignOpen, Ping,
+			Pong = 0x40, RecipeGhost, Abilities, ChatPlayer, FightEnd, FightBegin, Killed, TabRemove, TabUpdate, LookAt, SelfPlace, SelfTurn, RecipesAdd, RecipesRemove, RecipesSettings, EntityGone,
+			EffectEnd = 0x50, ScoreReset, PackRemove, PackAdd, Shaders, Respawn, EntityHead, BlocksNew, AdvancementTab, ServerData, ActionBar, BorderCenter, BorderMove, BorderSize, BorderWarnTime, BorderWarnFar,
+			Camera = 0x60, ViewCenter, ViewDistance, Cursor, SpawnPoint, ScoreShow, EntityValues, EntityLeash, EntityMotion, EntityWears, Experience, Health, HeldSlot, ScoreGoal, Riders, OwnSlot,
+			Team = 0x70, Score, TickDistance, Subtitle, Time, Title, TitleTimes, SoundEntity, Sound, SetupAgain, SoundStop, CookieKeep, EntitySwing, ChatServer, TabTexts, TagAnswer,
+			ItemTaken = 0x80, EntityTeleport, TestWords, TickRate, TickSteps, Transfer, Advancements, Attributes, Effect, Recipes, Tags, Thrust, ReportDetails, Links, Waypoint, DialogClose,
+			Dialog = 0x90, Count
+		};
+	}
+	namespace Out
 	{
-		LOGIN_SB_HELLO = 0x00,
-		LOGIN_SB_KEY = 0x01,
-		LOGIN_SB_CUSTOM_QUERY_ANSWER = 0x02,
-		LOGIN_SB_LOGIN_ACKNOWLEDGED = 0x03,
-		LOGIN_SB_COOKIE_RESPONSE = 0x04,
-		LOGIN_SB_OPTIONS_APPLIED = 0x05,
-	};
-
-	// Login state — clientbound IDs
-	enum ELoginCb : uint8
-	{
-		LOGIN_CB_LOGIN_DISCONNECT = 0x00,
-		LOGIN_CB_KEY = 0x01,
-		LOGIN_CB_LOGIN_FINISHED = 0x02,
-		LOGIN_CB_SETUP_COMPRESSION = 0x03,
-		LOGIN_CB_CUSTOM_QUERY = 0x04,
-		LOGIN_CB_COOKIE_REQUEST = 0x05,
-		LOGIN_CB_APPLY_OPTIONS = 0x06,
-	};
-
-	// Connection option flags (ConnectionOptionsPacket)
-	constexpr uint8 OptFlagEncryption = 1;
-	constexpr uint8 OptFlagCompression = 2;
-
-	// Configuration state — serverbound IDs
-	enum EConfigSb : uint8
-	{
-		CFG_SB_CLIENT_INFORMATION = 0x00,
-		CFG_SB_COOKIE_RESPONSE = 0x01,
-		CFG_SB_CUSTOM_PAYLOAD = 0x02,
-		CFG_SB_FINISH_CONFIGURATION = 0x03,
-		CFG_SB_KEEP_ALIVE = 0x04,
-		CFG_SB_PONG = 0x05,
-		CFG_SB_RESOURCE_PACK = 0x06,
-		CFG_SB_SELECT_KNOWN_PACKS = 0x07,
-		CFG_SB_CUSTOM_CLICK_ACTION = 0x08,
-		CFG_SB_ACCEPT_CODE_OF_CONDUCT = 0x09,
-	};
-
-	// Configuration state — clientbound IDs
-	enum EConfigCb : uint8
-	{
-		CFG_CB_COOKIE_REQUEST = 0x00,
-		CFG_CB_CUSTOM_PAYLOAD = 0x01,
-		CFG_CB_DISCONNECT = 0x02,
-		CFG_CB_FINISH_CONFIGURATION = 0x03,
-		CFG_CB_KEEP_ALIVE = 0x04,
-		CFG_CB_PING = 0x05,
-		CFG_CB_RESET_CHAT = 0x06,
-		CFG_CB_REGISTRY_DATA = 0x07,
-		CFG_CB_RESOURCE_PACK_POP = 0x08,
-		CFG_CB_RESOURCE_PACK_PUSH = 0x09,
-		CFG_CB_POST_EFFECTS = 0x0A,
-		CFG_CB_STORE_COOKIE = 0x0B,
-		CFG_CB_TRANSFER = 0x0C,
-		CFG_CB_UPDATE_ENABLED_FEATURES = 0x0D,
-		CFG_CB_UPDATE_TAGS = 0x0E,
-		CFG_CB_SELECT_KNOWN_PACKS = 0x0F,
-		CFG_CB_CUSTOM_REPORT_DETAILS = 0x10,
-		CFG_CB_SERVER_LINKS = 0x11,
-		CFG_CB_CLEAR_DIALOG = 0x12,
-		CFG_CB_SHOW_DIALOG = 0x13,
-		CFG_CB_CODE_OF_CONDUCT = 0x14,
-		CFG_CB_COMMANDS = 0x15,
-	};
-
-	enum EPlaySb : uint8
-	{
-		PLAY_SB_ACCEPT_TELEPORTATION = 0x00,
-		PLAY_SB_ATTACK = 0x01,
-		PLAY_SB_CHAT = 0x09,
-		PLAY_SB_CHAT_COMMAND = 0x07,
-		PLAY_SB_CHUNK_BATCH_RECEIVED = 0x0B,
-		PLAY_SB_CLIENT_COMMAND = 0x0C,
-		PLAY_SB_CLIENT_TICK_END = 0x0D,
-		PLAY_SB_CLIENT_INFORMATION = 0x0E,
-		PLAY_SB_COMMAND_SUGGESTION = 0x0F,
-		PLAY_SB_CONTAINER_BUTTON_CLICK = 0x11,
-		PLAY_SB_CONTAINER_CLICK = 0x12,
-		PLAY_SB_CONTAINER_CLOSE = 0x13,
-		PLAY_SB_COOKIE_RESPONSE = 0x15,
-		PLAY_SB_CONTAINER_SLOT_STATE_CHANGED = 0x14,
-		PLAY_SB_INTERACT = 0x1A,
-		PLAY_SB_KEEP_ALIVE = 0x1C,
-		PLAY_SB_MOVE_PLAYER_POS = 0x1E,
-		PLAY_SB_MOVE_PLAYER_POS_ROT = 0x1F,
-		PLAY_SB_MOVE_PLAYER_ROT = 0x20,
-		PLAY_SB_MOVE_PLAYER_STATUS_ONLY = 0x21,
-		PLAY_SB_PING_REQUEST = 0x26,
-		PLAY_SB_PICK_ITEM_FROM_BLOCK = 0x24,
-		PLAY_SB_PICK_ITEM_FROM_ENTITY = 0x25,
-		PLAY_SB_PLAYER_ACTION = 0x29,
-		PLAY_SB_PLAYER_ABILITIES = 0x28,
-		PLAY_SB_PLAYER_COMMAND = 0x2A,
-		PLAY_SB_PLAYER_INPUT = 0x2B,
-		PLAY_SB_PLAYER_LOADED = 0x2C,
-		PLAY_SB_PUNCH = 0x2E,
-		PLAY_SB_RENAME_ITEM = 0x31,
-		PLAY_SB_SELECT_TRADE = 0x34,
-		PLAY_SB_SET_BEACON = 0x35,
-		PLAY_SB_SET_CARRIED_ITEM = 0x36,
-		PLAY_SB_USE_ITEM_ON = 0x42,
-		PLAY_SB_USE_ITEM = 0x43,
-		PLAY_SB_CUSTOM_PAYLOAD = 0x16,
-	};
-
-	enum EPlayCb : uint8
-	{
-		PLAY_CB_ADD_ENTITY = 0x01,
-		PLAY_CB_ADD_ENTITY_MOTION = 0x02,
-		PLAY_CB_ANIMATE = 0x03,
-		PLAY_CB_BLOCK_CHANGED_ACK = 0x05,
-		PLAY_CB_BLOCK_DESTRUCTION = 0x06,
-		PLAY_CB_BLOCK_ENTITY_DATA = 0x07,
-		PLAY_CB_BLOCK_EVENT = 0x08,
-		PLAY_CB_BLOCK_UPDATE = 0x09,
-		PLAY_CB_BOSS_EVENT = 0x0A,
-		PLAY_CB_CLEAR_TITLES = 0x0F, PLAY_CB_COMMAND_SUGGESTIONS = 0x10, PLAY_CB_COOLDOWN = 0x17, PLAY_CB_INITIALIZE_BORDER = 0x2D,
-		PLAY_CB_PLAYER_INFO_REMOVE = 0x47, PLAY_CB_PLAYER_INFO_UPDATE = 0x48, PLAY_CB_RESET_SCORE = 0x51, PLAY_CB_SET_ACTION_BAR_TEXT = 0x5A,
-		PLAY_CB_SET_BORDER_CENTER = 0x5B, PLAY_CB_SET_BORDER_LERP_SIZE = 0x5C, PLAY_CB_SET_BORDER_SIZE = 0x5D, PLAY_CB_SET_BORDER_WARNING_DELAY = 0x5E,
-		PLAY_CB_SET_BORDER_WARNING_DISTANCE = 0x5F, PLAY_CB_SET_DISPLAY_OBJECTIVE = 0x65, PLAY_CB_SET_OBJECTIVE = 0x6D, PLAY_CB_SET_PLAYER_TEAM = 0x70,
-		PLAY_CB_SET_CAMERA = 0x60,
-		PLAY_CB_SET_SCORE = 0x71, PLAY_CB_SET_SUBTITLE_TEXT = 0x73, PLAY_CB_SET_TITLE_TEXT = 0x75, PLAY_CB_SET_TITLES_ANIMATION = 0x76,
-		PLAY_CB_SET_SIMULATION_DISTANCE = 0x72,
-		PLAY_CB_TAB_LIST = 0x7E, PLAY_CB_WAYPOINT = 0x8E,
-		PLAY_CB_CHUNK_BATCH_FINISHED = 0x0C,
-		PLAY_CB_CHUNK_BATCH_START = 0x0D,
-		PLAY_CB_CHUNKS_BIOMES = 0x0E,
-		PLAY_CB_CONTAINER_CLOSE = 0x12, // ClientboundContainerClosePacket: containerId VarInt
-		PLAY_CB_CONTAINER_SET_CONTENT = 0x13, // ClientboundContainerSetContentPacket: containerId VarInt, stateId VarInt, VarInt count + OPTIONAL(ItemStack) slots, OPTIONAL carried
-		PLAY_CB_CONTAINER_SET_DATA = 0x14,    // ClientboundContainerSetDataPacket: containerId VarInt, id Short, value Short
-		PLAY_CB_CONTAINER_SET_SLOT = 0x15,    // ClientboundContainerSetSlotPacket: containerId VarInt, stateId VarInt, slot Short, OPTIONAL(ItemStack)
-		PLAY_CB_CUSTOM_CHAT_COMPLETIONS = 0x18,
-		PLAY_CB_COOKIE_REQUEST = 0x16,
-		PLAY_CB_CUSTOM_PAYLOAD = 0x19,
-		PLAY_CB_STORE_COOKIE = 0x7B,
-		PLAY_CB_TRANSFER = 0x85,
-		PLAY_CB_DAMAGE_EVENT = 0x1A,
-		PLAY_CB_DELETE_CHAT = 0x20,
-		PLAY_CB_DISCONNECT = 0x21,
-		PLAY_CB_DISGUISED_CHAT = 0x22,
-		PLAY_CB_ENTITY_EVENT = 0x23,
-		PLAY_CB_ENTITY_POSITION_SYNC = 0x24,
-		PLAY_CB_ADD_TRANSIENT_BLOCK = 0x26,
-		PLAY_CB_GAME_EVENT = 0x28,
-		PLAY_CB_HURT_ANIMATION = 0x2C,
-		PLAY_CB_FORGET_LEVEL_CHUNK = 0x27,
-		PLAY_CB_KEEP_ALIVE = 0x2E,
-		PLAY_CB_LEVEL_CHUNK_WITH_LIGHT = 0x2F,
-		PLAY_CB_LEVEL_EVENT = 0x30,
-		PLAY_CB_LEVEL_PARTICLES = 0x31,
-		PLAY_CB_LIGHT_UPDATE = 0x32,
-		PLAY_CB_LOGIN = 0x33,
-		PLAY_CB_MOVE_ENTITY_POS = 0x37,
-		PLAY_CB_MOVE_ENTITY_POS_ROT = 0x38,
-		PLAY_CB_MOVE_MINECART_ALONG_TRACK = 0x39,
-		PLAY_CB_MOVE_ENTITY_ROT = 0x3A,
-		PLAY_CB_MOVE_VEHICLE = 0x3B,
-		PLAY_CB_MERCHANT_OFFERS = 0x36,
-		PLAY_CB_OPEN_SCREEN = 0x3D,
-		PLAY_CB_PLAYER_CHAT = 0x43,
-		PLAY_CB_PLAYER_LOOK_AT = 0x49,
-		PLAY_CB_PLAYER_ABILITIES = 0x42,
-		PLAY_CB_PLAYER_POSITION = 0x4A,
-		PLAY_CB_PLAYER_ROTATION = 0x4B,
-		PLAY_CB_UPDATE_ATTRIBUTES = 0x87,
-		PLAY_CB_REMOVE_ENTITIES = 0x4F,
-		PLAY_CB_REMOVE_MOB_EFFECT = 0x50,
-		PLAY_CB_RESPAWN = 0x55,
-		PLAY_CB_ROTATE_HEAD = 0x56,
-		PLAY_CB_SECTION_BLOCKS_UPDATE = 0x57,
-		PLAY_CB_SET_CHUNK_CACHE_CENTER = 0x61,
-		PLAY_CB_SET_CHUNK_CACHE_RADIUS = 0x62,
-		PLAY_CB_SET_CURSOR_ITEM = 0x63,
-		PLAY_CB_SET_PLAYER_INVENTORY = 0x6F,
-		PLAY_CB_SET_DEFAULT_SPAWN_POSITION = 0x64,
-		PLAY_CB_SET_ENTITY_DATA = 0x66,
-		PLAY_CB_SET_ENTITY_LINK = 0x67,
-		PLAY_CB_SET_ENTITY_MOTION = 0x68,
-		PLAY_CB_SET_EQUIPMENT = 0x69,
-		PLAY_CB_SET_EXPERIENCE = 0x6A,
-		PLAY_CB_SET_HEALTH = 0x6B,
-		PLAY_CB_SET_HELD_SLOT = 0x6C,
-		PLAY_CB_SET_PASSENGERS = 0x6E,
-		PLAY_CB_SET_TIME = 0x74,
-		PLAY_CB_SYSTEM_CHAT = 0x7D,
-		PLAY_CB_EXPLODE = 0x25,
-		PLAY_CB_SOUND_ENTITY = 0x77,
-		PLAY_CB_SOUND = 0x78,
-		PLAY_CB_STOP_SOUND = 0x7A,
-		PLAY_CB_SWING_ANIMATION = 0x7C,
-		PLAY_CB_TAKE_ITEM_ENTITY = 0x80,
-		PLAY_CB_TELEPORT_ENTITY = 0x81,
-		PLAY_CB_TICKING_STATE = 0x83,
-		PLAY_CB_TICKING_STEP = 0x84,
-		PLAY_CB_UPDATE_MOB_EFFECT = 0x88,
-	};
-
-	// GameType ids
-	enum EGameType : uint8 { GT_SURVIVAL = 0, GT_CREATIVE = 1, GT_ADVENTURE = 2, GT_SPECTATOR = 3 };
-
-	enum ESbPlayerAction : uint8
-	{
-		PA_START_DESTROY_BLOCK = 0,
-		PA_CHANGE_DESTROY_DIRECTION = 1,
-		PA_ABORT_DESTROY_BLOCK = 2,
-		PA_STOP_DESTROY_BLOCK = 3,
-	};
-
-	enum EDirection : uint8
-	{
-		DIR_DOWN = 0,
-		DIR_UP = 1,
-		DIR_NORTH = 2,
-		DIR_SOUTH = 3,
-		DIR_WEST = 4,
-		DIR_EAST = 5,
-	};
-
-	enum EHand : uint8
-	{
-		HAND_MAIN = 0,
-		HAND_OFF = 1,
-	};
-
-	// ServerboundPunchPacket (0x2E) replaced ServerboundSwingPacket in 26.4 — empty unit packet.
+		enum : uint8
+		{
+			PlaceTaken = 0x00, Attack = 0x01, BlockTagAsk = 0x02, Command = 0x07, CommandSigned = 0x08, Chat = 0x09, ChunksTaken = 0x0B, Request = 0x0C, TickEnd = 0x0D, Options = 0x0E, SuggestAsk = 0x0F,
+			SetupTaken = 0x10, MenuButton = 0x11, MenuClick = 0x12, MenuClose = 0x13, MenuSlotState = 0x14, Cookie = 0x15, Channel = 0x16, DebugWants = 0x17, Book = 0x18, EntityTagAsk = 0x19, Interact = 0x1A, Alive = 0x1C, MovePlace = 0x1E, MoveBoth = 0x1F,
+			MoveTurn = 0x20, MoveGround = 0x21, MoveVehicle = 0x22, PickBlock = 0x24, PickEntity = 0x25, PingAsk = 0x26, Abilities = 0x28, Dig = 0x29, SelfAct = 0x2A, Keys = 0x2B, Loaded = 0x2C, Pong = 0x2D, Punch = 0x2E,
+			ItemName = 0x31, Pack = 0x32, AdvancementTab = 0x33, Trade = 0x34, Beacon = 0x35, HeldSlot = 0x36, CreativeSlot = 0x39, RulesSet = 0x3A, Sign = 0x3E, UseOn = 0x42, Use = 0x43
+		};
+	}
 }
 
-struct FMCTickRateManager
+// The clock of the world as the server runs it: how fast, and whether it stands still.
+struct FMCWorldPace
 {
-	float TickRate = 20.0f;
-	int32 FrozenTicksToRun = 0;
-	bool bRunGameElements = true;
-	bool bFrozen = false;
-
-	void SetTickRate(float Rate) { TickRate = Rate < 1.0f ? 1.0f : Rate; }
-	void SetFrozen(bool State) { bFrozen = State; }
-	void SetFrozenTicksToRun(int32 Timeout) { FrozenTicksToRun = Timeout; }
-	bool RunsNormally() const { return bRunGameElements; }
-	bool IsSteppingForward() const { return FrozenTicksToRun > 0; }
-
-	void Tick()
-	{
-		bRunGameElements = !bFrozen || FrozenTicksToRun > 0;
-		if (FrozenTicksToRun > 0) FrozenTicksToRun--;
-	}
-
-	bool IsEntityFrozen(int32 Eid, int32 PlayerEid, const int32* RideChain, int32 ChainNum) const
-	{
-		if (RunsNormally() || Eid == PlayerEid) return false;
-		for (int32 i = 0; i < ChainNum; ++i) if (RideChain[i] == Eid) return false;
-		return true;
-	}
+	float TickRate = 20; bool bFrozen = false; int32 StepsLeft = 0; // Steps: ticks that still run while it is frozen
+	bool RunsNormally() const { return bRuns; } bool IsSteppingForward() const { return StepsLeft > 0; }
+	void Tick() { bRuns = !bFrozen || StepsLeft > 0; StepsLeft = FMath::Max(StepsLeft - 1, 0); }
+	bool StandsStill(int32 Eid, int32 OwnEid, const TArray<int32>& Carriers) const { return !bRuns && Eid != OwnEid && !Carriers.Contains(Eid); } // the player and what carries them always move
+private:
+	bool bRuns = true;
 };
-extern FMCTickRateManager GMC264TickRateManager;
+extern FMCWorldPace GMCPace;

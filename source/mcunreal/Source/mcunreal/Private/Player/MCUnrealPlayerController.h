@@ -51,6 +51,6 @@ private:
 
 	UPROPERTY() TMap<int32, AMCEntityActor*> EntityActors;
 	TMap<int32, FMCEntityMemory> EntTickStates; TMap<FString, FString> McBoundBindings; TArray<FKey> WorldKeysMore; FString CmdFilePath; double CmdFileLastWrite = -1, McTickAccum = 0, MenuSoundAccum = 0, McInvLastClickMs = 0; // Bindings: the keys as they were bound last
-	bool bMcStateValid = false, bMcSentSprint = false, bMcSmoothCamera = false, bMcScoping = false, bMcSpectatedPostEffectActive = false; uint8 McSentInput = 0; FMCGlide McGlideX, McGlideY; FString McSpectatedPostEffect; // StateValid: the server has said where the player is
+	bool bMcStateValid = false, bMcSentSprint = false, bMcSmoothCamera = false, bMcScoping = false, bMcSpectatedPostEffectActive = false; uint8 McSentInput = 0; FMCGlide McGlideX, McGlideY; FString McSpectatedPostEffect; // the server has said where the player is
 	int32 McLastSlot = -1, McDropSpamCount = 0, McLastRespawnPackets = 0, McInvPressedButton = 0, McInvLastClickButton = -1, McLastCameraEntChecked = -1;
 };

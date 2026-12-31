@@ -1,123 +1,79 @@
 #include "MCBuffer.h"
 
-static FString FMCNbt_ReadUtfShort(FMCReader& R)
+FString MCBytes_Text(const uint8* From, int32 Count)
 {
-	const int32 Len = (int32)R.ReadUShort();
-	const int32 Take = FMath::Max(0, FMath::Min(Len, R.Remaining()));
-	const uint8* Src = R.Peek(Take);
-	R.Skip(Take);
-	TArray<TCHAR> Chars;
-	Chars.Reserve(Take);
-	int32 i = 0;
-	while (i < Take)
+	FString Out; if (Count <= 0) return Out;
+	TArray<TCHAR>& To = Out.GetCharArray(); To.Reserve(Count + 1); To.SetNumUninitialized(Count + 1); // never more characters than bytes
+	TCHAR* W = To.GetData(); const uint8 *P = From, *const End = From + Count;
+	while (P < End)
 	{
-		const uint8 B0 = Src[i];
-		uint32 Cp;
-		if ((B0 & 0x80) == 0) { Cp = B0; i += 1; }
-		else if ((B0 & 0xE0) == 0xC0) { Cp = ((uint32)(B0 & 0x1F) << 6) | (Src[i + 1] & 0x3F); i += 2; }
-		else if ((B0 & 0xF0) == 0xE0) { Cp = ((uint32)(B0 & 0x0F) << 12) | ((uint32)(Src[i + 1] & 0x3F) << 6) | (Src[i + 2] & 0x3F); i += 3; }
-		else { Cp = ((uint32)(B0 & 0x07) << 18) | ((uint32)(Src[i + 1] & 0x3F) << 12) | ((uint32)(Src[i + 2] & 0x3F) << 6) | (Src[i + 3] & 0x3F); i += 4; }
-		if (Cp > 0xFFFF)
-		{
-			const uint32 V = Cp - 0x10000;
-			Chars.Add((TCHAR)(0xD800 + (V >> 10)));
-			Chars.Add((TCHAR)(0xDC00 + (V & 0x3FF)));
-		}
-		else Chars.Add((TCHAR)Cp);
+		uint32 C = *P++; if (C < 0x80) { *W++ = (TCHAR)C; continue; }
+		const int32 More = C >= 0xF0 ? 3 : C >= 0xE0 ? 2 : 1; C &= 0x3F >> More;
+		for (int32 I = 0; I < More; ++I) C = C << 6 | (P < End ? *P++ & 0x3Fu : 0u);
+		if (C >= 0x10000) { C -= 0x10000; *W++ = (TCHAR)(0xD800 | C >> 10); C = 0xDC00 | (C & 0x3FF); }
+		*W++ = (TCHAR)C;
 	}
-	FString Result;
-	const int32 Num = Chars.Num();
-	if (Num > 0) Result.AppendChars(Chars.GetData(), Num);
-	return Result;
+	*W++ = 0; To.SetNum((int32)(W - To.GetData()), EAllowShrinking::No); return Out;
 }
 
-static bool FMCNbt_ReadPayload(FMCReader& R, FNbtTag& Out, ENbtType Type)
+FNbtTag::FNbtTag(const FNbtTag& O) : D(O.D), L(O.L), I(O.I), F(O.F), S(O.S), B(O.B), Type(O.Type), Str(O.Str), ByteArray(O.ByteArray), IntArray(O.IntArray), LongArray(O.LongArray)
 {
-	static thread_local int32 Depth = 0; struct FDeeper { FDeeper() { ++Depth; } ~FDeeper() { --Depth; } } Deeper; if (Depth > 513) return false;
-	switch (Type)
+	const auto Twin = [](const TUniquePtr<FNbtTag>& P) { return P ? MakeUnique<FNbtTag>(*P) : nullptr; };
+	List.Reserve(O.List.Num()); for (const TUniquePtr<FNbtTag>& P : O.List) List.Add(Twin(P));
+	Compound.Reserve(O.Compound.Num()); for (const auto& Named : O.Compound) Compound.Add(Named.Key, Twin(Named.Value));
+}
+
+namespace
+{
+	constexpr int32 DeepestTag = 512;
+
+	FString ShortText(FMCReader& R) { const FMCReader P = R.Part(R.ReadUShort()); return MCBytes_Text(P.RawPtr(), P.RawSize()); }
+
+	// Lists of different kinds are sent as compounds with one nameless value: { "": value }.
+	void Unwrap(TUniquePtr<FNbtTag>& T)
 	{
-	case ENbtType::End: return true;
-	case ENbtType::Byte: Out.B = R.ReadByte(); Out.Type = Type; return true;
-	case ENbtType::Short: Out.S = R.ReadShort(); Out.Type = Type; return true;
-	case ENbtType::Int: Out.I = R.ReadInt(); Out.Type = Type; return true;
-	case ENbtType::Long: Out.L = R.ReadLong(); Out.Type = Type; return true;
-	case ENbtType::Float: Out.F = R.ReadFloat(); Out.Type = Type; return true;
-	case ENbtType::Double: Out.D = R.ReadDouble(); Out.Type = Type; return true;
-	case ENbtType::ByteArray:
-	{
-		const int32 Len = R.ReadInt();
-		Out.ByteArray = R.ReadBytes(Len);
-		Out.Type = Type;
-		return true;
+		if (T->Type != ENbtType::Compound || T->Compound.Num() != 1) return;
+		TUniquePtr<FNbtTag>* In = T->Compound.Find(FString()); if (!In || !*In) return;
+		TUniquePtr<FNbtTag> Out = MoveTemp(*In); T = MoveTemp(Out);
 	}
-	case ENbtType::String:
-		Out.Str = FMCNbt_ReadUtfShort(R);
-		Out.Type = Type;
-		return true;
-	case ENbtType::List:
+
+	bool Value(FMCReader& R, FNbtTag& T, ENbtType Kind, int32 Deep)
 	{
-		const int8 ElemType = R.ReadByte();
-		const int32 Len = R.ReadInt(); if (Len > R.Remaining() || (Len > 0 && ElemType == 0)) return false; if (Len <= 0) { Out.Type = Type; return true; }
-		Out.Type = Type;
-		Out.ListElementType.SetNum(Len);
-		for (int32 i = 0; i < Len; ++i) Out.ListElementType[i] = static_cast<ENbtType>(ElemType);
-		Out.List.SetNum(Len);
-		for (int32 i = 0; i < Len; ++i)
+		if (Deep > DeepestTag || Kind > ENbtType::LongArray) return false;
+		T.Type = Kind;
+		const auto Room = [&R](int32 Each) { const int32 N = R.ReadInt(); return N >= 0 && N <= R.Remaining() / Each ? N : -1; };
+		switch (Kind)
 		{
-			TUniquePtr<FNbtTag> Elem = MakeUnique<FNbtTag>();
-			if (!FMCNbt_ReadPayload(R, *Elem, static_cast<ENbtType>(ElemType))) return false;
-			if (Elem->Type == ENbtType::Compound && Elem->Compound.Num() == 1) if (TUniquePtr<FNbtTag>* In = Elem->Compound.Find(FString())) if (In->IsValid()) { TUniquePtr<FNbtTag> V = MoveTemp(*In); Elem = MoveTemp(V); }
-			Out.List[i] = MoveTemp(Elem);
+		case ENbtType::End: break;
+		case ENbtType::Byte: T.B = R.ReadByte(); break;
+		case ENbtType::Short: T.S = R.ReadShort(); break;
+		case ENbtType::Int: T.I = R.ReadInt(); break;
+		case ENbtType::Long: T.L = R.ReadLong(); break;
+		case ENbtType::Float: T.F = R.ReadFloat(); break;
+		case ENbtType::Double: T.D = R.ReadDouble(); break;
+		case ENbtType::String: T.Str = ShortText(R); break;
+		case ENbtType::ByteArray: T.ByteArray = R.ReadBytes(R.ReadInt()); break;
+		case ENbtType::IntArray: { const int32 N = Room(4); if (N < 0) return false; T.IntArray.SetNumUninitialized(N); for (int32& V : T.IntArray) V = R.ReadInt(); break; }
+		case ENbtType::LongArray: { const int32 N = Room(8); if (N < 0) return false; T.LongArray.SetNumUninitialized(N); R.ReadLongs((uint64*)T.LongArray.GetData(), N); break; }
+		case ENbtType::List:
+		{
+			const ENbtType Of = (ENbtType)R.ReadUByte(); const int32 N = R.ReadInt(); if (N <= 0) break;
+			if (Of == ENbtType::End || N > R.Remaining()) return false;
+			T.List.Reserve(N);
+			for (int32 K = 0; K < N; ++K) { TUniquePtr<FNbtTag>& E = T.List.Add_GetRef(MakeUnique<FNbtTag>()); if (!Value(R, *E, Of, Deep + 1)) return false; Unwrap(E); }
+			break;
 		}
-		return true;
-	}
-	case ENbtType::Compound:
-	{
-		Out.Type = Type;
-		while (true)
-		{
-			if (R.Remaining() <= 0) return false;
-			const int8 TagType = R.ReadByte();
-			if (TagType == 0) break; // TAG_End
-			FString Key = FMCNbt_ReadUtfShort(R);
-			FNbtTag Entry;
-			if (!FMCNbt_ReadPayload(R, Entry, static_cast<ENbtType>(TagType))) return false;
-			Out.Compound.Add(MoveTemp(Key), MakeUnique<FNbtTag>(MoveTemp(Entry)));
+		case ENbtType::Compound:
+			while (true)
+			{
+				if (R.Eof()) return false; const ENbtType Of = (ENbtType)R.ReadUByte(); if (Of == ENbtType::End) break;
+				FString Name = ShortText(R); TUniquePtr<FNbtTag> E = MakeUnique<FNbtTag>(); if (!Value(R, *E, Of, Deep + 1)) return false;
+				T.Compound.Add(MoveTemp(Name), MoveTemp(E));
+			}
+			break;
 		}
 		return true;
 	}
-	case ENbtType::IntArray:
-	{
-		const int32 Len = R.ReadInt(); if (Len < 0 || Len > R.Remaining() / 4) return false;
-		Out.IntArray.SetNum(Len);
-		for (int32 i = 0; i < Len; ++i) Out.IntArray[i] = R.ReadInt();
-		Out.Type = Type;
-		return true;
-	}
-	case ENbtType::LongArray:
-	{
-		const int32 Len = R.ReadInt(); if (Len < 0 || Len > R.Remaining() / 8) return false;
-		Out.LongArray.SetNum(Len);
-		for (int32 i = 0; i < Len; ++i) Out.LongArray[i] = R.ReadLong();
-		Out.Type = Type;
-		return true;
-	}
-	}
-	return false;
 }
 
-bool FMCNbt_ReadTag(FMCReader& R, FNbtTag& Out, bool bRoot)
-{
-	const int8 TagType = R.ReadByte();
-	if (TagType == 0) { Out.Type = ENbtType::End; return true; }
-	Out.Type = static_cast<ENbtType>(TagType);
-	return FMCNbt_ReadPayload(R, Out, static_cast<ENbtType>(TagType));
-}
-
-bool FMCNbt_ReadOptional(FMCReader& R, FNbtTag& Out)
-{
-	const int8 TagType = R.ReadByte();
-	if (TagType == 0) { Out.Type = ENbtType::End; return true; }
-	Out.Type = static_cast<ENbtType>(TagType);
-	return FMCNbt_ReadPayload(R, Out, static_cast<ENbtType>(TagType));
-}
+bool FMCNbt_ReadTag(FMCReader& R, FNbtTag& Out, bool) { return Value(R, Out, (ENbtType)R.ReadUByte(), 0); }

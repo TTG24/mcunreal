@@ -52,7 +52,7 @@ static const FMCQPArgs& MCQP_Args()
 		FString Name = T[i], Value; if (!Name.RemoveFromStart(TEXT("-"))) continue; Name.RemoveFromStart(TEXT("-")); const bool bEquals = Name.Split(TEXT("="), &Name, &Value);
 		int32 K = INDEX_NONE; for (int32 n = 0; n < 4; ++n) if (Name.Equals(Names[n], ESearchCase::IgnoreCase)) K = n; if (K == INDEX_NONE) continue;
 		if (!bEquals && i + 1 < T.Num() && !T[i + 1].StartsWith(TEXT("-"))) Value = T[++i];
-		Value = Value.TrimQuotes(); if (Value.IsEmpty() && K != 0) { UE_LOG(LogMCUnreal, Error, TEXT("Option %s requires an argument"), Names[K]); continue; } // OptionMissingRequiredArgumentException
+		Value = Value.TrimQuotes(); if (Value.IsEmpty() && K != 0) { UE_LOG(LogMCUnreal, Error, TEXT("Option %s requires an argument"), Names[K]); continue; }
 		if (K == 3) { A.bPath = true; A.Path = Value; } else { A.bSet[K] = true; A.Value[K] = MCQP_Unescape(Value); }
 	}
 	if ((A.bSet[0] ? 1 : 0) + (A.bSet[1] ? 1 : 0) + (A.bSet[2] ? 1 : 0) > 1) { UE_LOG(LogMCUnreal, Error, TEXT("Only one quick play option can be specified")); A.bSet[0] = A.bSet[1] = A.bSet[2] = false; } // Java does not start at all with this mistake
@@ -74,7 +74,7 @@ void MCQuickPlay_Connect()
 	const FMCQPArgs& A = MCQP_Args(); UE_LOG(LogMCUnreal, Log, TEXT("QUICK PLAY: %s"), A.bSet[0] ? TEXT("singleplayer") : A.bSet[1] ? TEXT("multiplayer") : A.bSet[2] ? TEXT("realms") : TEXT("disabled"));
 	if (A.bSet[0])
 	{
-		MCMenu_FillWorldList(); FString World = A.Value[0]; if (World.TrimStartAndEnd().IsEmpty()) World = GMCMenuWorldScreen.AllWorlds.Num() ? GMCMenuWorldScreen.AllWorlds[0].Folder : FString(); // getLatestSingleplayerWorld: the list is sorted newest first
+		MCMenu_FillWorldList(); FString World = A.Value[0]; if (World.TrimStartAndEnd().IsEmpty()) World = GMCMenuWorldScreen.AllWorlds.Num() ? GMCMenuWorldScreen.AllWorlds[0].Folder : FString(); // the list is sorted newest first
 		const bool bName = !World.TrimStartAndEnd().IsEmpty() && !World.Contains(TEXT("/")) && !World.Contains(TEXT("\\")) && !World.Contains(TEXT(":")) && !World.StartsWith(TEXT(".")); // a folder of the worlds, nothing outside of them
 		if (bName && FPlatformFileManager::Get().GetPlatformFile().DirectoryExists(*(FPaths::ProjectSavedDir() / TEXT("BundledServer") / World))) { GMCMenuScreen = EMCMenuScreen::Title; MCMenu_OpenWorld(World, [] { GMCMenuScreen = EMCMenuScreen::Title; }); }
 		else { GMCMenuScreen = EMCMenuScreen::WorldList; MCQP_Error(TEXT("quickplay.error.invalid_identifier"), TEXT("gui.toWorld")); }
@@ -83,7 +83,7 @@ void MCQuickPlay_Connect()
 	else if (A.bSet[2]) MCRealms_QuickPlay(A.Value[2]); // the Realms client asks for the list and shows its own errors
 }
 
-// ---------- QuickPlayLog ----------
+
 static bool GMCQPHasWorld = false; static EMCQuickPlayType GMCQPType = EMCQuickPlayType::Singleplayer; static FString GMCQPId, GMCQPName;
 void MCQuickPlayLog_SetWorldData(EMCQuickPlayType Type, const FString& Id, const FString& Name) { GMCQPHasWorld = true; GMCQPType = Type; GMCQPId = Id; GMCQPName = Name; }
 void MCQuickPlayLog_Login(int32 GameMode)
@@ -92,6 +92,6 @@ void MCQuickPlayLog_Login(int32 GameMode)
 	if (!GMCQPHasWorld || GameMode < 0 || GameMode > 3) { UE_LOG(LogMCUnreal, Error, TEXT("Failed to log session for quickplay. Missing world data or gamemode")); return; }
 	static const TCHAR* const Types[3] = { TEXT("singleplayer"), TEXT("multiplayer"), TEXT("realms") }; static const TCHAR* const Modes[4] = { TEXT("survival"), TEXT("creative"), TEXT("adventure"), TEXT("spectator") };
 	const FString Text = FString::Printf(TEXT("[{\"type\":\"%s\",\"id\":%s,\"name\":%s,\"lastPlayedTime\":\"%s\",\"gamemode\":\"%s\"}]"), Types[(int32)GMCQPType], *MCQP_Json(MCQP_Escape(GMCQPId)), *MCQP_Json(GMCQPName), *FDateTime::UtcNow().ToIso8601(), Modes[GameMode]);
-	const FString File = FPaths::IsRelative(A.Path) ? FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / A.Path) : A.Path; // gameDirectory.resolve(path): options.txt and the worlds are in Saved
+	const FString File = FPaths::IsRelative(A.Path) ? FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / A.Path) : A.Path; // options.txt and the worlds are in Saved
 	AsyncTask(ENamedThreads::AnyBackgroundThreadNormalTask, [File, Text] { if (!FFileHelper::SaveStringToFile(Text, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) UE_LOG(LogMCUnreal, Error, TEXT("Failed to write to quickplay log file %s"), *File); });
 }

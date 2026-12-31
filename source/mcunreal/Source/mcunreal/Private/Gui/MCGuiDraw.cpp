@@ -177,8 +177,8 @@ struct FPainter
 	// ---- items
 	void Item(const FMCGuiOp& O)
 	{
-		FMCItemTints Tint; Tint.Dye = O.TintDye; Tint.bHasPotion = O.bTintPotion; Tint.PotionColor = O.TintPotionColor; Tint.FireworkColors = O.TintFireworkColors; Tint.BannerPatterns = O.TintBannerPatterns; Tint.BaseColor = O.TintBaseColor; Tint.Pack = O.TintPack; const FMCItemTints* T = O.TintDye >= 0 || O.bTintPotion || O.TintFireworkColors.Num() || O.TintBannerPatterns.Num() || O.TintBaseColor >= 0 || O.TintPack ? &Tint : nullptr;
-		const FString Name = MCItemModels::NameOf(O.ItemId); const bool bFoil = O.bTintFoil || MCItemModels::HasFoil(O.ItemId), bNeedle = Name.EndsWith(TEXT("compass")) || Name == TEXT("clock"); // Needle: its shine moves in its own way
+		const FMCItemTints* T = O.Tints && O.Tints->Own() ? O.Tints.Get() : nullptr;
+		const FString Name = MCItemModels::NameOf(O.ItemId); const bool bFoil = (O.Tints && O.Tints->bFoil) || MCItemModels::HasFoil(O.ItemId), bNeedle = Name.EndsWith(TEXT("compass")) || Name == TEXT("clock"); // Needle: its shine moves in its own way
 		if (const FMCBigIcon* Big = MCItemIcon::Big(O.ItemId, GuiScale, T, bFoil, O.Seed)) // reaches out of its slot
 		{
 			FBigItem& B = BigItems.FindOrAdd(Big->Key); B.Frame = GFrameCounter; const int32 W = Big->Rect.Width() * Big->Scale, H = Big->Rect.Height() * Big->Scale; if (B.Version != Big->Version || !B.T) { B.Version = Big->Version; const uint8* Px = (const uint8*)Big->Px.GetData(); if (B.T && B.T->GetSizeX() == W && B.T->GetSizeY() == H) MCGuiSheet::Send(B.T, 0, 0, W, H, Px); else { MCGuiSheet::Drop(B.T); B.T = MCGuiSheet::Make(TEXT("big item"), TArray<uint8>(Px, W * H * 4), W, H); } }
@@ -203,13 +203,13 @@ struct FPainter
 		if (const FMCSprite* S = MCGuiSheet::Find(O.Id)) { Use(MCGuiSheet::Texture()); auto One = [&](const FRect& Place, const FRect& Of) { Pixels(Place, { S->X + Of.X0 * S->W, S->Y + Of.Y0 * S->H, S->X + Of.X1 * S->W, S->Y + Of.Y1 * S->H }, C); }; if (InPicture(Uv)) One(To, Uv); else EachTile(To, Uv, One); return; }
 		struct FFace { const TCHAR* Start; double U; bool bTurned; }; static const FFace Faces[] = { { TEXT("head:"), 8, false }, { TEXT("hat:"), 40, false }, { TEXT("headf:"), 8, true }, { TEXT("hatf:"), 40, true } }; // Turned: upside down
 		for (const FFace& F : Faces) if (O.Id.StartsWith(F.Start, ESearchCase::CaseSensitive)) { UTexture2D* T = MCGuiSheet::Skin(O.Id).T; if (!T) return; Use(T); return Put(To, { F.U / 64, (F.bTurned ? 16 : 8) / 64.0, (F.U + 8) / 64, (F.bTurned ? 8 : 16) / 64.0 }, C); }
-		if (O.Id.EndsWith(TEXT("nausea.png"))) return Blend(MCGuiSheet::Linear(O.Id), EBlend::Add, To, Uv, FLinearColor(C.R / 255.0f, C.G / 255.0f, C.B / 255.0f)); if (O.Id == TEXT("#end_portal")) return Portal(To, Uv);
+		if (O.Id.EndsWith(TEXT("nausea.png"))) return Blend(MCGuiSheet::Linear(O.Id), EBlend::Add, To, Uv, FLinearColor(C.R / 255.0f, C.G / 255.0f, C.B / 255.0f)); if (O.Id == TEXT("#end_portal")) return Shaded(MCBlockFx::GuiPortalMaterial(), To, Uv, FColor::White);
 		const FMCPicture& P = MCGuiSheet::File(O.Id); if (!P.T) return; const bool bVignette = O.Id.EndsWith(TEXT("vignette.png")); if (bVignette && (C.R != C.G || C.G != C.B)) return Tinted(P, To, Uv, C); const FColor Ink = bVignette ? FColor(0, 0, 0, C.R) : C;
 		Use(P.T); bool bSmooth, bClamp = true; if (!InPicture(Uv)) MCGuiSheet::Look(O.Id, bSmooth, bClamp); if (bClamp) Put(To, Uv, Ink); else EachTile(To, Uv, [&](const FRect& Place, const FRect& Of) { Put(Place, Of, Ink); });
 	}
-	void Portal(const FRect& To, const FRect& Uv) // the stars of the end, by the material of the world
+	void Shaded(UMaterialInterface* M, const FRect& To, const FRect& Uv, FColor C) // by a material instead of a picture
 	{
-		UMaterialInterface* M = MCBlockFx::GuiPortalMaterial(); if (!M) return; static TMap<UMaterialInterface*, TUniquePtr<FSlateBrush>> Brushes; TUniquePtr<FSlateBrush>& B = Brushes.FindOrAdd(M); if (!B) { B = MakeUnique<FSlateBrush>(); B->SetResourceObject(M); B->ImageSize = FVector2f(256, 256); } Flush(); Cur = nullptr; Put(To, Uv, FColor::White); Send(FSlateApplication::Get().GetRenderer()->GetResourceHandle(*B));
+		if (!M) return; static TMap<UMaterialInterface*, TUniquePtr<FSlateBrush>> Brushes; TUniquePtr<FSlateBrush>& B = Brushes.FindOrAdd(M); if (!B) { B = MakeUnique<FSlateBrush>(); B->SetResourceObject(M); B->ImageSize = FVector2f(256, 256); } Flush(); Cur = nullptr; Put(To, Uv, C); Send(FSlateApplication::Get().GetRenderer()->GetResourceHandle(*B));
 	}
 	void Tinted(const FMCPicture& P, const FRect& To, const FRect& Uv, FColor C) // the red edge near the world border: it takes colours away
 	{
@@ -218,21 +218,17 @@ struct FPainter
 	void Corners(const FMCGuiOp& O) // a picture over four free corners: fire, water and blocks before the eyes
 	{
 		const FMCPicture& P = MCGuiSheet::Loose(O.Id); if (!P.T) return; const FColor C = Rgba(O.Color); const int32 Frames = O.Id.StartsWith(TEXT("strip:")) ? FMath::Max(P.H / FMath::Max(P.W, 1), 1) : 1; const double This = Frames > 1 ? (int32)O.U % Frames : 0; auto Row = [&](double Y) { return Frames > 1 ? (This + FMath::Clamp(Y, 0.004, 0.996)) / Frames : Y; }; Use(P.T); // the frames of a strip lie one below the other
-		const FRect Uv = { O.QU0, Row(O.QV0), O.QU2, Row(O.QV2) }; if (InPicture(Uv) && InPicture({ O.QU1, Row(O.QV1), O.QU3, Row(O.QV3) })) { Vert(O.QX0, O.QY0, O.QU0, Row(O.QV0), C); Vert(O.QX1, O.QY1, O.QU1, Row(O.QV1), C); Vert(O.QX2, O.QY2, O.QU2, Row(O.QV2), C); Vert(O.QX3, O.QY3, O.QU3, Row(O.QV3), C); return Close(); }
-		FRect To = { O.QX0, O.QY0, O.QX2, O.QY2 }, Of = Uv; if (Of.X1 < Of.X0) { Swap(Of.X0, Of.X1); Swap(To.X0, To.X1); } if (Of.Y1 < Of.Y0) { Swap(Of.Y0, Of.Y1); Swap(To.Y0, To.Y1); } if (!Of.Empty()) EachTile(To, Of, [&](const FRect& Place, const FRect& Cell) { Four(Place, Cell, C, C); }); // it repeats: such ones stand upright
-	}
-	void Sky(FColor C) // the turning picture behind the title
-	{
-		if (GMCPanorama) for (int32 Face = 0; Face < 6; ++Face) if (UTexture2D* T = MCGuiSheet::File(FString::Printf(TEXT("textures/gui/title/background/panorama_%d.png"), Face)).T) { Flush(); Cur = T; for (const FMCPanoVert& Q : GMCPanorama->Verts) if (Q.Face == Face) { Vert(Q.X, Q.Y, Q.U, Q.V, C); I.Add((SlateIndex)I.Num()); if (I.Num() >= 60000) { Flush(); Cur = T; } } } Flush();
+		const TStaticArray<FMCGuiCorner, 4>& At4 = *O.Corners; const FRect Uv = { At4[0].Uv.X, Row(At4[0].Uv.Y), At4[2].Uv.X, Row(At4[2].Uv.Y) }; if (InPicture(Uv) && InPicture({ At4[1].Uv.X, Row(At4[1].Uv.Y), At4[3].Uv.X, Row(At4[3].Uv.Y) })) { for (const FMCGuiCorner& One : At4) Vert(One.At.X, One.At.Y, One.Uv.X, Row(One.Uv.Y), C); return Close(); }
+		FRect To = { At4[0].At.X, At4[0].At.Y, At4[2].At.X, At4[2].At.Y }, Of = Uv; if (Of.X1 < Of.X0) { Swap(Of.X0, Of.X1); Swap(To.X0, To.X1); } if (Of.Y1 < Of.Y0) { Swap(Of.Y0, Of.Y1); Swap(To.Y0, To.Y1); } if (!Of.Empty()) EachTile(To, Of, [&](const FRect& Place, const FRect& Cell) { Four(Place, Cell, C, C); }); // it repeats: such ones stand upright
 	}
 	void Blur(const FMCGuiOp& O) { Flush(); const float Sigma = FMath::Sqrt((FMath::Square(2 * (float)O.U + 1) - 1) / 4); const FVector2f Size((float)(O.W * SX * K), (float)(O.H * SY * K)); FSlateDrawElement::MakePostProcessBlur(Out, ++Layer, FPaintGeometry(FVector2f((float)(OX * K), (float)(OY * K)), Size, 1), FVector4f((float)FMath::Clamp(FMath::RoundToInt(Sigma * 3) | 1, 3, 255), Sigma, FMath::RoundToFloat(Size.X), FMath::RoundToFloat(Size.Y)), 0); }
 
 	void Do(const FMCGuiOp& O)
 	{
-		OX = O.OX; OY = O.OY; SX = O.Scale; SY = O.ScaleY != 0 ? O.ScaleY : O.Scale; bClip = O.bClip; Clip = { (O.CX0 - OX) / SX, (O.CY0 - OY) / SY, (O.CX1 - OX) / SX, (O.CY1 - OY) / SY }; const FColor C = Rgba(O.Color); const FRect To = FRect::At(O.X, O.Y, O.W, O.H); using E = FMCGuiOp::EKind;
+		OX = O.OX; OY = O.OY; SX = O.Scale; SY = O.ScaleY != 0 ? O.ScaleY : O.Scale; bClip = O.bClip; Clip = { (O.Clip.X0 - OX) / SX, (O.Clip.Y0 - OY) / SY, (O.Clip.X1 - OX) / SX, (O.Clip.Y1 - OY) / SY }; const FColor C = Rgba(O.Color); const FRect To = FRect::At(O.X, O.Y, O.W, O.H); using E = FMCGuiOp::EKind;
 		switch (O.Kind)
 		{
-		case E::Panorama: return Sky(C); case E::Blur: return Blur(O); case E::Fill: return White(To, C, O.bGradient ? Rgba(O.Color2) : C); case E::Text: return Text(O); case E::Item: return Item(O); case E::Texture: return Texture(O); case E::Quad: return Corners(O);
+		case E::Panorama: return Shaded(MCPanorama_Material(), To, FRect{ 0, 0, 1, 1 }, C); case E::Blur: return Blur(O); case E::Fill: return White(To, C, O.bGradient ? Rgba(O.Color2) : C); case E::Text: return Text(O); case E::Item: return Item(O); case E::Texture: return Texture(O); case E::Quad: return Corners(O);
 		case E::Sprite: case E::SpriteRegion:
 			const FMCSprite* S = MCGuiSheet::Find(O.Id); if (!S) { static TSet<FString> Told; bool bHad; Told.Add(O.Id, &bHad); if (!bHad) UE_LOG(LogMCUnreal, Warning, TEXT("GUI: no sprite '%s'"), *O.Id); return; }
 			const FRect Uv = O.Kind == E::Sprite ? Whole : FRect{ O.U / O.TexW, O.V / O.TexH, (O.U + O.UW) / O.TexW, (O.V + O.VH) / O.TexH }; if (O.Id.StartsWith(TEXT("hud/crosshair"))) return Blend(MCGuiSheet::Linear(O.Id), EBlend::Invert, To, Uv, FLinearColor::White);
@@ -266,7 +262,7 @@ void MCItemTrim_Draw(FMCGuiList& L, int32 ItemId, const FString& Metal, double X
 {
 	FString Name = MCItemModels::NameOf(ItemId), Stuff, Piece; if (Metal.IsEmpty() || !Name.Split(TEXT("_"), &Stuff, &Piece) || (Piece != TEXT("helmet") && Piece != TEXT("chestplate") && Piece != TEXT("leggings") && Piece != TEXT("boots"))) return; if (Stuff == TEXT("golden")) Stuff = TEXT("gold");
 	const FString Id = Piece + TEXT("_trim_") + Metal + (Stuff == Metal ? TEXT("_darker") : TEXT("")); static TSet<FString> Known, Made; static int32 Packs = -1; if (Packs != MCPacks_Version()) { Packs = MCPacks_Version(); Known.Reset(); Made.Reset(); } const FString Pic = TEXT("mctrims_") + Id; bool bKnown; Known.Add(Id, &bKnown); // metal on the same metal is darker
-	if (!bKnown) { FMCGPackTexture P; TArray<uint8> Png; if (const FMCGPackTexture* Of = MCGMCPackTextureFind(TEXT("textures/entity/trims/items/") + Id + TEXT(".png"))) P = *Of; else if (FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/mob/trims/items") / Id + TEXT(".png")), FILEREAD_Silent)) MCDecodePngToBGRA(Png, P.W, P.H, P.BGRA); if (P.W > 0) { MCGui_SetPicture(Pic, P.W, P.H, TArray<FColor>((const FColor*)P.BGRA.GetData(), P.W * P.H)); Made.Add(Id); } }
+	if (!bKnown) { FMCPackTexture P; TArray<uint8> Png; if (const FMCPackTexture* Of = MCPack_Texture(TEXT("textures/entity/trims/items/") + Id + TEXT(".png"))) P = *Of; else if (FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/mob/trims/items") / Id + TEXT(".png")), FILEREAD_Silent)) MCDecodePngToBGRA(Png, P.W, P.H, P.BGRA); if (P.W > 0) { MCGui_SetPicture(Pic, P.W, P.H, TArray<FColor>((const FColor*)P.BGRA.GetData(), P.W * P.H)); Made.Add(Id); } }
 	if (Made.Contains(Id)) L.Texture(Pic, X, Y, 0, 0, 16, 16, 16, 16);
 }
 

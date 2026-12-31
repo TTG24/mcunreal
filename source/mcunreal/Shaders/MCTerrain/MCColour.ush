@@ -1,0 +1,119 @@
+// MCColour.ush: how light, air, pixels and sky make the colour of a thing. Used by all materials without lamps of their own (Render/MCGraph.h), by Performance Mode (MCPlain.usf) and, for the pixels, by the realistic look.
+// Colours are those of the screen (bytes / 255). D: from the eye, in blocks, Y up.
+//
+// Env, a table that is filled anew every picture (Render/MCEnvTexture.cpp): 16 x 16 colours of light, below them one row of numbers
+//   0 colour of the air, kind of sky (0 none, 1 day and night, 2 the end)     1 haze of the place: factor, start; end of the world: factor, start
+//   2 one through the reach of the sky's haze, of the clouds'; dark below the horizon, far land turns into sky
+//   3 colour of the sky, how clear it is      4 glow of the morning and evening, its strength      5 the sun: cosine, sine; the moon: cosine, sine
+//   6 phase of the moon, between which heights (degrees) it gets dark, light of the stars      7 flash of the end: cosine, sine of its height; cosine, sine of its way
+//   8 colour of the clouds, opacity     9 their underside above the eye, the eye among them, kind (0 off, 1 flat, 2 thick)     10 how far they reach, strength of the flash
+// and from row 20 on the pattern of the clouds, one bit a cell, sixteen in each number.
+#pragma once
+
+#define MCEnvRow(I) Env.Load(int3(I, 16, 0))
+
+// ---- light ----
+
+// L: light of lamps and of the sky, 0 to 240 each. Over 300: the thing shines by itself
+float3 MCLightOf(Texture2D Env, float2 L)
+{
+	if (L.x > 300.0) return 1.0;
+	const float2 At = clamp(L / 15.9375, 0.0, 15.0), Up = frac(At); const int2 Low = int2(At); float3 Sum = 0;
+	for (int i = 0; i < 4; ++i) { const int2 K = int2(i & 1, i >> 1); const float2 Part = lerp(1.0 - Up, Up, float2(K)); Sum += Env.Load(int3(min(Low + K, 15), 0)).rgb * (Part.x * Part.y); }
+	return Sum;
+}
+// What the alpha of a corner says about a thing that is not see-through: under a tenth how white it flashes, above it how red it is from a blow
+float3 MCFlash(float3 C, float A) { return A < 0.1 ? 1.0 + (C - 1.0) * (1.0 - A * 12.75) : lerp(float3(1, 0, 0), C, A); }
+float4 MCScreen(float3 C, float A) { return float4(pow(max(C, 0.0), 2.2), A); } // the display curve of the project takes this back
+
+// ---- air ----
+
+float2 MCHaze(Texture2D Env, float3 D) { const float4 K = MCEnvRow(1); return saturate((float2(length(D), max(length(D.xz), abs(D.y))) - K.yw) * K.xz); } // of the place, of the end of the world
+float3 MCThroughAir(Texture2D Env, float3 C, float3 D, float Shown) { const float2 H = MCHaze(Env, D); return lerp(MCEnvRow(0).rgb, C, (1.0 - max(H.x, H.y)) * Shown); } // Shown: a new chunk comes out of the air
+
+// ---- pixels ----
+
+float4 MCPixel(Texture2D T, float2 UV) { uint W, H; T.GetDimensions(W, H); const float2 Size = float2(W, H); return T.Load(int3(min(int2(UV * Size), int2(Size) - 1), 0)); }
+
+#if PIXELSHADER
+// Sharp pixels that do not flicker: the place stays in the middle of a texel until the edge to the next one is less than a pixel of the screen away, and goes over in just that one
+float4 MCAtlasSample(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 Dx, float2 Dy)
+{
+	const float2 At = UV * Size, Edge = round(At), Wide = max(sqrt(Dx * Dx + Dy * Dy) * Size, 1e-6); return T.SampleGrad(S, (Edge + clamp((At - Edge) / Wide, -0.5, 0.5)) / Size, Dx, Dy);
+}
+// A plant or a rail exactly from its edge: one pixel covers the whole picture, the small sizes say "half full", and a thin line stood there, above and below the plant too. Then the one texel under the pixel decides (wish of the user, 2026-12-28)
+float MCEdgeOn(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 Dx, float2 Dy, float A)
+{
+	const float2 L = float2(length(Dx * Size), length(Dy * Size)); const float Long = max(L.x, L.y); [branch] if (Long < 3.0 || Long < min(L.x, L.y) * 6.0) return A; return min(A, T.SampleLevel(S, (floor(UV * Size) + 0.5) / Size, 0).a);
+}
+// The option for pictures seen at a slant: Kind 0 nothing, 1 the mean of four places round the pixel once a pixel holds more than a texel, 2 and more: that many places along the long side of the pixel
+float4 MCAtlasFilter(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 Dx, float2 Dy, float Kind)
+{
+	const float2 L = float2(length(Dx * Size), length(Dy * Size)); const float Long = max(L.x, L.y), Short = min(L.x, L.y); float4 C = 0;
+	[branch] if (Kind > 1.5 && Long > 1.0)
+	{
+		const float Each = max(max(Short, Long / Kind), 1.0), N = min(ceil(Long / Each), Kind); const float2 Way = (L.x > L.y ? Dx : Dy) / N, From = UV - Way * (N * 0.5 - 0.5);
+		for (float i = 0; i < N; i += 1.0) C += T.SampleLevel(S, From + Way * i, log2(Each)); return C / N;
+	}
+	const float2 Wide = sqrt(Dx * Dx + Dy * Dy) * Size; const float Soft = Kind > 0.5 && Kind < 1.5 ? smoothstep(1.0, 2.0, max(Wide.x, Wide.y)) : 0.0;
+	[branch] if (Soft > 0.0) { const float Lod = 0.5 * log2(max(L.x * L.y, 1.0)); float2 Turn = float2(0.125, 0.375); for (int i = 0; i < 4; ++i) { C += T.SampleLevel(S, UV + Turn / Size, Lod) * 0.25; Turn = float2(-Turn.y, Turn.x); } }
+	[branch] if (Soft < 1.0) C = lerp(MCAtlasSample(T, S, UV, Size, Dx, Dy), C, Soft); return C;
+}
+float4 MCAtlasLand(Texture2D T, SamplerState S, float2 UV, float Kind, bool bEdges)
+{
+	uint W, H; T.GetDimensions(W, H); const float2 Size = float2(W, H), Dx = ddx(UV), Dy = ddy(UV); float4 C = MCAtlasFilter(T, S, UV, Size, Dx, Dy, Kind); if (bEdges) C.a = MCEdgeOn(T, S, UV, Size, Dx, Dy, C.a); return C;
+}
+#endif
+
+// ---- sky ----
+
+// All pictures of the sky lie on one sheet of 256 x 192; a pack with finer ones makes it larger. From, Side: where one is; At 0 to 1
+float4 MCOnSheet(Texture2D Sheet, int2 From, float Side, float2 At) { uint W, H; Sheet.GetDimensions(W, H); const int K = max((int)(W + 128) / 256, 1); Side *= K; return Sheet.Load(int3(From * K + int2(clamp(At * Side, 0.0, Side - 1.0)), 0)); }
+// A square picture in the sky with the middle at Up: where D goes through it, -1 to 1. Half: half of its side at a distance of one
+bool MCInSquare(float3 D, float3 Right, float3 Up, float3 Down, float Half, out float2 At) { const float Far = dot(D, Up); At = float2(dot(D, Right), dot(D, Down)) / (max(Far, 1e-5) * Half); return Far > 0 && all(abs(At) <= 1.0); }
+// Length of V where the corners of a shape with N sides are at one, the first of them on the axis of X
+float MCRound(float2 V, float N) { const float Part = 6.28318531 / N, A = atan2(V.y, V.x); return length(V) * cos(A - (floor(A / Part) + 0.5) * Part) / cos(Part * 0.5); }
+
+float3 MCHeaven(Texture2D Env, Texture2D Sheet, float3 D, bool bStar)
+{
+	const float4 Air = MCEnvRow(0); float3 C = Air.rgb; const int Kind = (int)(Air.a + 0.5);
+	[branch] if (Kind == 2) // the end: a room of 16 x 16 tiles on each wall
+	{
+		const float3 A = abs(D), To = sign(D); const float2 At = A.y >= max(A.x, A.z) ? float2(D.x, -D.z * To.y) / A.y : A.z >= A.x ? float2(D.x, D.y * To.z) / A.z : float2(D.y * To.x, D.z) / A.x; C = MCOnSheet(Sheet, 0, 128.0, frac(At * 8.0)).rgb * 0.156862745;
+		const float Bright = MCEnvRow(10).y; [branch] if (Bright > 1e-5) { const float4 R = MCEnvRow(7); const float3 Right = -float3(R.z, 0, R.w), Ahead = float3(R.w, 0, -R.z); float2 P; if (MCInSquare(D, Right, -Ahead * R.x - float3(0, R.y, 0), float3(0, R.x, 0) - Ahead * R.y, 0.6, P)) { const float4 T = MCOnSheet(Sheet, int2(128, 0), 64.0, P * 0.5 + 0.5); C += T.rgb * (T.a * Bright * Bright); } }
+	}
+	else if (Kind == 1)
+	{
+		const float4 Blue = MCEnvRow(3), Sun = MCEnvRow(5), Late = MCEnvRow(6), Limits = MCEnvRow(2);
+		[branch] if (D.y > 0) { const float Out = MCRound(D.xz / D.y, 8.0) / 32.0; if (Out <= 1.0) C = lerp(Blue.rgb, C, saturate((16.0 + Out * 496.25) * Limits.x)); } // a lid of eight sides, 16 blocks up and 512 wide
+		const float4 Glow = MCEnvRow(4); [branch] if (Glow.a > 0.001) // a low cone of sixteen sides on the side of the sun: strongest at its tip, nothing at the rim. Tip and rim meet the way of the eye in one place, so it is worked out directly
+		{
+			const float3 Q = Sun.y < 0 ? float3(-D.z, D.x, -D.y) : float3(D.z, -D.x, -D.y); const float Down = Q.z * 3.0 / Glow.a, Out = MCRound(float2(-Down, Q.x), 16.0) / 1.2, All = Q.y + Down + Out; if (All > 0 && Out <= All) C = lerp(C, Glow.rgb, Glow.a * (1.0 - Out / All));
+		}
+		float2 P; [branch] if (MCInSquare(D, float3(0, 0, 1), float3(-Sun.y, Sun.x, 0), float3(-Sun.x, -Sun.y, 0), 0.3, P)) { const float4 T = MCOnSheet(Sheet, int2(0, 128), 32.0, P * 0.5 + 0.5); C += T.rgb * (T.a * Blue.a); }
+		[branch] if (MCInSquare(D, float3(0, 0, 1), float3(-Sun.w, Sun.z, 0), float3(-Sun.z, -Sun.w, 0), 0.2, P)) { const int Phase = (int)(Late.x + 0.5); const float4 T = MCOnSheet(Sheet, int2(32 + Phase % 7 * 32, 128 + Phase / 7 * 32), 32.0, 0.5 - P * 0.5); C += T.rgb * (T.a * Blue.a); }
+		if (bStar) C += Late.w; C = min(C, 1.0); if (Limits.z > 0.5) C = lerp(C, Air.rgb, smoothstep(0.0, 1.0, (degrees(asin(clamp(D.y, -1.0, 1.0))) - Late.y) / (Late.z - Late.y)));
+	}
+	return C;
+}
+float4 MCCloudTint(Texture2D Env, float Far) { const float4 C = MCEnvRow(8); return float4(C.rgb, C.a * (1.0 - saturate(Far * MCEnvRow(2).y))); }
+// The clouds that lie behind something From blocks away: the way of the eye goes on through their layer from cell to cell until one is full
+float3 MCCloudsBehind(Texture2D Env, float3 C, float3 D, float From)
+{
+	const float4 Are = MCEnvRow(9); [branch] if (Are.w < 0.5 || abs(D.y) < 1e-4) return C;
+	const float2 Flat = float2(abs(D.x) < 1e-6 ? 1e-6 : D.x, abs(D.z) < 1e-6 ? 1e-6 : D.z), Add = 12.0 / abs(Flat); const bool bThick = Are.w > 1.5; const float A = Are.x / D.y, B = (Are.x + (bThick ? 4.0 : 0.02)) / D.y, In = min(A, B), End = min(max(A, B), MCEnvRow(10).x);
+	float T = max(In, From), Shade = !bThick ? 1.0 : T > In + 1e-3 ? 0.8 : D.y > 0.0 ? 0.7 : 1.0; const float2 At = Are.yz + Flat * (T + 1e-3); int2 Cell = int2(floor(At / 12.0)); const int2 Way = int2(sign(Flat)); float2 Next = T + ((Cell + max(Way, 0)) * 12.0 - At) / Flat;
+	for (int n = 0; n < 24 && T < End; ++n)
+	{
+		const uint2 K = uint2(Cell & 255); const uint Word = K.y * 16 + (K.x >> 4); const float4 Four = Env.Load(int3((Word >> 2) & 15, 20 + (Word >> 6), 0)); if ((uint)Four[Word & 3] >> (K.x & 15) & 1) { const float4 Tint = MCCloudTint(Env, T); return lerp(C, saturate(Tint.rgb * Shade), Tint.a); }
+		if (!bThick) break; const bool bX = Next.x < Next.y; if (bX) { T = Next.x; Next.x += Add.x; Cell.x += Way.x; Shade = 0.9; } else { T = Next.y; Next.y += Add.y; Cell.y += Way.y; Shade = 0.8; }
+	}
+	return C;
+}
+// Land, and new chunks, that give way to what is behind them and not to one colour
+float3 MCLandInAir(Texture2D Env, Texture2D Sheet, float3 C, float3 D, float Shown)
+{
+	const float2 H = MCHaze(Env, D); const float3 Air = MCEnvRow(0).rgb; const float Gives = max(smoothstep(0.9, 1.0, H.x), H.y); float3 Back = Air;
+	[branch] if ((Gives > 0.0 || Shown < 1.0) && MCEnvRow(2).w > 0.5) { const float Far = length(D); const float3 To = D / Far; Back = MCCloudsBehind(Env, MCHeaven(Env, Sheet, To, false), To, Far); }
+	return lerp(Back, lerp(C, lerp(Air, Back, Gives), max(H.x, H.y)), Shown);
+}

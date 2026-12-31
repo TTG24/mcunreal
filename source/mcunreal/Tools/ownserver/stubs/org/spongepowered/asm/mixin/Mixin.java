@@ -1,0 +1,1 @@
+package org.spongepowered.asm.mixin; /** Only to compile against: the real one comes with the mod loader. */ @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS) public @interface Mixin { Class<?>[] value() default {}; String[] targets() default {}; int priority() default 1000; boolean remap() default true; }

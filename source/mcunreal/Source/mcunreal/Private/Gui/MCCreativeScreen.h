@@ -10,7 +10,7 @@ struct FMCCreativeScreen
 	using FSlot = FMCHudState::FSlot;
 	enum ETab : uint8 { BUILDING_BLOCKS, COLORED_BLOCKS, NATURAL_BLOCKS, FUNCTIONAL_BLOCKS, REDSTONE_BLOCKS, HOTBAR, SEARCH, TOOLS_AND_UTILITIES, COMBAT, FOOD_AND_DRINKS, INGREDIENTS, SPAWN_EGGS, OP_BLOCKS, INVENTORY_TAB, NUM_TABS };
 	enum EKey : uint8 { EK_CHAT, EK_DIGIT_1, EK_DIGIT_9 = EK_DIGIT_1 + 8, EK_OFFHAND, EK_UP, EK_DOWN, EK_PICK, EK_DROP };
-	enum EClickKind : uint8 { CK_NONE, CK_TAB, CK_SCROLLER, CK_CREATIVE_SLOT, CK_INV_SLOT, CK_DESTROY_SLOT, CK_OUTSIDE };
+	enum EClickKind : uint8 { CK_NONE, CK_TAB, CK_SCROLLER, CK_CREATIVE_SLOT, CK_INV_SLOT, CK_DESTROY_SLOT, CK_OUTSIDE, CK_PAGE };
 	enum EClickInput : uint8 { CI_SWAP, CI_PICKUP, CI_QUICK_MOVE, CI_THROW, CI_CLONE, CI_PICKUP_ALL, CI_SPREAD };
 	static constexpr int32 Wide = 195, High = 136, GridW = 9, GridH = 5, Grid = GridW * GridH, Outside = -999, Offhand = 40; // Offhand: its number for a swap
 	struct FHit { EClickKind Kind = CK_NONE; int32 Tab = -1, Slot = -1; bool IsSlot() const { return Kind == CK_CREATIVE_SLOT || Kind == CK_INV_SLOT || Kind == CK_DESTROY_SLOT; } };
@@ -19,7 +19,8 @@ struct FMCCreativeScreen
 	TArray<FCall> Calls;                                                         // what the clicks since the last run mean
 
 	bool bOpTab = false, bScrolling = false, bIgnoreTextInput = false, bKeyboardFocus = false, bHasClickedOutside = false, bQuickCrafting = false, bDoubleClick = false, bSkipNextRelease = false; // bIgnoreTextInput: the key did something else already
-	int32 Tab = BUILDING_BLOCKS, FocusedCreativeSlot = -1, LastClickSlot = -1, QuickCraftType = 0, QuickCraftButton = 0, LastQuickMovedItem = -1; float ScrollOffs = 0; TArray<int32> QuickCraftSlots; // QuickCraft: dragging over places; type 0 shares, 1 one each, 2 a full stack each
+	int32 Page = 0; // the tabs of mods stand on more pages
+	int32 Tab = BUILDING_BLOCKS, FocusedCreativeSlot = -1, LastClickSlot = -1, QuickCraftType = 0, QuickCraftButton = 0, LastQuickMovedItem = -1; float ScrollOffs = 0; TArray<int32> QuickCraftSlots; // dragging over places; type 0 shares, 1 one each, 2 a full stack each
 	FMCEditBox Search; TFunction<const TArray<FSlot>&(int32 Tab)> Items; TArray<FSlot> HotbarMenuItems;
 
 	bool CapturesInput() const { return Tab == SEARCH && Search.bFocused; }

@@ -111,7 +111,7 @@ void MCAccount_FetchKeys(TFunction<void(const FMCAccountKeys&)> Done)
 	});
 }
 
-static TArray<TArray<uint8>> GServiceKeys[2]; // profilePropertyKeys, playerCertificateKeys
+static TArray<TArray<uint8>> GServiceKeys[2];
 bool MCAccount_HasServiceKeys() { return GServiceKeys[1].Num() > 0; }
 void MCAccount_FetchServiceKeys(TFunction<void()> Done)
 {

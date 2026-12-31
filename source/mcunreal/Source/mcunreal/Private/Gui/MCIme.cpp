@@ -21,7 +21,7 @@
 #include "InputCoreTypes.h" // FInputKeyManager
 #include "Widgets/SWindow.h"
 #if PLATFORM_WINDOWS
-#include "Windows/WindowsHWrapper.h" // undefines CopyFile, DrawText and the like again: the files after this one share the unity file
+#include "Windows/WindowsHWrapper.h" // undefines CopyFile, the files after this one share the unity file
 #endif
 
 #if PLATFORM_WINDOWS
@@ -188,10 +188,10 @@ void MCIme_Overlay(FMCGuiList& Out, const FMCGuiList& For, int32 GuiW, int32 Gui
 {
 	(void)For; if (!GMCImeList || GMCImeFrame != GFrameCounter) return; GMCImeList = nullptr; // the list painted right after the box was drawn
 	FMCTextRun R; R.Text = GMCIme.Text; R.bUnderlined = true; R.bHasColor = true; R.Color = -16777216; FMCRichText T; T.Add(R); const int32 TW = R.Text.IsEmpty() ? 1 : MCGui_Width(T);
-	int32 Left = (int32)GMCImeX; if (Left + TW > GuiW) Left = GuiW - TW; // IMEPreeditOverlay.extractRenderState
+	int32 Left = (int32)GMCImeX; if (Left + TW > GuiW) Left = GuiW - TW;
 	int32 Bottom = (int32)GMCImeY + GMCImeH + 4 + 9; if (Bottom > GuiH) Bottom = (int32)GMCImeY - 4 - 9; int32 Top = Bottom - 9;
 	const bool bText = !R.Text.IsEmpty(); if (!bText) { Top = (int32)GMCImeY; Bottom = Top + GMCImeH; }
-	if (const TSharedPtr<SWindow> W = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWindow() : nullptr) // setTextInputArea: where the system opens its list
+	if (const TSharedPtr<SWindow> W = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWindow() : nullptr) // where the system opens its list
 	{
 		const FVector2D P = FVector2D(W->GetClientRectInScreen().GetTopLeft()) + FVector2D(Left, Top) * WindowPerGui, S = FVector2D(TW, Bottom - Top) * WindowPerGui;
 		if (!P.Equals(GMCImePos, 0.5) || !S.Equals(GMCImeSize, 0.5)) { GMCImePos = P; GMCImeSize = S; if (GMCImeNote) GMCImeNote->NotifyLayoutChanged(ITextInputMethodChangeNotifier::ELayoutChangeType::Changed); }

@@ -1,5 +1,5 @@
 #include "Render/MCGlint.h"
-#include "Player/MCOptions.h" // GMCOptions.Get("glintSpeed") (MCOptions.cpp:50)
+#include "Player/MCOptions.h" // (MCOptions.cpp:50)
 
 void MCGlint_Offsets(int64 NowMs, FMCGlintState& Out)
 {

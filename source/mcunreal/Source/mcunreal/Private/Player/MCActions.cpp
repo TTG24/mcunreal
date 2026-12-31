@@ -35,7 +35,7 @@ static bool Pressed(const FSticky& S, bool bRaw, bool& bWas) { if (!Sticks(S)) {
 void MCPickBlockOrEntity(AMCUnrealPlayerController* Player)
 {
 	UMCConnection* C = Player ? Player->Connection : nullptr; if (!C || !C->IsInPlay()) return; const FMCAim A = FMCDoer(*Player).Aim(); if (A.Eid < 0 && !A.Block.bHit) return; FMCWriter W; const FIntVector B = A.Cell(); if (A.Eid >= 0) W.WriteVarInt(A.Eid); else W.WriteLong((int64)(B.X & 0x3FFFFFF) << 38 | (int64)(B.Z & 0x3FFFFFF) << 12 | (B.Y & 0xFFF));
-	W.WriteByte(Player->IsInputKeyDown(EKeys::LeftControl) || Player->IsInputKeyDown(EKeys::RightControl) ? 1 : 0); C->SendPlayPacket(A.Eid >= 0 ? MC264::PLAY_SB_PICK_ITEM_FROM_ENTITY : MC264::PLAY_SB_PICK_ITEM_FROM_BLOCK, W.Data); // with Ctrl also what it holds
+	W.WriteByte(Player->IsInputKeyDown(EKeys::LeftControl) || Player->IsInputKeyDown(EKeys::RightControl) ? 1 : 0); C->SendPlayPacket(A.Eid >= 0 ? MCWire::Out::PickEntity : MCWire::Out::PickBlock, W.Data); // with Ctrl also what it holds
 }
 void MCAct_StopDigging(AMCUnrealPlayerController& Player) { if (Player.Connection) FMCDoer(Player).StopDigging(); }
 
@@ -51,7 +51,7 @@ static bool Hit(FMCDoer& D) // true: what was there is gone, nothing goes on
 	const FMCHudState::FSlot& Weapon = MCHandItem(0); const FMCItemUse U = FMCItemUse::OfSlot(Weapon); if (U.MinCharge > 0 && GMCHand.AttackTicker * U.AttackSpeed / 20 < U.MinCharge) return false; auto Swing = [&U] { GMCHand.Swing(0, U.AttackSwing, U.AttackTicks); };
 	if (U.Flags & FMCItemUse::Piercing) { D.Tell(7); GMCHand.AttackTicker = 0; Swing(); if (const FString& Sound = MCStackParts_Of(Weapon.Ext.Patch).PierceSound; !Sound.IsEmpty()) MCSoundManager::PlayPlayer(Sound); return true; }
 	const FMCAim A = D.Aim(); bool bGone = false;
-	if (A.Eid >= 0) { if (MCStack_Reaches(Weapon, FVector::Dist(D.Eye, A.Point), D.C.JoinGameGameType == MC264::GT_CREATIVE)) { D.C.SendAttack(A.Eid); GMCHand.AttackTicker = 0; if (D.bFree) D.Act.DestroyDelay = 5; UE_LOG(LogMCUnreal, Verbose, TEXT("ATTACK eid=%d type=%s"), A.Eid, *A.Type); } }
+	if (A.Eid >= 0) { if (MCStack_Reaches(Weapon, FVector::Dist(D.Eye, A.Point), D.C.JoinGameGameType == MCWire::Creative)) { D.C.SendAttack(A.Eid); GMCHand.AttackTicker = 0; if (D.bFree) D.Act.DestroyDelay = 5; UE_LOG(LogMCUnreal, Verbose, TEXT("ATTACK eid=%d type=%s"), A.Eid, *A.Type); } }
 	else if (A.Block.bHit) { D.Strike(A.Block); bGone = !D.At(A.Cell()); } else { if (!D.bFree) D.Act.MissTime = 10; GMCHand.ResetAttackStrength(); } Swing(); D.C.SendPunch(); return bGone;
 }
 static void Launch(AMCUnrealPlayerController& P) // a trident let go in water or rain takes the player with it

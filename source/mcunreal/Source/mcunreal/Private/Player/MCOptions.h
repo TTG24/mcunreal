@@ -10,7 +10,7 @@ struct FMCOption
 	FString Key, Caption, Says; EType Type = Bool; double Value = 0, Default = 0, Min = 0, Max = 1; TArray<FString> EnumKeys; // Says: how a value is written on a button; EnumKeys: how it is written in the file
 	FString Text(double V) const;
 };
-struct FMCKeyMapping { FString Name, Category, DefaultKey, Key; };
+struct FMCKeyMapping { FString Name, Category, DefaultKey, Key, Title; }; // Title: only for keys of mods, their names as they are written
 struct FMCOptions
 {
 	TArray<FMCOption> List; TArray<FMCKeyMapping> Keys; TMap<FString, FString> Strings; // Strings: the settings that are words

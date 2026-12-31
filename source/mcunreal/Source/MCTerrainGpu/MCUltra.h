@@ -1,5 +1,5 @@
 // MCUltra.h: ULTRA FABULOUS: ray traced light on top of the realistic look (MCLit.h). Its own acceleration structures of the terrain, traced with inline ray tracing (DXR 1.1) in compute passes of its own; the engine's
-// ray tracing (r.RayTracing) stays off, so nothing here costs or changes anything while mc.ultra is 0. Shaders: Shaders/MCTerrain/MCUltra.ush (materials) and MCUltraRT.usf (rays).
+// ray tracing stays off, so nothing here costs or changes anything while mc.ultra is 0. Shaders: Shaders/MCTerrain/MCUltra.ush (materials) and MCUltraRT.usf (rays).
 #pragma once
 #include "CoreMinimal.h"
 #include "MCLit.h"

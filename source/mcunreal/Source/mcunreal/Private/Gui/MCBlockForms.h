@@ -22,7 +22,8 @@ protected:
 	virtual void Parts(TArray<FMCFormPart>& Out) = 0; virtual void Do(int32 Id, int32 By) = 0; virtual void Words(FMCGuiList& L, int32 Mid, int32 Mx, int32 My) = 0; virtual void Edited() {} virtual void Enter() {} virtual void Slid() {} virtual bool FirstKey(const FKey& K, bool bShift) { return false; } virtual bool FirstClick(double Mx, double My) { return false; } virtual bool Roll(double Mx, double My, double Delta) { return false; } // Enter: that key in a box
 	void Send(int32 Packet, const FMCWriter& W) { if (Sends) Sends(Packet, W.Data); } void Leave(TArray<FMCFormPart>& Out, bool bCan = true, int32 Y = 210) const; static FString Say(const TCHAR* Key); static FString OnOff(bool b) { return Say(b ? TEXT("options.on") : TEXT("options.off")); } static void Label(FMCGuiList& L, const TCHAR* Key, int32 X, int32 Y);
 private:
-	FMCKeyHighlight KeyFocus; TArray<FMCFormPart> Now; TArray<FMCFormPart>& Lay(); FMCFormPart* Part(int32 Id) { return Now.FindByPredicate([Id](const FMCFormPart& P) { return P.Id == Id; }); }
+	struct { bool bOn = false; double X = 0, Y = 0; void Key(double Mx, double My) { bOn = true; X = Mx; Y = My; } void Mouse(double Mx, double My) { bOn = bOn && FMath::Abs(Mx - X) + FMath::Abs(My - Y) <= 3; } } KeyFocus; // keys were used last: until the mouse has really moved
+	 TArray<FMCFormPart> Now; TArray<FMCFormPart>& Lay(); FMCFormPart* Part(int32 Id) { return Now.FindByPredicate([Id](const FMCFormPart& P) { return P.Id == Id; }); }
 };
 
 TSharedRef<FMCBlockForm> MCForm_Structure(const FNbtTag& Nbt, const FIntVector& At); TSharedRef<FMCBlockForm> MCForm_Jigsaw(const FNbtTag& Nbt, const FIntVector& At, bool bUpright); TSharedRef<FMCBlockForm> MCForm_Test(const FNbtTag& Nbt, const FIntVector& At); TSharedRef<FMCBlockForm> MCForm_TestInstance(const FNbtTag& Nbt, const FIntVector& At);

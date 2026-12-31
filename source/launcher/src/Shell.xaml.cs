@@ -296,11 +296,11 @@ partial class Shell : UserControl
         _ = Do(async stop =>
         {
             Busy("Checking your account"); StatusSay(""); // before every start, not only when the launcher opens
-            if (await Account.Resume(stop) is not { Over: false } sure) { who = who == null ? null : who with { RunOut = true }; Ready(""); if (who == null) SignedOut(); else Play(); return; } ShowWho(sure); Busy("Starting the game"); bool closes = set.While == "close" && !Paths.DryRun; playing = true; Verify.IsEnabled = Leave.IsEnabled = false;
+            if (await Account.Resume(stop) is not { Over: false } sure) { who = who == null ? null : who with { RunOut = true }; Ready(""); if (who == null) SignedOut(); else Play(); return; } ShowWho(sure); if (set.Mods != "none") { StatusSay("", "Stop", () => { work.Cancel(); Ready(""); }); void Tell(Step t) => Dispatcher.BeginInvoke(() => { if (!stop.IsCancellationRequested && !playing) Busy(t.Words, t.Part); }); await Task.Run(() => Mods.Ensure(set.Mods, Tell, stop, set), stop); StatusSay(""); } Busy("Starting the game"); bool closes = set.While == "close" && !Paths.DryRun, later = closes && set.Mods == "fabric"; /* a Fabric server may want the game to start once more: somebody has to be there for it */ playing = true; Verify.IsEnabled = Leave.IsEnabled = false;
             try
             {
-                var end = await Game.Play(set, who, note => { Run(false, false); Busy("The game is running", 0); StatusSay(note ?? ""); if (closes) Close?.Invoke(); else if (set.While == "hide") Minimize?.Invoke(); });
-                playing = false; Restore?.Invoke(); Ready(""); if (!end.Crashed) StatusSay(end.Note, "Open the log", OpenLog);
+                var end = await Game.Play(set, who, note => { Run(false, false); Busy("The game is running", 0); StatusSay(note ?? ""); if (closes && !later) Close?.Invoke(); else if (later || set.While == "hide") Minimize?.Invoke(); });
+                playing = false; if (later && !end.Crashed) { Close?.Invoke(); return; } Restore?.Invoke(); Ready(""); if (!end.Crashed) StatusSay(end.Note, "Open the log", OpenLog);
                 else Crashed(end);
             }
             finally { playing = false; Verify.IsEnabled = Leave.IsEnabled = true; Restore?.Invoke(); }
@@ -334,7 +334,7 @@ partial class Shell : UserControl
     void FillSettings()
     {
         filling = true; Ram.Minimum = Settings.RamMin; Ram.Maximum = Settings.RamMax; RamAuto.IsChecked = set.WorldRam == 0; RamOwn.IsChecked = set.WorldRam != 0; Ram.Value = set.WorldRam == 0 ? Math.Clamp(Settings.RamTotal / 8, Settings.RamMin, 6) : set.WorldRam;
-        WhileHide.IsChecked = set.While == "hide"; WhileStay.IsChecked = set.While == "stay"; WhileClose.IsChecked = set.While == "close"; HelpGuide.IsChecked = set.Help == "guide"; HelpHints.IsChecked = set.Help == "hints"; HelpOff.IsChecked = set.Help == "off"; filling = false; Texts(); ShowGraphics();
+        WhileHide.IsChecked = set.While == "hide"; WhileStay.IsChecked = set.While == "stay"; WhileClose.IsChecked = set.While == "close"; HelpGuide.IsChecked = set.Help == "guide"; HelpHints.IsChecked = set.Help == "hints"; HelpOff.IsChecked = set.Help == "off"; filling = false; Texts(); ShowGraphics(); ShowMods();
     }
     void Texts()
     {
@@ -352,12 +352,19 @@ partial class Shell : UserControl
         ApiNote.Text = playing ? "Close the game to change this." : now == "performance" ? "The most FPS. Only the basics are drawn, without Fabulous and Ultra." : now == "vulkan" ? "Try it when DirectX 12 makes trouble." : "The right one for most PCs.";
     }
     void OnGraphics(object s, RoutedEventArgs e) { if (filling) return; string to = s == ApiFast ? "performance" : s == ApiVk ? "vulkan" : "dx12"; if (!still && !GameOptions.Choose(to)) { ShowGraphics(); ApiNote.Text = "This could not be saved. Try again."; } else ShowGraphics(to); }
+    void ShowMods()
+    {
+        bool was = filling; filling = true; ModNone.IsChecked = set.Mods == "none"; ModFabric.IsChecked = set.Mods == "fabric"; ModNeo.IsChecked = set.Mods == "neoforge"; ModForge.IsChecked = set.Mods == "forge"; filling = was; ModBox.IsEnabled = !playing; ModBox.Opacity = playing ? 0.5 : 1; int n = still ? 3 : Mods.Count; ModFolder.Visibility = set.Mods == "none" ? Visibility.Collapsed : Visibility.Visible;
+        ModNote.Text = playing ? "Close the game to change this." : set.Mods == "none" ? "Your worlds run without mods." : n == 0 ? $"Put {Mods.Name(set.Mods)} mods for Minecraft {Paths.Version} into the folder." : $"{n} {(n == 1 ? "mod" : "mods")} in the folder. {(set.Mods == "fabric" ? "They work in your own worlds and on Fabric servers that have the same ones. Fabric API comes along." : "They work in your own worlds.")}";
+    }
+    void OnMods(object s, RoutedEventArgs e) { if (filling) return; set.Mods = s == ModFabric ? "fabric" : s == ModNeo ? "neoforge" : s == ModForge ? "forge" : "none"; set.Save(); ShowMods(); }
+    void OnModFolder(object s, RoutedEventArgs e) => Mods.Open();
     void OnRam(object s, RoutedPropertyChangedEventArgs<double> e) { if (!filling) OnSetting(null, null); }
     void OnSize(object s, RoutedEventArgs e) { int i = Array.IndexOf(Settings.Windows, set.Window) + (s == SizeLess ? -1 : 1); set.Window = Settings.Windows[Math.Clamp(i, 0, Settings.Windows.Length - 1)]; set.Save(); Texts(); }
     void OnGear(object s, RoutedEventArgs e)
     {
         bool show = Panel.Visibility != Visibility.Visible; if (!show) { Panel.Visibility = Visibility.Collapsed; if (Window.GetWindow(this)?.IsActive == true) Gear.Focus(); return; }
-        FolderButtons(); ShowGraphics(still ? "dx12" : null); AppPage.Visibility = Account.CodeOnly || playing || Paths.Installed ? Visibility.Collapsed : Visibility.Visible; Leave.Visibility = who == null ? Visibility.Collapsed : Visibility.Visible; Verify.IsEnabled = who != null && !playing && main != null; Panel.Visibility = Visibility.Visible; PanelMove.X = still ? 0 : 392; Animate(PanelMove, TranslateTransform.XProperty, 0, 300); if (Window.GetWindow(this)?.IsActive == true) (RamAuto.IsChecked == true ? RamAuto : RamOwn).Focus();
+        FolderButtons(); ShowGraphics(still ? "dx12" : null); ShowMods(); AppPage.Visibility = Account.CodeOnly || playing || Paths.Installed ? Visibility.Collapsed : Visibility.Visible; Leave.Visibility = who == null ? Visibility.Collapsed : Visibility.Visible; Verify.IsEnabled = who != null && !playing && main != null; Panel.Visibility = Visibility.Visible; PanelMove.X = still ? 0 : 392; Animate(PanelMove, TranslateTransform.XProperty, 0, 300); if (Window.GetWindow(this)?.IsActive == true) (RamAuto.IsChecked == true ? RamAuto : RamOwn).Focus();
     }
     void OnLeave(object s, RoutedEventArgs e) { OnGear(null, null); work?.Cancel(); after = null; Account.SignOut(); SignedOut("Signed out on this computer"); }
     void FolderButtons() { var d = MinecraftFolder.Find(set); Unhook.Visibility = (Paths.Installed ? main != null : MinecraftFolder.Installed(d)) && !playing ? Visibility.Visible : Visibility.Collapsed; Unhook.Content = Paths.Installed ? "Remove MCUnreal" : "Remove from the Minecraft Launcher"; FolderText.Text = d ?? "Not found yet"; FolderText.ToolTip = d; FolderNote.Text = d == null ? "Start the Minecraft Launcher once, then it is there. Or choose the folder yourself." : FolderWords; }

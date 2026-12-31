@@ -58,11 +58,11 @@ void Shulker(const FStand& W) // sits on any side of a block
 {
 	static const FVector2f Side[] = { { 0, 0 }, { 180, 0 }, { 90, 0 }, { 90, 180 }, { 90, -90 }, { 90, 90 } }; const FVector2f A = Side[FMath::Clamp(W.S.attachFace, 0, 5)]; Upright(W, 180); W.P.Translate(0, 0.5, 0); if (A.X) W.P.Deg(XP, A.X); if (A.Y) W.P.Deg(ZP, A.Y); W.P.Translate(0, -0.5, 0);
 }
-void Dragon(const FStand& W) { W.P.Deg(YP, -W.S.getHistoricalPos(7).YRot); W.P.Deg(XP, 10 * (float)(W.S.getHistoricalPos(5).Y - W.S.getHistoricalPos(10).Y)); W.P.Translate(0, 0, 1); }
+void Dragon(const FStand& W) { W.P.Deg(YP, -W.S.Past(7).YRot); W.P.Deg(XP, 10 * (float)(W.S.Past(5).Y - W.S.Past(10).Y)); W.P.Translate(0, 0, 1); }
 
 const TMap<FString, FStance> Stances = { { TEXT("player"), Player }, { TEXT("mannequin"), Player }, { TEXT("squid"), Squid }, { TEXT("glow_squid"), Squid }, { TEXT("armor_stand"), ArmorStand }, { TEXT("cat"), Cat }, { TEXT("drowned"), Drowned }, { TEXT("panda"), Panda }, { TEXT("shulker"), Shulker }, { TEXT("ender_dragon"), Dragon },
 	{ TEXT("cod"), [](const FStand& W) { Fish(W, 1, 1, 0.1, -0.1); } }, { TEXT("tropical_fish"), [](const FStand& W) { Fish(W, 1, 1, 0.2, 0); } }, { TEXT("salmon"), [](const FStand& W) { Fish(W, W.bWet ? 1 : 1.3f, W.bWet ? 1 : 1.7f, 0.2, 0); } }, { TEXT("pufferfish"), [](const FStand& W) { W.P.Translate(0, 0.08 * FMath::Cos(W.S.ageInTicks * 0.05f), 0); Upright(W); } },
-	{ TEXT("fox"), [](const FStand& W) { Upright(W); if (W.S.isPouncing || W.S.isFaceplanted) W.P.Deg(XP, -W.S.xRot); } }, { TEXT("phantom"), [](const FStand& W) { Upright(W); W.P.Deg(XP, W.S.xRot); } }, { TEXT("iron_golem"), [](const FStand& W) { Upright(W); if (W.S.walkAnimationSpeed >= 0.01f) W.P.Deg(ZP, 6.5f * mcm::Mth::triangleWave(W.S.walkAnimationPos + 6, 13)); } } };
+	{ TEXT("fox"), [](const FStand& W) { Upright(W); if (W.S.isPouncing || W.S.isFaceplanted) W.P.Deg(XP, -W.S.xRot); } }, { TEXT("phantom"), [](const FStand& W) { Upright(W); W.P.Deg(XP, W.S.xRot); } }, { TEXT("iron_golem"), [](const FStand& W) { Upright(W); if (W.S.walkAnimationSpeed >= 0.01f) W.P.Deg(ZP, 6.5f * mcm::ZigZag(W.S.walkAnimationPos + 6, 13)); } } };
 
 // ---- how large ----
 void Blob(const FStand& W, bool bSquashes) { const float Flat = 1 + (bSquashes ? W.S.squish / (W.S.size * 0.5f + 1) : 0); W.P.Scale(W.S.size / Flat, W.S.size * Flat, W.S.size / Flat); } // flatter and wider, or higher and thinner

@@ -6,11 +6,16 @@
 #include "Player/MCOptions.h"
 #include "Player/MCPhysics.h"
 #include "Render/MCLook.h"
-#include "World/MCEnvironment.h"
-#include "World/MCWorldManager.h"
-#include "Gui/MCHud.h"
+#include "World/MCEnvironment.h"
+
+#include "World/MCWorldManager.h"
+
+#include "Gui/MCHud.h"
+
 #include "MCUltra.h"
+#include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/CommandLine.h"
 
 namespace
 {
@@ -25,7 +30,8 @@ namespace
 static TAutoConsoleVariable<float> CVarAt(TEXT("mc.enter.at"), -1.0f, TEXT("for pictures: holds the arrival at this part of its way, 0..1; under 0: off"));
 static TAutoConsoleVariable<int32> CVarKind(TEXT("mc.enter.kind"), 0, TEXT("for pictures, with mc.enter.at: 0 world, 1 Nether, 2 End, 3 back from the Nether, 4 back from the End"));
 
-static float Packed(bool bAbove); static void Hour(float Dt);
+static float Packed(bool bAbove); static void Hour(float Dt);
+
 void MCEnter_Loading(int32 Reason, bool bDied, const FString& From, const FString& To)
 {
 	if (!Wanted()) { E = FEnter(); return; } const bool bN = To.Contains(TEXT("the_nether")), bE = To.Contains(TEXT("the_end")); const float Was = E.Clock; E = FEnter(); E.Clock = Was;
@@ -55,13 +61,20 @@ void MCEnter_Tick(float Dt, bool bHurry)
 	if (E.Phase == Loading) { E.Alone = GMCGameScreens.Kind == FMCGameScreens::EKind::LevelLoading ? 0.0f : E.Alone + Dt; if (E.Alone > 0.7f) { E = FEnter(); F.Enter[0] = F.Enter[1] = FVector4f(0, 0, 0, 0); return; } } // the screen went another way: never stay in between
 	if (E.Phase == Gone) return; // MCEnter_Out moves it
 	if (E.Phase == Leaving) { E.bHurry |= bHurry && E.T < E.Len * 0.85f; const float Go = E.bHurry ? 5.0f : E.bFall ? 1.6f : 1.4f; E.Rate = FMath::Lerp(E.Rate, Go, 1.0f - FMath::Exp(-Dt * 4.0f)); E.T = FMath::Max(0.0f, E.T - Dt * E.Rate); }
-	if (E.Phase == Arriving && E.bWait) // the fall begins when the land is there: chunks that came in on the way made it stutter
-	{
-		static double Next = 0.0; static bool bThere = false; const double Now = FPlatformTime::Seconds(); E.Waited += Dt; if (Now >= Next) { Next = Now + 0.2; const UMCConnection* C = GMCGameScreens.Conn; const UWorld* W = C ? C->GetWorld() : nullptr; const UMCWorldManager* M = W ? W->GetSubsystem<UMCWorldManager>() : nullptr; bThere = M && M->LandReady(12) > 0.985f && MCUltra_Stats().Waiting < 60; }
-		if ((bThere && E.Waited > 0.8f) || E.Waited > 8.0f || GMCHud.HurtTime > 0 || (bHurry && E.Waited > 0.8f)) { UE_LOG(LogTemp, Log, TEXT("ENTER: land %s after %.1f s"), bThere ? TEXT("there") : TEXT("not all there"), E.Waited); E.bWait = false; bThere = false; E.Rate = 0.1f; }
-		else { E.T = 0.0f; E.Since = 0.0f; E.Rate = 0.0f; bHurry = false; }
-	}
-	if (E.Phase == Arriving && GMCHud.HurtTime > 0) E.bHurry = true;
+	if (E.Phase == Arriving && E.bWait) // the fall begins when the land is there: chunks that came in on the way made it stutter
+
+	{
+
+		static double Next = 0.0; static bool bThere = false; const double Now = FPlatformTime::Seconds(); E.Waited += Dt; if (Now >= Next) { Next = Now + 0.2; const UMCConnection* C = GMCGameScreens.Conn; const UWorld* W = C ? C->GetWorld() : nullptr; const UMCWorldManager* M = W ? W->GetSubsystem<UMCWorldManager>() : nullptr; bThere = M && M->LandReady(12) > 0.985f && MCUltra_Stats().Waiting < 60; }
+
+		if ((bThere && E.Waited > 0.8f) || E.Waited > 8.0f || GMCHud.HurtTime > 0 || (bHurry && E.Waited > 0.8f)) { UE_LOG(LogTemp, Log, TEXT("ENTER: land %s after %.1f s"), bThere ? TEXT("there") : TEXT("not all there"), E.Waited); E.bWait = false; bThere = false; E.Rate = 0.1f; }
+
+		else { E.T = 0.0f; E.Since = 0.0f; E.Rate = 0.0f; bHurry = false; }
+
+	}
+
+	if (E.Phase == Arriving && GMCHud.HurtTime > 0) E.bHurry = true;
+
 	if (E.Phase == Arriving && bHurry && E.T > 0.3f) E.bHurry = true; if (E.bHurry) E.Rate = FMath::Lerp(E.Rate, 4.5f, 1.0f - FMath::Exp(-Dt * 5.0f)); if (E.Phase == Arriving && !E.bWait && (E.T += Dt * (E.Rate = E.bHurry ? E.Rate : FMath::Min(1.0f, E.Rate + Dt * 1.1f))) >= E.Len) { E = FEnter(); F.Enter[0] = F.Enter[1] = FVector4f(0, 0, 0, 0); return; }
 	Hour(Dt); E.Since += Dt; if (MCUltra_EnterShown() || E.Phase == Arriving) E.Back = FMath::Max(0.0f, E.Back - Dt / 1.6f);
 	F.Enter[0] = FVector4f(1.0f + E.Kind, OnWay() ? FMath::Max(S(), 1e-4f) : 0.0f, FMath::Fmod(E.Clock, 1000.0f), Packed(E.bFall || E.Phase == Loading)); F.Enter[1] = FVector4f((float)E.Rel.X, (float)E.Rel.Z, (float)E.Rel.Y, E.Turn);
@@ -73,12 +86,18 @@ void MCEnter_Camera(FVector& Cam, double& Yaw, double& Pitch, const FVector& Fee
 	else if (OnWay() && E.bFall) { const float D = Down(), Up = 1.0f - FMath::SmoothStep(0.42f, 1.0f, S()); Cam.Y += E.High * D; Pitch = FMath::Lerp(Pitch, 89.0, (double)Up); Yaw += 80.0 * D; }
 	E.Rel = Feet - Cam;
 }
-// The way in and out of the Overworld shows the time of day: bright blue, warm, or dark with stars. Packed with whether one comes from above
-static float Packed(bool bAbove) { return (bAbove ? 1.0f : 0.0f) + 2.0f * (FMath::RoundToInt(FMath::Clamp(E.Day, 0.0f, 1.0f) * 15.0f) + 16.0f * FMath::RoundToInt(E.Dusk * 15.0f)); }
-static void Hour(float Dt)
-{
-	const float A = FMath::Frac(FMCEnvironment::Get().Float(TEXT("sun_angle")) / 360.0f + 0.25f), Up = FMath::Sin(A * UE_TWO_PI), D = FMath::SmoothStep(-0.12f, 0.18f, Up), K = 1.0f - FMath::SmoothStep(0.04f, 0.32f, FMath::Abs(Up)), T = E.Day < 0.0f ? 1.0f : 1.0f - FMath::Exp(-Dt * 3.0f); E.Day = FMath::Lerp(E.Day, D, T); E.Dusk = FMath::Lerp(E.Dusk, K, T);
-}
+// The way in and out of the Overworld shows the time of day: bright blue, warm, or dark with stars. Packed with whether one comes from above
+
+static float Packed(bool bAbove) { return (bAbove ? 1.0f : 0.0f) + 2.0f * (FMath::RoundToInt(FMath::Clamp(E.Day, 0.0f, 1.0f) * 15.0f) + 16.0f * FMath::RoundToInt(E.Dusk * 15.0f)); }
+
+static void Hour(float Dt)
+
+{
+
+	const float A = FMath::Frac(FMCEnvironment::Get().Float(TEXT("sun_angle")) / 360.0f + 0.25f), Up = FMath::Sin(A * UE_TWO_PI), D = FMath::SmoothStep(-0.12f, 0.18f, Up), K = 1.0f - FMath::SmoothStep(0.04f, 0.32f, FMath::Abs(Up)), T = E.Day < 0.0f ? 1.0f : 1.0f - FMath::Exp(-Dt * 3.0f); E.Day = FMath::Lerp(E.Day, D, T); E.Dusk = FMath::Lerp(E.Dusk, K, T);
+
+}
+
 float MCEnter_Fov() { return OnWay() ? (E.bFall ? 26.0f : 34.0f) * Down() : E.Phase == Loading ? (E.Kind == 1 || E.Kind == 3 ? 34.0f : 26.0f) : 0.0f; }
 float MCEnter_Height() { return OnWay() ? E.High * Down() : 0.0f; }
 bool MCEnter_Empty() { return E.Phase == Loading || E.Phase == Gone || (OnWay() && S() < (E.bFall ? 0.64f : 0.40f)); }

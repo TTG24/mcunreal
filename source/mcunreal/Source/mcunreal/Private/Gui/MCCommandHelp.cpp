@@ -27,7 +27,7 @@ void FMCCommandHelp::Look()
 {
 	Close(); Items.Reset(); Tips.Reset(); Read(); ++AskId; const FString Before = Box->Value.Left(Box->Cursor); if (IsCommand()) // what this side does not know the server is asked for
 	{
-		const bool bAsk = Box->Cursor >= Slash() && MCSugg_Local(Before, Box->Cursor, Parsed, *this); if (!bAsk) { if (Auto() && Box->Cursor >= Slash()) Show(false); } else if (Conn && Conn->IsInPlay()) { FMCWriter W; W.WriteVarInt(AskId); W.WriteUtf(Before, 32500); Conn->SendPlayPacket(MC264::PLAY_SB_COMMAND_SUGGESTION, W.Data); }
+		const bool bAsk = Box->Cursor >= Slash() && MCSugg_Local(Before, Box->Cursor, Parsed, *this); if (!bAsk) { if (Auto() && Box->Cursor >= Slash()) Show(false); } else if (Conn && Conn->IsInPlay()) { FMCWriter W; W.WriteVarInt(AskId); W.WriteUtf(Before, 32500); Conn->SendPlayPacket(MCWire::Out::SuggestAsk, W.Data); }
 	}
 	else if (!Box->Value.TrimStartAndEnd().IsEmpty()) { Start = WordAt(Before); Length = Before.Len() - Start; const FString Word = Before.Mid(Start).ToLower(); auto Add = [&](const FString& N) { if (MCSugg_Fits(Word, N.ToLower())) Items.AddUnique(N); }; for (const FMCTabList::FEntry& E : GMCHud.Tab.Entries) Add(E.Name); if (Conn) for (const FString& N : Conn->CustomChatCompletions) Add(N); Items.Sort(); Tips.SetNum(Items.Num()); }
 	Note();

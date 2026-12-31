@@ -1,99 +1,49 @@
 #include "Player/MCOwnBody.h"
-#include "Entity/MCGpuModels.h"
-#include "Render/MCLook.h"
-#include "MCUltra.h"
 #include "Engine/World.h"
-#include "GameFramework/Actor.h"
-#include "ProceduralMeshComponent.h"
-#include "Net/MCConnection.h"
-#include "Player/MCPhysics.h"
-#include "Gui/MCHudState.h"
-#include "Gui/MCDeathScreen.h"
+#include "Entity/MCEntityKeys.generated.h"
 #include "Entity/MCEntityRender.h"
 #include "Entity/MCEntityStore.h"
-#include "Entity/MCEntityKeys.generated.h"
-#include "World/MCWorldManager.h"
-#include "World/MCItemModels.h"
+#include "Entity/MCGpuModels.h"
+#include "GameFramework/Actor.h"
+#include "Gui/MCHudState.h"
+#include "MCUltra.h"
+#include "Net/MCConnection.h"
 #include "Player/MCHand.h"
+#include "Player/MCPhysics.h"
+#include "ProceduralMeshComponent.h"
+#include "Render/MCLook.h"
 #include "World/MCEnvironment.h"
+#include "World/MCItemModels.h"
+#include "World/MCWorldManager.h"
 
-static TUniquePtr<FMCLivingVisual> GOwnBodyVisual; // one visual for the own body, created lazily
-static uint32 GOwnBodyTicks = 0; static int32 GOwnBodyPose = 0; static bool GOwnBodyBurning = false;
-static TWeakObjectPtr<AActor> GOwnBodyActor;
-
-static FMCLivingVisual* MCOwnBody_Visual()
+namespace
 {
-	if (!GOwnBodyVisual) GOwnBodyVisual = FMCLivingVisual::Create(TEXT("minecraft:player")); // MCEntityRender.h:22: null when no exported model
-	return GOwnBodyVisual.Get();
+enum EPose : int32 { Stands, Glides, Sleeps, Swims, Spins, Crouches }; uint32 Ticks = 0; int32 Pose = Stands; bool bBurns = false, bIsShown = false; TWeakObjectPtr<UProceduralMeshComponent> Skin;
+FMCLivingVisual* Body() { static const TUniquePtr<FMCLivingVisual> V = FMCLivingVisual::Create(TEXT("minecraft:player")); return V.Get(); }
+FMCEquipItem Worn(const FMCHudState::FSlot& S)
+{
+	FMCEquipItem I; if (S.ItemId <= 0 || S.Count <= 0) return I; const auto& E = S.Ext; I.ItemId = S.ItemId; I.Count = S.Count; I.Damage = S.Damage; I.CustomName = S.CustomName; I.Dye = E.Dye; I.BaseColor = E.BaseColor; I.BannerPatterns = E.BannerPatterns; I.bFoil = E.bFoil || MCItemModels::HasFoil(S.ItemId); I.TrimMaterial = E.TrimMaterial; I.TrimPattern = E.TrimPattern; I.Pack = E.Pack; I.Charged = E.Charged; I.bHasPotion = E.bHasPotion; I.PotionColor = E.PotionColor; I.FireworkExplosion = E.FireworkExplosion; I.MapId = E.MapId; return I;
+}
+FVector2D LightAt(const UWorld* World, const FVector& P, bool bSky) { const UMCWorldManager* W = World->GetSubsystem<UMCWorldManager>(); const int32 X = FMath::FloorToInt32(P.X), Y = FMath::FloorToInt32(P.Y), Z = FMath::FloorToInt32(P.Z); return W ? FVector2D(W->GetBlockLight(X, Y, Z), bSky ? W->GetSkyLight(X, Y, Z) : 0) * 16 : FVector2D(0, 0); }
+void ForRays(FMCLivingVisual& V, const UWorld* World, float Partial) // ULTRA: one sees one's own shadow, and oneself in water, without F5 too. Only the rays get this body, and only what is solid of it
+{
+	FMCItemMeshes All; const FVector At = V.Place(Partial); if (!V.EmitTo(FMCPose(), Partial, LightAt(World, GMCPlayer.CameraPos(Partial), true), All)) return; for (const auto& M : All) { const FString& T = M.Key; const bool bThin = T.Len() > 2 && T[T.Len() - 2] == '|'; if (!bThin && T[0] != '@' && !T.StartsWith(TEXT("glint/")) && !T.Contains(TEXT("shadow"))) MCGpuModels::Me(M.Value, MCWorldTextureMaterial(T, false), FVector(At.X, At.Z, At.Y) * 100); }
+}
 }
 
-void MCOwnBody_Tick(UMCConnection& Conn)
+uint32 MCOwnBody_TickCount() { return Ticks; } int32 MCOwnBody_Pose() { return Pose; } bool MCOwnBody_Shown() { return bIsShown; }
+bool MCOwnBody_Portrait(const FMCPose& Outer, const float Rot[3], FMCItemMeshes& Out) { return Ticks && Body() && Body()->EmitTo(Outer, 1, FVector2D(240, 240), Out, Rot); }
+void MCOwnBody_Tick(UMCConnection& C)
 {
-	FMCLivingVisual* V = MCOwnBody_Visual(); if (!V) return;
-	Conn.Self.Pos = GMCPlayer.Pos; Conn.Self.Yaw = Conn.Self.HeadYaw = GMCPlayer.YRot; Conn.Self.Pitch = GMCPlayer.XRot; // the fishing line and others read the own record like any entity
-	if (GMCHudState.bInventoryEverArrived) for (int32 h = 0; h < 2; ++h) { const auto& It = GMCHudState.Inventory[h ? 45 : 36 + FMath::Clamp(GMCHudState.SelectedSlot, 0, 8)]; Conn.Self.Equip[h].ItemId = It.Count > 0 ? It.ItemId : -1; Conn.Self.Equip[h].Count = It.Count; }
-	FMCEntityRecord R = Conn.Self; // own player's synched data, equipment and swings (MCConnection.h:198)
-	R.TypeName = TEXT("minecraft:player");
-	R.Uuid = Conn.GetProfileId(); // MCConnection.h:61
-	R.Pos = GMCPlayer.Pos; R.Delta = GMCPlayer.Delta; // GMCPlayer is authoritative for the own position (MCPhysics.h:102+)
-	R.Yaw = R.HeadYaw = GMCPlayer.YRot; R.Pitch = GMCPlayer.XRot; R.bOnGround = GMCPlayer.bOnGround; // MCPhysics.h:108-110
-	const bool bSpin = GMCHand.bAutoSpin; // isAutoSpinAttack: synced flag bit 4 (MCConnection.cpp:4080), local prediction (MCActions.cpp:1535)
-	const int32 Pose = GMCPlayer.bSleeping ? 2 : GMCPlayer.bSwimming ? 3 : GMCPlayer.bFallFlying ? 1 : bSpin ? 4 : GMCPlayer.Pose == EMCPose::Swimming ? 3 : GMCPlayer.bCrouching ? 5 : 0; // Swimming also when nothing else fits below a low ceiling
-	FMCMetaValue& PV = R.Metadata.FindOrAdd(MCKey::Entity::DATA_POSE); PV.SerializerId = 20; PV.IntVal = Pose;
-	if (GMCHudState.bInventoryEverArrived)
-	{
-		const int32 Hot = FMath::Clamp(GMCHudState.SelectedSlot, 0, 8); // hotbar slots 0..8 (MCHudState.h:33)
-		// Inventory slot -> Equip ordinal: hotbar 36+i -> 0 main hand, 45 -> 1 off hand, 5..8 HEAD/CHEST/LEGS/FEET -> 5..2 (MCHudState.h:50-52, MCEntityStore.h:87)
-		const FMCHudState::FSlot* Src[6] = { &GMCHudState.Inventory[36 + Hot], &GMCHudState.Inventory[45], &GMCHudState.Inventory[8], &GMCHudState.Inventory[7], &GMCHudState.Inventory[6], &GMCHudState.Inventory[5] };
-		for (int32 I = 0; I < 6; ++I) { FMCEquipItem It; if (Src[I]->ItemId > 0 && Src[I]->Count > 0) { It.ItemId = Src[I]->ItemId; It.Count = Src[I]->Count; It.Dye = Src[I]->Ext.Dye; It.BannerPatterns = Src[I]->Ext.BannerPatterns; It.BaseColor = Src[I]->Ext.BaseColor; It.bFoil = Src[I]->Ext.bFoil || MCItemModels::HasFoil(It.ItemId); It.TrimMaterial = Src[I]->Ext.TrimMaterial; It.TrimPattern = Src[I]->Ext.TrimPattern; It.Pack = Src[I]->Ext.Pack; It.Damage = Src[I]->Damage; It.CustomName = Src[I]->CustomName; It.Charged = Src[I]->Ext.Charged; It.bHasPotion = Src[I]->Ext.bHasPotion; It.PotionColor = Src[I]->Ext.PotionColor; It.FireworkExplosion = Src[I]->Ext.FireworkExplosion; It.MapId = Src[I]->Ext.MapId; } R.Equip[I] = It; } // whichever is filled: the inventory wins, Self.Equip is the fallback already copied in R
-	}
-	R.SwingSerial = GMCHand.SwingSerial; R.SwingHand = GMCHand.SwingHandLast; R.SwingType = GMCHand.LastSwingType(); R.SwingTicks = GMCHand.LastSwingTicks(); // the server never sends the own swing back
-	if (const FMCMetaValue* SF = Conn.Self.Metadata.Find(MCKey::Entity::DATA_SHARED_FLAGS_ID)) GOwnBodyBurning = (SF->IntVal & 1) != 0;
-	V->Tick(R); ++GOwnBodyTicks; GOwnBodyPose = Pose;
+	const FMCPlayerPhysics& P = GMCPlayer; FMCEntityRecord& Me = C.Self; if (!Body()) return; Me.Pos = P.Pos; Me.Delta = P.Delta; Me.Yaw = Me.HeadYaw = P.YRot; Me.Pitch = P.XRot; Me.bOnGround = P.bOnGround; // the server does not send these back, and others read this record like that of any player
+	const FMCHudState& H = GMCHudState; const int32 Places[] = { 36 + FMath::Clamp(H.SelectedSlot, 0, 8), 45, 8, 7, 6, 5 }; if (H.bInventoryEverArrived) for (int32 I = 0; I < 2; ++I) { const auto& S = H.Inventory[Places[I]]; Me.Equip[I].ItemId = S.Count > 0 ? S.ItemId : -1; Me.Equip[I].Count = S.Count; } // both hands, feet, legs, chest, head
+	Pose = P.bSleeping ? Sleeps : P.bSwimming ? Swims : P.bFallFlying ? Glides : GMCHand.bAutoSpin ? Spins : P.Pose == EMCPose::Swimming ? Swims : P.bCrouching ? Crouches : Stands; // under a low ceiling one lies too
+	FMCEntityRecord Seen = Me; Seen.TypeName = TEXT("minecraft:player"); Seen.Uuid = C.GetProfileId(); FMCMetaValue& As = Seen.Metadata.FindOrAdd(MCKey::Entity::DATA_POSE); As.SerializerId = 20; As.IntVal = Pose; if (H.bInventoryEverArrived) for (int32 I = 0; I < UE_ARRAY_COUNT(Places); ++I) Seen.Equip[I] = Worn(H.Inventory[Places[I]]);
+	Seen.SwingSerial = GMCHand.SwingSerial; Seen.SwingHand = GMCHand.SwingHandLast; Seen.SwingType = GMCHand.LastSwingType(); Seen.SwingTicks = GMCHand.LastSwingTicks(); if (const FMCMetaValue* Flags = Me.Metadata.Find(MCKey::Entity::DATA_SHARED_FLAGS_ID)) bBurns = Flags->IntVal & 1; Body()->Tick(Seen); ++Ticks;
 }
-
-uint32 MCOwnBody_TickCount() { return GOwnBodyTicks; }
-int32 MCOwnBody_Pose() { return GOwnBodyPose; }
-bool MCOwnBody_Portrait(const FMCPose& Outer, const float Rot[3], FMCItemMeshes& Out)
-{
-	return GOwnBodyTicks && GOwnBodyVisual && GOwnBodyVisual->EmitTo(Outer, 1.0f, FVector2D(240, 240), Out, Rot);
-}
-
-static bool GOwnBodyShown = false;
-bool MCOwnBody_Shown() { return GOwnBodyShown; }
 void MCOwnBody_Draw(UWorld* World, float Partial, bool bShow)
 {
-	GOwnBodyShown = bShow && !GMCPlayer.bSpectator;
-	if (!World) return;
-	FMCLivingVisual* V = MCOwnBody_Visual(); if (!V) return;
-	if (!bShow && MCUltra_On() && MCLook_On() && !GMCPlayer.bSpectator && MCGpuModels::On()) // ULTRA: one sees one's own shadow, and oneself in water, also without F5. Only the rays get this body
-	{
-		FMCItemMeshes Out; const FVector At = V->Place(Partial); FMCPose Ps; const UMCWorldManager* Wm = World->GetSubsystem<UMCWorldManager>(); const FVector Ey = GMCPlayer.CameraPos(Partial); const int32 X = FMath::FloorToInt32(Ey.X), Y = FMath::FloorToInt32(Ey.Y), Z = FMath::FloorToInt32(Ey.Z);
-		if (V->EmitTo(Ps, Partial, FVector2D(Wm ? Wm->GetBlockLight(X, Y, Z) * 16 : 0, Wm ? Wm->GetSkyLight(X, Y, Z) * 16 : 0), Out)) for (const auto& K : Out) { FString Tex = K.Key; if (Tex.EndsWith(TEXT("|g")) || Tex.EndsWith(TEXT("|s")) || Tex.EndsWith(TEXT("|a")) || Tex.EndsWith(TEXT("|t")) || Tex.StartsWith(TEXT("@")) || Tex.StartsWith(TEXT("glint/")) || Tex.Contains(TEXT("shadow"))) continue; MCGpuModels::Me(K.Value, MCWorldTextureMaterial(Tex, false), FVector(At.X, At.Z, At.Y) * 100.0); }
-	}
-	// F5 off (McShowOwnBody, MCUnrealPlayerController.h:124), spectator (the hand hides too, MCActions.cpp:376) or the
-	// death screen (GMCDeathOpen / GMCPlayer.bDead) say no body: hide the component, never spawn for it.
-	const bool bHide = !bShow || GMCPlayer.bSpectator;
-	if (bHide)
-	{
-		if (AActor* HideA = GOwnBodyActor.Get()) if (UProceduralMeshComponent* HideM = HideA->FindComponentByClass<UProceduralMeshComponent>()) HideM->SetVisibility(false);
-		return;
-	}
-	if (GOwnBodyActor.IsValid() && GOwnBodyActor->GetWorld() != World) GOwnBodyActor->Destroy(); // world changed; respawn below
-	if (!GOwnBodyActor.IsValid())
-	{
-		AActor* A = World->SpawnActor<AActor>(); if (!A) return;
-		UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(A, TEXT("OwnBody")); // McDrawHand pattern (MCActions.cpp:368-370)
-		A->SetRootComponent(M); M->SetCollisionEnabled(ECollisionEnabled::NoCollision); M->SetCastShadow(false);
-		M->SetTranslucentSortPriority(30000); M->SetBoundsScale(20.0f); M->RegisterComponent();
-		GOwnBodyActor = A;
-	}
-	UProceduralMeshComponent* M = GOwnBodyActor->FindComponentByClass<UProceduralMeshComponent>(); if (!M) return;
-	M->SetVisibility(true);
-	const UMCWorldManager* WM = World->GetSubsystem<UMCWorldManager>();
-	const FVector Eye = GMCPlayer.CameraPos(Partial); // light at the eye position, same as McDrawHand (MCActions.cpp:377-378)
-	const int32 BX = FMath::FloorToInt32(Eye.X), BY = FMath::FloorToInt32(Eye.Y), BZ = FMath::FloorToInt32(Eye.Z);
-	const FVector2D Light(GOwnBodyBurning ? 15 * 16 : (WM ? WM->GetBlockLight(BX, BY, BZ) * 16 : 0), WM && FMCEnvironment::Get().HasSkyLight() ? WM->GetSkyLight(BX, BY, BZ) * 16 : 0);
-	const FVector At = V->Render(M, Partial, Light); // FMCLivingVisual::Render, MCEntityRender.h:25; the mesh is built relative to the returned MC position
-	GOwnBodyActor->SetActorLocation(FVector(At.X * 100.0, At.Z * 100.0, At.Y * 100.0)); // MC (X, Y, Z) -> UE, as FMCLivingVisual::Where (MCEntityRender.h:26) and AMCEntityActor::DrawFrame (MCEntityActor.cpp:620)
+	FMCLivingVisual* V = Body(); bShow &= !GMCPlayer.bSpectator; bIsShown = bShow; if (!World || !V) return; UProceduralMeshComponent* M = Skin.Get(); if (!bShow) { if (!GMCPlayer.bSpectator && MCUltra_On() && MCLook_On() && MCGpuModels::On()) ForRays(*V, World, Partial); if (M) M->SetVisibility(false); return; }
+	if (M && M->GetWorld() != World) { M->GetOwner()->Destroy(); M = nullptr; } if (!M) { AActor* A = World->SpawnActor<AActor>(); if (!A) return; M = NewObject<UProceduralMeshComponent>(A); A->SetRootComponent(M); M->SetCollisionEnabled(ECollisionEnabled::NoCollision); M->SetCastShadow(false); M->SetTranslucentSortPriority(30000); M->SetBoundsScale(20); M->RegisterComponent(); Skin = M; }
+	M->SetVisibility(true); FVector2D Light = LightAt(World, GMCPlayer.CameraPos(Partial), FMCEnvironment::Get().HasSkyLight()); if (bBurns) Light.X = 240; const FVector At = V->Render(M, Partial, Light); M->GetOwner()->SetActorLocation(FVector(At.X, At.Z, At.Y) * 100);
 }

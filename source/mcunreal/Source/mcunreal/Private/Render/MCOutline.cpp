@@ -86,6 +86,6 @@ void MCOutline_Frame(APlayerController* PC)
 	if (UPostProcessComponent* P = Pass.Get()) { if (P->bEnabled != bOn) P->bEnabled = bOn; if (P->GetWorld() == PC->GetWorld()) return; }
 	if (!GPalette) Upload();
 	UMaterialInterface* M = Material(); if (!M || !bOn) return; // the shader compiles in the first frames, long before anything glows
-	// an actor of its own: a component of a hidden actor (every controller is one) is skipped by UPostProcessComponent::GetProperties
+	// an actor of its own: a component of a hidden actor (every controller is one)
 	UPostProcessComponent* P = NewObject<UPostProcessComponent>(PC->GetWorld()->SpawnActor<AActor>()); P->bUnbound = true; P->bEnabled = true; P->Settings.AddBlendable(M, 1.0f); P->RegisterComponent(); Pass = P;
 }

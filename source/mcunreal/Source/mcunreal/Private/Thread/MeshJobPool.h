@@ -67,6 +67,7 @@ public:
 		return C->GetBlockLight(X - CX * 16, Y, Z - CZ * 16);
 	}
 
+	virtual const FMCChunk* ColumnAt(int32 CX, int32 CZ) const override { const int32 X = CX - BaseCX + 1, Z = CZ - BaseCZ + 1; return X < 0 || X > 2 || Z < 0 || Z > 2 ? nullptr : Chunks9[Z * 3 + X].Get(); }
 	virtual int32 GetBiomeId(int32 X, int32 Y, int32 Z) const override
 	{
 		const int32 DI = (Z >> 4) - BaseCZ + 1, DJ = (X >> 4) - BaseCX + 1;
@@ -79,14 +80,13 @@ private:
 	const TSharedPtr<const FMCChunk>* Chunks9; bool bEdge;
 };
 
-// mc.perf.pool cvar accessors (cvar defined in MeshJobPool.cpp).
+// mc.perf.pool cvar accessors
 bool GMCMeshPoolEnabled();
 // mc.perf.hash cvar: dump FNV-1a vertex-buffer hashes per built chunk (GP-2 bit-exactness).
 bool GMCMeshHashEnabled();
 
 void GMCMeshJobPoolInit();
 void GMCMeshJobPoolShutdown();
-bool MCGpuTerrain(); // mc.render.gputerrain
 void MCMesh_ForGpu(FMCChunkMeshData& M, int32 CX, int32 CZ); // packs the solid faces and drops them
 void MCMesh_Clear(FMCChunkMeshData& M, int32 CX, int32 CZ); // the same for water and glass: one column with the orders to draw it in (MCTerrainGpu_PackClear)
 void MCMesh_ForFar(FMCChunkMeshData& M, const TArray<TSharedPtr<const FMCChunk>>& Around, int32 CX, int32 CZ); // Around: 3 x 3 as in the job

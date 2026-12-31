@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "mcunreal.door",
+  "compatibilityLevel": "JAVA_21",
+  "server": [
+    "MainDoor",
+    "EulaDoor",
+    "PartsDoor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

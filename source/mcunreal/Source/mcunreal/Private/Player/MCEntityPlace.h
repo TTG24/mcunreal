@@ -1,10 +1,9 @@
-// Items that put an entity into the world when a block is clicked: armour stands, item frames, paintings, minecarts, fireworks; and the debug stick. What the client itself answers (useOn of the item classes):
-// a success swings the arm at once, a failure stops the click. The entity, its sound and the final stack come from the server.
+// MCEntityPlace.h: things that a click on a block puts into the world and that are no blocks: frames, paintings, armour stands, minecarts. The client only decides whether the arm swings; the thing itself comes from the server.
 #pragma once
 #include "CoreMinimal.h"
 
 class UMCConnection;
 struct FMCBlockHit;
 
-enum class EMCEntityPlace : uint8 { Pass, Success, SuccessShrink, Stop }; // Stop: FAIL or CONSUME, no swing and the other hand is not asked
+enum class EMCEntityPlace : uint8 { Pass, Success, SuccessShrink, Stop }; // SuccessShrink: one less in the hand; Stop: it does not fit, and the other hand is not asked
 EMCEntityPlace MCEntityPlace_UseOn(const UMCConnection& C, const FString& Item, const FMCBlockHit& Hit); // Item without "minecraft:"

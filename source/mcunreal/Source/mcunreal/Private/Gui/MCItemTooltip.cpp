@@ -35,7 +35,7 @@ FString EntryName(const TCHAR* Registry, int32 Id) { return Bare(MCEntity_Regist
 FMCRichText Described(const TCHAR* Registry, const FString& Name) { const FNbtTag* Data = MCReg_Find(Registry, Name); return Data ? MCReg_Text(Data, TEXT("description")) : Word(FString(Registry) + TEXT(".") + Dotted(Name)); }
 FString Dye(int32 I) { return Dyes[I >= 0 && I < 16 ? I : 0]; }
 FString Number(double V) { FString S = FString::Printf(TEXT("%.2f"), V); while (S.EndsWith(TEXT("0"))) S.LeftChopInline(1); S.RemoveFromEnd(TEXT(".")); return S == TEXT("-0") ? TEXT("0") : S; }
-FString Clock(int32 Ticks, float Scale) { if (Ticks == -1) return MCLang(TEXT("effect.duration.infinite")); const int32 S = FMath::FloorToInt32(FMath::FloorToInt32(Ticks * Scale) / GMC264TickRateManager.TickRate), M = S / 60; return M < 60 ? FString::Printf(TEXT("%02d:%02d"), M, S % 60) : FString::Printf(TEXT("%02d:%02d:%02d"), M / 60, M % 60, S % 60); }
+FString Clock(int32 Ticks, float Scale) { if (Ticks == -1) return MCLang(TEXT("effect.duration.infinite")); const int32 S = FMath::FloorToInt32(FMath::FloorToInt32(Ticks * Scale) / GMCPace.TickRate), M = S / 60; return M < 60 ? FString::Printf(TEXT("%02d:%02d"), M, S % 60) : FString::Printf(TEXT("%02d:%02d:%02d"), M / 60, M % 60, S % 60); }
 
 // ---- attributes
 constexpr const TCHAR* Places[] = { TEXT("any"), TEXT("mainhand"), TEXT("offhand"), TEXT("hand"), TEXT("feet"), TEXT("legs"), TEXT("chest"), TEXT("head"), TEXT("armor"), TEXT("body"), TEXT("saddle") }; // where something is worn
@@ -64,7 +64,7 @@ TArray<FMCRichText> EffectLines(const TArray<FFacts::FEffect>& Effects, float Sc
 	TArray<FMCRichText> Out, Changes; if (!Effects.Num()) Out.Add(Tinted(Word(TEXT("effect.none")), Grey));
 	for (const FFacts::FEffect& E : Effects)
 	{
-		const FMCEffectInfo* Info = MCEffect_Info(E.Id); if (!Info) continue; FString Name = MCLang(*(FString(TEXT("effect.minecraft.")) + Info->Name));
+		const FMCEffectInfo* Info = MCEffect_Info(E.Id); if (!Info) continue; FString Name = MCEffect_Said(*Info);
 		if (E.Level > 0) Name = MCLang(TEXT("potion.withAmplifier"), { Name, MCLang(*FString::Printf(TEXT("potion.potency.%d"), E.Level)) }); if (E.Ticks == -1 || E.Ticks > 20) Name = MCLang(TEXT("potion.withDuration"), { Name, Clock(E.Ticks, Scale) });
 		Out.Add(Tinted(MCPlainText(Name), Harms(E.Id, *Info) ? Red : Blue)); for (const FTouch& T : Touches) if (T.Effect == E.Id) Changes.Add(Change(T.Attribute, T.How, T.Amount * (E.Level + 1), false));
 	}

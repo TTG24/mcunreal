@@ -16,7 +16,7 @@ Rules that every change follows:
 4. Tests never touch the user's mouse, focus, clipboard, options or worlds.
 5. Every crash counts as a failure and is logged.
 
-Mods (Fabric, Forge) are planned, not built: [MODS.md](MODS.md).
+Mods (Fabric, NeoForge, Forge): [MODS.md](MODS.md).
 
 ## 2. Folders
 
@@ -88,7 +88,8 @@ Player/MCUnrealPlayerController: input, the 20-per-second game tick, camera
 - The game tick is 0.05 s, counted in the player controller, at most 10 ticks per frame, as in Java.
 - Chunk meshes are built on 2 worker threads from read-only copies of the chunks. A result with an old version number is thrown away. The scheme is written at the top of `Thread/MeshJobPool.h`.
 - Own worlds: the client starts Minecraft's own server code (`mcunreal/tools/ownserver` -> `Content/MCUnreal/Data/mcownserver.jar`, with Mojang's server jar from `mc264-data`, unpacked to `Saved/OwnServer`) on this computer and joins it; `Net/MCOwnServer.cpp` talks to it, `Saved/BundledServer` holds the worlds. A world that Paper has kept is backed up and changed at its first opening. `-mcpaper` starts the old Paper server instead.
-- While the own world is paused, the server program itself is put to sleep (`Net/MCServerSleep.cpp`); `mc.pause.sleep 0` turns that off.
+- While the own world is paused, the server stands still by itself (`OwnServer.tickServer`).
+- **Mods:** `-mcmods=<folder>` (from the launcher) names a folder with `loader.json`; `Net/MCMods.cpp` then starts the world server through Fabric, NeoForge or Forge. Our helper comes in as a mod itself: `mcunreal/door/MainDoor` takes over in Minecraft's `main` right after the mods are loaded. `mcunreal/tables/Tables` writes the tables about blocks and items for exactly these mods into `Saved/ModTables/<sum>` (4 seconds, once for every set); `MCMods_Table(File)` says which table counts. Pictures, models and texts come out of the jars like out of resource packs, below all others.
 - Services behind an account (friends, reports, Realms) use one address each, which a test can point at this computer. A test run never sends its made-up account to a real service.
 - Sign-in: `signin.py` does it outside the game, `Net/MCAccount.cpp` reads the result, `Net/MCCrypto.cpp` encrypts the login, `Net/MCSignedChat.cpp` signs chat.
 
@@ -151,7 +152,15 @@ All paths are below `mcunreal/Source/mcunreal/Private`.
 | Reporting players, ban notices | `Net/MCReport.cpp`, `Gui/MCReportScreens.cpp`, `Gui/MCStartNotices.cpp` | `report1` |
 | Realms | `Net/MCRealmsClient.cpp`, `Gui/MCRealms*.cpp` | `realms1` |
 | Optimize, repair, upgrade a world, zip backup | `Gui/MCWorldRepair.cpp` | `worldedit1` |
-| Pausing the own world, closing the game | `Net/MCServerSleep.cpp`, `Gui/MCMainMenu.cpp` | `pause1`, `pausesleep1`, `ownquit1` |
+| Mods in own worlds | `Net/MCMods.cpp`, `tools/ownserver`, `launcher/src/Mods.cs` | `mods1`, `modsapi` |
+| The mods' own half | `Net/MCShadow.cpp`, `tools/shadow`, `launcher/src/ModClient.cs` | `modsclient`, `modsknown`, `shadowstart` |
+| What mods draw themselves, particles | `Entity/MCModShapes.cpp`, `tools/shadow` `Shapes.java`, `Extras.java` | `modsknown` with `trial3/shapemod` |
+| Models, colors and fluids that mods build in code | `World/MCModModels.cpp`, `tools/shadow` `Models.java` | the same, `wetmod` |
+| Sounds and keys of mods | `Sound/MCModSounds.cpp`, `Gui/MCKeyBindsScreen.cpp` | the same |
+| Servers of others with NeoForge or Forge | `MCShadow_InSetup`, `MCMods_AddressMark` | `modsforeign` |
+| Servers with Fabric | `Net/MCMods.cpp` (`MCMods_Hears`), `launcher/src/Game.cs` (`Again`) | `modsjoin` |
+| Rain and snow | `Render/MCWeather.cpp` | `rainx` |
+| Pausing the own world, closing the game | `Net/MCOwnWorld.cpp`, `Gui/MCMainMenu.cpp` | `pause1`, `ownquit1` |
 | Something is missing in Performance Mode | `Render/MCPlainView.cpp` (what is gathered), `MCTerrainGpu/MCPlain.cpp`, `Shaders/MCTerrain/MCPlain.usf` | `x1` to `x6` in `dev/wip/ultragame/tests` |
 | Slow frames | `Thread/MeshJobPool.cpp`, `World/MCWorldManager.cpp` | `perf`, `mobperf` |
 

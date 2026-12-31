@@ -71,10 +71,10 @@ bool MCChat_Packet(FMCHud& Hud, UMCConnection& C, uint8 Id, FMCReader& R)
 {
 	switch (Id)
 	{
-	case MC264::PLAY_CB_PLAYER_CHAT: return FromPlayer(Hud, C, R);
-	case MC264::PLAY_CB_SYSTEM_CHAT: FromServer(Hud, R); return true;
-	case MC264::PLAY_CB_DISGUISED_CHAT: { const FMCRichText Said = ReadText(R); FMCChat::FMsg M; M.Text = Dress(C, R, Said); M.Tag = FMCChat::System; if (MCChat_Allows(false)) Hud.Chat.Hear(MoveTemp(M)); return true; }
-	case MC264::PLAY_CB_DELETE_CHAT: { const TArray<uint8> Sig = ReadSignature(R); if (!Sig.Num()) return Leave(C, TEXT("multiplayer.disconnect.invalid_packet")); Hud.Chat.Delete(Sig); return true; }
+	case MCWire::In::ChatPlayer: return FromPlayer(Hud, C, R);
+	case MCWire::In::ChatServer: FromServer(Hud, R); return true;
+	case MCWire::In::ChatAs: { const FMCRichText Said = ReadText(R); FMCChat::FMsg M; M.Text = Dress(C, R, Said); M.Tag = FMCChat::System; if (MCChat_Allows(false)) Hud.Chat.Hear(MoveTemp(M)); return true; }
+	case MCWire::In::ChatRemove: { const TArray<uint8> Sig = ReadSignature(R); if (!Sig.Num()) return Leave(C, TEXT("multiplayer.disconnect.invalid_packet")); Hud.Chat.Delete(Sig); return true; }
 	default: return false;
 	}
 }

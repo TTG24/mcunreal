@@ -20,14 +20,14 @@
 #include "Serialization/JsonSerializer.h"
 #include "zlib.h"
 
-static constexpr int64 GRlmUMax = 5368709120LL; // SIZE_LIMIT
+static constexpr int64 GRlmUMax = 5ll << 30; // bytes
 static FString RlmU_Root() { return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("BundledServer")); }
 static FString RlmU_Temp(const TCHAR* Prefix) { return FPaths::Combine(FPlatformProcess::UserTempDir(), FString(Prefix) + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tar.gz")); }
 
 static FString RlmU_Human(int64 B) { if (B < 1024) return FString::Printf(TEXT("%lld B"), B); const int32 E = (int32)(FMath::Loge((double)B) / FMath::Loge(1024.0)); return FString::Printf(TEXT("%.1f %cB"), (double)B / FMath::Pow(1024.0, (double)E), TEXT("KMGTPE")[E - 1]); }
 static FString RlmU_Percent(double P) { return FString::Printf(TEXT("%.1f"), P * 100.0); }
 static const TCHAR* const GRlmUDots[] = { TEXT(""), TEXT("."), TEXT(". ."), TEXT(". . .") };
-static void RlmU_Bar(FRlmG& G, int32 W, double Part, const FMCRichText& Text) { const int32 L = (W - 200) / 2, R = L + (int32)FMath::FloorToDouble(200.0 * Part + 0.5); G.L.Fill(L - 1, 79, R + 1, 96, -1); G.L.Fill(L, 80, R, 95, -8355712); G.L.Centered(Text, W / 2, 84, -1); } // extractProgressBar
+static void RlmU_Bar(FRlmG& G, int32 W, double Part, const FMCRichText& Text) { const int32 L = (W - 200) / 2, R = L + (int32)FMath::FloorToDouble(200.0 * Part + 0.5); G.L.Fill(L - 1, 79, R + 1, 96, -1); G.L.Fill(L, 80, R, 95, -8355712); G.L.Centered(Text, W / 2, 84, -1); }
 
 struct FRlmU_Status
 {
@@ -45,7 +45,7 @@ struct FRlmU_Stop
 	FMCRealmsHttpAnswer Send(FMCRealmsHttp& Q) { const auto C = Begin(); Q.Cancel = C; const FMCRealmsHttpAnswer A = Q.Send(); End(C); return A; }
 	bool Sleep(double Ms) const { const double End = MCRealms_NowMs() + Ms; for (;;) { if (Is()) return false; const double Left = End - MCRealms_NowMs(); if (Left <= 0) return true; FPlatformProcess::Sleep((float)(FMath::Min(Left, 100.0) / 1000)); } }
 };
-struct FRlmU_Fail // the RealmsUploadException classes; the texts are made on the game thread
+struct FRlmU_Fail // the texts are made on the game thread
 {
 	enum class EKind : uint8 { None, Cancelled, Message, Service, TooBig, NotClosed, Key }; EKind Kind = EKind::None; int64 Limit = 0; static FRlmU_Fail Big(int64 L) { FRlmU_Fail E; E.Kind = EKind::TooBig; E.Limit = L; return E; }
 	 FString Text; FMCRealmsFail F; explicit operator bool() const { return Kind != EKind::None; }
@@ -91,7 +91,7 @@ static double RlmU_Delay(const FString& Header, int32 Attempt)
 	const FString V = Header.TrimStartAndEnd(); bool bDigits = V.Len() > 0 && V.Len() < 19; for (const TCHAR C : V) bDigits &= C >= '0' && C <= '9'; if (bDigits) return (double)FCString::Atoi64(*V) * 1000; FDateTime T; if (!V.IsEmpty() && FDateTime::ParseHttpDate(V, T)) return FMath::Max((T - FDateTime::UtcNow()).GetTotalMilliseconds(), 0.0);
 	return FMath::RoundToDouble((double)FMath::Min<int64>(1000LL << FMath::Min(Attempt, 5), 30000) * (0.5 + FMath::FRand()));
 }
-static bool RlmU_BadAddress(const FMCRealmsHttpAnswer& A) { return A.Code == 0 && (A.Error == TEXT("Malformed URL") || A.Error == TEXT("Insecure address")); } // the IllegalArgumentException of HttpRequest
+static bool RlmU_BadAddress(const FMCRealmsHttpAnswer& A) { return A.Code == 0 && (A.Error == TEXT("Malformed URL") || A.Error == TEXT("Insecure address")); }
 
 struct FRlmU_Session
 {
@@ -110,7 +110,7 @@ struct FRlmU_Session
 struct FRlmU_Upload : TSharedFromThis<FRlmU_Upload, ESPMode::ThreadSafe>
 {
 	FMCRealmsClientRef Client = FMCRealmsClient::Get(); FString Folder; FMCRealmsSlot Slot; int64 Realm = 0; TSharedRef<FRlmU_Status, ESPMode::ThreadSafe> Status = MakeShared<FRlmU_Status, ESPMode::ThreadSafe>(); TFunction<void(int32)> Stage; TFunction<void(const FRlmU_Fail&)> Done; // Stage, on the game thread: 0 uploading, 1 committing, 2 processing
-	FRlmU_Stop Stop; std::atomic<int32> State{ 0 }; std::atomic<bool> bV2{ false }, bCancelSent{ false }; FCriticalSection SessionLock; FRlmU_Session Session; bool bSession = false, bAllowV2 = true; // bAllowV2 = allowContentV2Upload (26.4.1): false for a world made for the realm (RealmsCreateWorldFlow). State: 0 running, 1 succeeded, 2 failed, 3 cancelled
+	FRlmU_Stop Stop; std::atomic<int32> State{ 0 }; std::atomic<bool> bV2{ false }, bCancelSent{ false }; FCriticalSection SessionLock; FRlmU_Session Session; bool bSession = false, bAllowV2 = true; // (26.4.1): false for a world made for the realm State: 0 running, 1 succeeded, 2 failed, 3 cancelled
 
 	void Start() { Async(EAsyncExecution::Thread, [Me = AsShared()] { const FRlmU_Fail E = Me->Run(); MCRealms_Post([Me, E] { if (Me->Done) Me->Done(E); Me->Done = nullptr; Me->Stage = nullptr; }); }); }
 	void Cancel() { if (!bV2) { Stop.Cancel(); return; } int32 Running = 0; if (State.compare_exchange_strong(Running, 3)) { Stop.Cancel(); Async(EAsyncExecution::Thread, [Me = AsShared()] { Me->CancelServer(); }); } }
@@ -124,22 +124,34 @@ private:
 		if (!E) { FMCRealmsFail F; Client->UpdateSlot(Realm, Slot.SlotId, Slot.Options, Slot.Settings, F); if (F) E = FRlmU_Fail::Of(F); } if (IFileManager::Get().FileExists(*File) && !IFileManager::Get().Delete(*File, false, true, true)) UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: Could not delete upload archive %s"), *File); return E;
 	}
 
-	FRlmU_Fail RunLegacy(const FString& File)
+	FRlmU_Fail RunLegacy(const FString& File) // the older way: one long request to a server that Realms names
 	{
-		FMCRealmsUploadInfo U; for (int32 i = 0; i < 20 && !U.bValid; ++i)
+		FMCRealmsUploadInfo To; for (int32 Asked = 0; !To.bValid; ++Asked)
 		{
-			if (Stop.Is()) return Stopped(); FMCRealmsFail F; U = Client->RequestUploadInfo(Realm, F); if (F.bRetry) { if (!Stop.Sleep(F.DelaySeconds * 1000.0)) return Stopped(); continue; } if (F) return FRlmU_Fail::Of(F); if (Stop.Is()) return Stopped(); if (U.bValid && !U.bWorldClosed) return FRlmU_Fail::Of(ERlmU::NotClosed);
+			if (Stop.Is()) return Stopped(); if (Asked == 20) return FRlmU_Fail::Of(ERlmU::NotClosed); FMCRealmsFail F; To = Client->RequestUploadInfo(Realm, F); if (F.bRetry) { To.bValid = false; if (!Stop.Sleep(F.DelaySeconds * 1000.0)) return Stopped(); } else if (F) return FRlmU_Fail::Of(F);
 		}
-		if (!U.bValid) return FRlmU_Fail::Of(ERlmU::NotClosed); Tell(0); const int64 Size = IFileManager::Get().FileSize(*File); Status->Total = Size; const int32 Path = U.Endpoint.Find(TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromStart, U.Endpoint.Find(TEXT("://")) + 3);
-		for (int32 Attempt = 0;; ++Attempt)
+		if (Stop.Is()) return Stopped(); if (!To.bWorldClosed) return FRlmU_Fail::Of(ERlmU::NotClosed); Tell(0); const int64 Size = IFileManager::Get().FileSize(*File); Status->Total = Size; FString Host = To.Endpoint; if (const int32 At = Host.Find(TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromStart, Host.Find(TEXT("://")) + 3); At >= 0) Host.LeftInline(At);
+		for (int32 Left = 4;; --Left)
 		{
-			const TSharedPtr<IFileHandle> In(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*File)); if (!In) return FRlmU_Fail::Of(ERlmU::Message, File); FMCRealmsHttp Q; Q.Verb = TEXT("POST"); Q.Url = (Path == INDEX_NONE ? U.Endpoint : U.Endpoint.Left(Path)) + FString::Printf(TEXT("/upload/%lld/%d"), Realm, Slot.SlotId); Q.ConnectMs = 15000; Q.ReadMs = 600000; Q.bFollow = false;
-			Q.Headers.Emplace(TEXT("Cookie"), TEXT("sid=") + Client->Session() + TEXT(";token=") + U.Token + TEXT(";user=") + Client->User() + TEXT(";version=") MC_VERSION_NAME TEXT(";worldVersion=") + Slot.Options.Version); Q.Headers.Emplace(TEXT("Content-Type"), TEXT("application/octet-stream")); Q.Source = [In](uint8* D, int32 N) { return In->Read(D, N) ? N : -1; }; Q.SourceLength = Size; Q.OnSent = [this](int64 N) { Status->OnWrite(N); };
-			const FMCRealmsHttpAnswer A = Stop.Send(Q); if (Stop.Is()) return Stopped(); if (!A.Code) return FRlmU_Fail::Of(ERlmU::Message, A.Error); const FString After = A.Header(TEXT("Retry-After")).TrimStartAndEnd(); const int64 Wait = After.IsNumeric() ? FCString::Atoi64(*After) : 0;
-			if (Wait > 0 && Attempt + 1 < 5) { Status->Restart(); if (!Stop.Sleep(Wait * 1000.0)) return Stopped(); continue; } if (RlmU_Ok(A.Code)) { FMCRealmsClient::ForgetUploadToken(Realm); return {}; }
-			FString Why; TSharedPtr<FJsonObject> O; if (A.Code == 400 && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(A.Text()), O) && O && O->TryGetStringField(TEXT("errorMsg"), Why)) return FRlmU_Fail::Of(ERlmU::Message, Why); return FRlmU_Fail::Of(ERlmU::Message, FString::FromInt(A.Code));
+			const FMCRealmsHttpAnswer A = [&] { FMCRealmsHttp Q = FromFile(File, 0, Size, [this](int64 N) { Status->OnWrite(N); }); Q.Verb = TEXT("POST"); Q.Url = FString::Printf(TEXT("%s/upload/%lld/%d"), *Host, Realm, Slot.SlotId); Q.ReadMs = 600000; Q.Headers.Emplace(TEXT("Cookie"), FString::Printf(TEXT("sid=%s;token=%s;user=%s;version=%s;worldVersion=%s"), *Client->Session(), *To.Token, *Client->User(), MC_VERSION_NAME, *Slot.Options.Version)); return Q.SourceLength < 0 ? FMCRealmsHttpAnswer() : Stop.Send(Q); }();
+			if (Stop.Is()) return Stopped(); if (RlmU_Ok(A.Code)) { FMCRealmsClient::ForgetUploadToken(Realm); return {}; } const FString Again = A.Header(TEXT("Retry-After")).TrimStartAndEnd(); if (A.Code && Left > 0 && Again.IsNumeric() && FCString::Atoi64(*Again) > 0) { Status->Restart(); if (!Stop.Sleep(FCString::Atoi64(*Again) * 1000.0)) return Stopped(); continue; }
+			FString Why = A.Code ? LexToString(A.Code) : A.Error.IsEmpty() ? File : A.Error; if (TSharedPtr<FJsonObject> O; A.Code == 400 && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(A.Text()), O) && O) O->TryGetStringField(TEXT("errorMsg"), Why); return FRlmU_Fail::Of(ERlmU::Message, Why);
 		}
 	}
+	static FMCRealmsHttp FromFile(const FString& File, int64 From, int64 Bytes, TFunction<void(int64)> Sent) // a request with a part of a file; SourceLength -1: it cannot be read
+	{
+		FMCRealmsHttp Q; Q.bFollow = false; Q.ConnectMs = 15000; Q.Headers.Emplace(TEXT("Content-Type"), TEXT("application/octet-stream")); const TSharedPtr<IFileHandle> In(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*File)); Q.SourceLength = In && In->Seek(From) ? Bytes : -1; Q.Source = [In](uint8* To, int32 N) { return In->Read(To, N) ? N : -1; }; Q.OnSent = MoveTemp(Sent); return Q;
+	}
+	enum class EGo { Over, Again, Never }; using FTry = TFunctionRef<EGo(double LeftMs, FRlmU_Fail& Why, FString& Wait)>; static constexpr double Quarter = 900000; // milliseconds
+	FRlmU_Fail Often(FRlmU_Stop& On, const TCHAR* Error, FTry Try, double Within = MAX_dbl) // up to five times, with longer and longer breaks, or as long as the service says
+	{
+		constexpr int32 Most = 5; const double Begin = MCRealms_NowMs(); for (int32 I = 0; I < Most; ++I)
+		{
+			const auto Left = [&] { return Within - (MCRealms_NowMs() - Begin); }; if (On.Is()) return Stopped(); if (Left() <= 0) break; FRlmU_Fail Why; FString Wait; const EGo Go = Try(Left(), Why, Wait); if (On.Is()) return Stopped(); if (Go == EGo::Over) return Why; if (Go == EGo::Never || I == Most - 1) break; if (!On.Sleep(FMath::Clamp(RlmU_Delay(Wait, I), 0.0, FMath::Max(Left(), 0.0)))) return Stopped();
+		}
+		return FRlmU_Fail::V2(Error);
+	}
+	static EGo After(const FMCRealmsHttpAnswer& A, FString& Wait) { Wait = A.Header(TEXT("Retry-After")); return RlmU_Ok(A.Code) ? EGo::Over : RlmU_BadAddress(A) || (A.Code && !RlmU_Transient(A.Code)) ? EGo::Never : EGo::Again; }
 
 	FRlmU_Fail RunV2(const FString& File)
 	{
@@ -156,23 +168,16 @@ private:
 
 	FRlmU_Fail Create()
 	{
-		for (int32 i = 0; i < 5; ++i)
+		return Often(Stop, TEXT("session_create_failed"), [this](double, FRlmU_Fail& Why, FString& Wait)
 		{
-			if (Stop.Is()) return Stopped(); FMCRealmsFail F; const auto C = Stop.Begin(); const FString J = Client->CreateUploadSession(Realm, Slot.SlotId, TEXT("tar.gz"), C, F); Stop.End(C); if (Stop.Is()) return Stopped();
-			if (!F) { FRlmU_Session N; if (!N.Parse(J, Client->IsLocal())) return FRlmU_Fail::V2(TEXT("invalid_session_response")); FScopeLock L(&SessionLock); Session = N; bSession = true; return {}; }
-			const bool bAgain = F.bRetry || RlmU_Transient(F.Error.Kind == FMCRealmsError::EKind::Json ? F.Error.HttpCode : F.Error.ErrorCode()); if (!bAgain || i == 4) break; if (!Stop.Sleep(!F.RetryAfter.IsEmpty() ? RlmU_Delay(F.RetryAfter, i) : F.bRetry ? F.DelaySeconds * 1000.0 : RlmU_Delay(FString(), i))) return Stopped();
-		}
-		return FRlmU_Fail::V2(TEXT("session_create_failed"));
+			FMCRealmsFail F; const auto C = Stop.Begin(); const FString Text = Client->CreateUploadSession(Realm, Slot.SlotId, TEXT("tar.gz"), C, F); Stop.End(C); if (F) { Wait = F.RetryAfter.IsEmpty() && F.bRetry ? LexToString(F.DelaySeconds) : F.RetryAfter; const int32 Code = F.Error.Kind == FMCRealmsError::EKind::Json ? F.Error.HttpCode : F.Error.ErrorCode(); return F.bRetry || RlmU_Transient(Code) ? EGo::Again : EGo::Never; }
+			FRlmU_Session New; if (!New.Parse(Text, Client->IsLocal())) Why = FRlmU_Fail::V2(TEXT("invalid_session_response")); else { FScopeLock L(&SessionLock); Session = New; bSession = true; } return EGo::Over;
+		});
 	}
 	static FMCRealmsHttp Action(const FString& Url, const FString& Token, const TCHAR* Verb, int32 Ms) { FMCRealmsHttp Q; Q.Verb = Verb; Q.Url = Url; Q.bFollow = false; Q.ConnectMs = 15000; Q.ReadMs = Ms; Q.bBody = FCString::Strcmp(Verb, TEXT("POST")) == 0; Q.Headers.Emplace(TEXT("Authorization"), TEXT("Bearer ") + Token); Q.Headers.Emplace(TEXT("X-Realms-Platform"), TEXT("Java")); Q.Headers.Emplace(TEXT("Content-Type"), TEXT("application/json")); return Q; }
 	FRlmU_Fail Send(const FString& Url, const FString& Token, const TCHAR* Verb, const TCHAR* Error, FString& Out)
 	{
-		const double End = MCRealms_NowMs() + 900000; for (int32 i = 0; i < 5; ++i)
-		{
-			if (Stop.Is()) return Stopped(); const double Left = End - MCRealms_NowMs(); if (Left <= 0) break; FMCRealmsHttp Q = Action(Url, Token, Verb, (int32)Left); const FMCRealmsHttpAnswer A = Stop.Send(Q); if (Stop.Is()) return Stopped(); if (RlmU_Ok(A.Code)) { Out = A.Text(); return {}; }
-			if (RlmU_BadAddress(A) || (A.Code && !RlmU_Transient(A.Code)) || i == 4) break; if (!Stop.Sleep(FMath::Min(RlmU_Delay(A.Header(TEXT("Retry-After")), i), FMath::Max(End - MCRealms_NowMs(), 0.0)))) return Stopped();
-		}
-		return FRlmU_Fail::V2(Error);
+		return Often(Stop, Error, [&](double Left, FRlmU_Fail&, FString& Wait) { FMCRealmsHttp Q = Action(Url, Token, Verb, (int32)Left); const FMCRealmsHttpAnswer A = Stop.Send(Q); const EGo Go = After(A, Wait); if (Go == EGo::Over) Out = A.Text(); return Go; }, Quarter);
 	}
 	FRlmU_Fail Renew(FString* Url = nullptr)
 	{
@@ -196,15 +201,13 @@ private:
 		FString Url, Token; { FScopeLock L(&SessionLock); if (!bSession || bCancelSent.exchange(true)) return; Url = Session.S.CancelUrl; Token = Session.S.Token; } FMCRealmsHttp Q = Action(Url, Token, TEXT("POST"), 5000); Q.ConnectMs = 5000; const FMCRealmsHttpAnswer A = Q.Send(); if (!RlmU_Ok(A.Code)) UE_LOG(LogMCUnreal, Warning, TEXT("REALMS: Failed to cancel Realms upload: HTTP %d"), A.Code);
 	}
 
-	FRlmU_Fail Put(FRlmU_Stop& On, const FString& File, int64 Offset, int64 Length, int64 Size, const FString& Query, const TCHAR* Error, TFunction<void(int64)> Read, const TArray<uint8>* Xml = nullptr)
+	FRlmU_Fail Put(FRlmU_Stop& On, const FString& File, int64 Offset, int64 Length, int64 Size, const FString& Query, const TCHAR* Error, TFunction<void(int64)> Read, const TArray<uint8>* Xml = nullptr) // a part of the file, or Xml: the list of the parts
 	{
-		for (int32 i = 0; i < 5; ++i)
+		return Often(On, Error, [&](double, FRlmU_Fail& Why, FString& Wait)
 		{
-			if (On.Is()) return Stopped(); FMCRealmsHttp Q; Q.Verb = TEXT("PUT"); Q.bFollow = false; Q.ConnectMs = 15000; Q.ReadMs = 900000; if (Xml) { Q.Body = *Xml; Q.bBody = true; Q.Headers.Emplace(TEXT("Content-Type"), TEXT("application/xml")); Q.Headers.Emplace(TEXT("x-ms-blob-content-type"), TEXT("application/octet-stream")); }
-			else { const TSharedPtr<IFileHandle> In(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*File)); if (!In || In->Size() != Size || !In->Seek(Offset)) return FRlmU_Fail::V2(Error); Q.Source = [In](uint8* D, int32 N) { return In->Read(D, N) ? N : -1; }; Q.SourceLength = Length; Q.OnSent = Read; Q.Headers.Emplace(TEXT("Content-Type"), TEXT("application/octet-stream")); if (Query.IsEmpty()) Q.Headers.Emplace(TEXT("x-ms-blob-type"), TEXT("BlockBlob")); }
-			FString Url; if (FRlmU_Fail E = Renew(&Url)) return E; Q.Url = Query.IsEmpty() ? Url : Url + (Url.Contains(TEXT("?")) ? TEXT("&") : TEXT("?")) + Query; const FMCRealmsHttpAnswer A = On.Send(Q); if (On.Is()) return Stopped(); if (RlmU_Ok(A.Code)) return {}; if (RlmU_BadAddress(A) || (A.Code && !RlmU_Transient(A.Code)) || i == 4) break; if (!On.Sleep(RlmU_Delay(A.Header(TEXT("Retry-After")), i))) return Stopped();
-		}
-		return FRlmU_Fail::V2(Error);
+			FMCRealmsHttp Q; if (!Xml) { Q = FromFile(File, Offset, Length, Read); if (Q.SourceLength < 0 || IFileManager::Get().FileSize(*File) != Size) { Why = FRlmU_Fail::V2(Error); return EGo::Over; } if (Query.IsEmpty()) Q.Headers.Emplace(TEXT("x-ms-blob-type"), TEXT("BlockBlob")); } else { Q.bFollow = false; Q.ConnectMs = 15000; Q.bBody = true; Q.Body = *Xml; Q.Headers.Emplace(TEXT("Content-Type"), TEXT("application/xml")); Q.Headers.Emplace(TEXT("x-ms-blob-content-type"), TEXT("application/octet-stream")); }
+			FString Url; Why = Renew(&Url); if (Why) return EGo::Over; Q.Verb = TEXT("PUT"); Q.ReadMs = (int32)Quarter; Q.Url = Url; if (!Query.IsEmpty()) Q.Url += (Url.Contains(TEXT("?")) ? TEXT("&") : TEXT("?")) + Query; return After(On.Send(Q), Wait);
+		});
 	}
 	static FString BlockId(int64 N) { const FTCHARToUTF8 U(*FString::Printf(TEXT("block-%06lld"), N)); return FBase64::Encode((const uint8*)U.Get(), U.Length()).Replace(TEXT("+"), TEXT("-")).Replace(TEXT("/"), TEXT("_")).Replace(TEXT("="), TEXT("")); }
 	FRlmU_Fail Blocks(const FString& File, int64 Size, int64 Block, int64 Parallel)
@@ -263,7 +266,7 @@ struct FRlmU_Screen : FRlmScreen
 };
 
 struct FRlmU_Select;
-struct FRlmU_Row : FRlmEntry // WorldListEntry
+struct FRlmU_Row : FRlmEntry
 {
 	FRlmU_Select* Of; FMCWorldListScreen::FEntry E; TSharedPtr<FRlmString> Name, Id, Info; FRlmU_Row(FRlmU_Select* InOf, const FMCWorldListScreen::FEntry& InE) : Of(InOf), E(InE)
 	{
@@ -274,13 +277,13 @@ struct FRlmU_Row : FRlmEntry // WorldListEntry
 	{
 		const FString V = E.VersionName.IsEmpty() ? MCLang(TEXT("selectWorld.versionUnknown")) : E.VersionName; if (E.Series != TEXT("main")) return Rlm_Color(Rlm_T(TEXT("selectWorld.incompatible.info"), { V }), 0xFF5555); FMCRichText R = E.bHardcore ? Rlm_Color(Rlm_T(TEXT("gameMode.hardcore")), -65536) : Rlm_T(*(TEXT("gameMode.") + E.GameMode.ToLower()));
 		if (E.bCheats) R = Rlm_Add(R, Rlm_Lit(TEXT(", ") + MCLang(TEXT("selectWorld.commands")))); if (E.bExperimental) R = Rlm_Add(Rlm_Add(R, Rlm_Lit(TEXT(", "))), Rlm_Color(Rlm_T(TEXT("selectWorld.experimental")), 0xFFFF55)); R = Rlm_Add(R, Rlm_Lit(TEXT(", ") + MCLang(TEXT("selectWorld.version")) + TEXT(" "))); FMCRichText T = Rlm_Lit(V); const int32 Id0 = E.MinecraftVersionId;
-		if ((Id0 < 4772 ? 0 : Id0) < 4899) { for (FMCTextRun& K : T) K.bItalic = true; } else if (Id0 > MC264::DataVersion) T = Rlm_Color(T, 0xFF5555); return Rlm_Add(R, T);
+		if ((Id0 < 4772 ? 0 : Id0) < 4899) { for (FMCTextRun& K : T) K.bItalic = true; } else if (Id0 > MCWire::World) T = Rlm_Color(T, 0xFF5555); return Rlm_Add(R, T);
 	}
 	virtual void Draw(FRlmG& G, bool) override { int32 At = CY() + 1; for (const TSharedPtr<FRlmString>& S : { Name, Id, Info }) { S->SetPos(CX() + 35, At); S->Render(G); At = At == CY() + 1 ? CY() + 12 : CY() + 21; } G.L.Texture(E.IconKey.IsEmpty() ? FString(TEXT("textures/misc/unknown_server.png")) : E.IconKey, CX(), CY(), 0, 0, 32, 32, 32, 32); }
 	void Interact(); virtual bool MouseClicked(const FRlmMouse& M, bool bDouble) override { if (M.Button != 0) return false; if (bDouble) Interact(); return true; } virtual bool KeyPressed(const FRlmKey& K) override { if (!K.Selection()) return FRlmEntry::KeyPressed(K); Interact(); return true; }
 	virtual FString Narration() override { FString T = MCNarrate_Text(TEXT("narrator.select.world_info"), { Title(), Rlm_LocalDate(E.LastPlayedMs, true), MCTextString(About()) }); if (E.bExperimental) T += TEXT(". ") + MCLang(TEXT("selectWorld.experimental")); return MCNarrate_Text(TEXT("narrator.select"), { T }); }
 };
-struct FRlmU_NoRow : FRlmEntry { virtual FString Narration() override { return MCLang(TEXT("mco.upload.select.world.none")); } virtual void Draw(FRlmG& G, bool) override { const FMCRichText T = Rlm_T(TEXT("mco.upload.select.world.none")); G.L.String(T, CXMid() - MCGui_Width(T) / 2, CYMid() - 4, -1); } }; // NoWorldsEntry
+struct FRlmU_NoRow : FRlmEntry { virtual FString Narration() override { return MCLang(TEXT("mco.upload.select.world.none")); } virtual void Draw(FRlmG& G, bool) override { const FMCRichText T = Rlm_T(TEXT("mco.upload.select.world.none")); G.L.String(T, CXMid() - MCGui_Width(T) / 2, CYMid() - 4, -1); } };
 struct FRlmU_List : FRlmList { FRlmU_Select* Of; FRlmU_List(FRlmU_Select* InOf, int32 InW, int32 InH) : FRlmList(true, InW, InH, 0, 36), Of(InOf) {} virtual int32 RowW() const override { return 270; } virtual void SetSelected(FRlmEntryPtr E) override; };
 struct FRlmU_Select : FRlmScreen
 {
@@ -297,7 +300,7 @@ struct FRlmU_Select : FRlmScreen
 	virtual void SetInitialFocus() override { if (Search) InitialFocus(Search); }
 	virtual void OnClose() override { Rlm_SetScreen(Last); }
 	void Upload(const FMCWorldListScreen::FEntry& In) { const FMCWorldListScreen::FEntry E = In; Rlm_SetScreen(MakeShared<FRlmU_Screen>(Creation, Realm, SlotId, Last, ResetSlot, E)); }
-	void Fill() // fillLevels
+	void Fill()
 	{
 		const FString Was = List->Selected ? static_cast<FRlmU_Row*>(List->Selected.Get())->E.Folder : FString(), F = Filter.ToLower(); List->ClearEntries(); FRlmEntryPtr Sel; for (const FMCWorldListScreen::FEntry& E : Levels) { if (!F.IsEmpty() && !(E.Name.IsEmpty() ? E.Folder : E.Name).ToLower().Contains(F, ESearchCase::CaseSensitive) && !E.Folder.ToLower().Contains(F, ESearchCase::CaseSensitive)) continue; const TSharedRef<FRlmU_Row> R = MakeShared<FRlmU_Row>(this, E); List->AddEntry(R); if (!Was.IsEmpty() && E.Folder == Was) Sel = R; } List->SetSelected(Sel); List->SetScroll(List->Scroll); MCNarrate_Input(EMCNarrationTrigger::System);
 	}
@@ -306,7 +309,7 @@ void FRlmU_Row::Interact() { FRlmU_Select* S = Of; const FRlmScreenPtr Keep = S-
 void FRlmU_List::SetSelected(FRlmEntryPtr E) { FRlmList::SetSelected(E); if (Of->Go) Of->Go->bActive = Selected.IsValid(); }
 FRlmScreenPtr RlmScr_SelectUpload(FRlmTaskRef Creation, int64 Realm, int32 Slot, FRlmScreenPtr ResetScreen, int32 ResetSlot) { return MakeShared<FRlmU_Select>(Creation, Realm, Slot, ResetScreen, ResetSlot); }
 
-struct FRlmU_Untar // TarArchiveInputStream over a GzipCompressorInputStream
+struct FRlmU_Untar
 {
 	TUniquePtr<IFileHandle> In; z_stream Z; TArray<uint8> Buf; bool bInit = false, bEnd = false; int64 Left = 0; explicit FRlmU_Untar(const FString& File) { FMemory::Memzero(&Z, sizeof(Z)); Buf.SetNumUninitialized(65536); In.Reset(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*File)); if (In) { Left = In->Size(); bInit = inflateInit2(&Z, 16 + MAX_WBITS) == Z_OK; } } ~FRlmU_Untar() { if (bInit) inflateEnd(&Z); }
 	bool Get(uint8* D, int32 N) // exactly N bytes
@@ -335,16 +338,11 @@ static bool RlmU_Unpack(const FString& File, const FString& World, const FRlmU_S
 	}
 }
 
-static bool RlmU_NbtSkip(const TArray<uint8>& B, int32& At, uint8 Type, int32 Depth = 0)
+static bool RlmU_NbtSkip(const TArray<uint8>& B, int32& At, uint8 Type, int32 Depth = 0) // goes past one value; false: the data is broken
 {
-	const auto Num = [&B, &At](int32 N) -> int64 { if (At + N > B.Num()) return -1; int64 V = 0; for (int32 i = 0; i < N; ++i) V = (V << 8) | B[At++]; return N == 4 ? (int32)V : V; }; const auto Go = [&B, &At](int64 N) { if (N < 0 || At + N > B.Num()) return false; At += (int32)N; return true; }; if (Depth > 512) return false;
-	switch (Type)
-	{
-	case 1: return Go(1); case 2: return Go(2); case 3: case 5: return Go(4); case 4: case 6: return Go(8); case 7: return Go(Num(4)); case 8: return Go(Num(2)); case 11: { const int64 N = Num(4); return N >= 0 && Go(N * 4); } case 12: { const int64 N = Num(4); return N >= 0 && Go(N * 8); }
-	case 9: { const int64 E = Num(1), N = Num(4); if (E < 0) return false; for (int64 i = 0; i < N; ++i) if (!RlmU_NbtSkip(B, At, (uint8)E, Depth + 1)) return false; return true; }
-	case 10: for (;;) { const int64 E = Num(1); if (E < 0) return false; if (!E) return true; if (!Go(Num(2)) || !RlmU_NbtSkip(B, At, (uint8)E, Depth + 1)) return false; }
-	default: return false;
-	}
+	enum : uint8 { End, Byte, Short, Int, Long, Float, Double, Bytes, Text, List, Compound, Ints, Longs }; static const uint8 Size[] = { 0, 1, 2, 4, 8, 4, 8, 1, 1, 0, 0, 4, 8 }; const auto Past = [&](int64 N) { if (N < 0 || N > B.Num() - At) return false; At += (int32)N; return true; }; const auto Many = [&](int32 Wide) -> int64 { if (!Past(Wide)) return -1; uint32 N = 0; for (int32 I = Wide; I > 0; --I) N = N << 8 | B[At - I]; return (int32)N; };
+	if (Type > Longs || Type == End || Depth > 512) return false; if (Type == List) { const int64 Kind = Many(1); for (int64 N = Many(4); N > 0; --N) if (!RlmU_NbtSkip(B, At, (uint8)Kind, Depth + 1)) return false; return Kind >= 0; }
+	if (Type == Compound) for (;;) { const int64 Kind = Many(1); if (Kind <= End) return Kind == End; if (!Past(Many(2)) || !RlmU_NbtSkip(B, At, (uint8)Kind, Depth + 1)) return false; } if (Type < Bytes) return Past(Size[Type]); const int64 N = Many(Type == Text ? 2 : 4); return N >= 0 && Past(N * Size[Type]);
 }
 static bool RlmU_Rename(const FString& World, const FString& Name)
 {
@@ -376,7 +374,7 @@ private:
 		IFileManager::Get().Delete(*Tmp, false, true, true);
 	}
 	static FString Sha1(const FString& File) { FSHA1 H; const TUniquePtr<IFileHandle> In(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*File)); TArray<uint8> P; P.SetNumUninitialized(65536); for (int64 Left = In ? In->Size() : 0; Left > 0;) { const int32 K = (int32)FMath::Min<int64>(Left, P.Num()); if (!In->Read(P.GetData(), K)) return FString(); H.Update(P.GetData(), K); Left -= K; } return H.Finalize().ToString().ToLower(); }
-	static bool Acceptable(const FString& Name) { IPlatformFile& PF = FPlatformFileManager::Get().GetPlatformFile(); const FString P = RlmU_Root() / Name; if (PF.DirectoryExists(*P) || PF.FileExists(*P) || !PF.CreateDirectoryTree(*P)) return false; PF.DeleteDirectory(*P); return true; } // isNewLevelIdAcceptable
+	static bool Acceptable(const FString& Name) { IPlatformFile& PF = FPlatformFileManager::Get().GetPlatformFile(); const FString P = RlmU_Root() / Name; if (PF.DirectoryExists(*P) || PF.FileExists(*P) || !PF.CreateDirectoryTree(*P)) return false; PF.DeleteDirectory(*P); return true; }
 	FString Extract(const FString& File)
 	{
 		FString Name = WorldName.TrimStartAndEnd(); for (TCHAR& C : Name) if (C < 32 || FCString::Strchr(TEXT("/`?*\\<>|\":."), C)) C = '_'; if (Name.IsEmpty()) Name = TEXT("Realm"); static const TCHAR* const Bad[] = { TEXT("CON"), TEXT("COM"), TEXT("PRN"), TEXT("AUX"), TEXT("CLOCK$"), TEXT("NUL"), TEXT("COM1"), TEXT("COM2"), TEXT("COM3"), TEXT("COM4"), TEXT("COM5"), TEXT("COM6"), TEXT("COM7"), TEXT("COM8"), TEXT("COM9"), TEXT("LPT1"), TEXT("LPT2"), TEXT("LPT3"), TEXT("LPT4"), TEXT("LPT5"), TEXT("LPT6"), TEXT("LPT7"), TEXT("LPT8"), TEXT("LPT9") }; for (const TCHAR* B : Bad) if (Name.Equals(B, ESearchCase::IgnoreCase)) { Name = TEXT("_") + Name + TEXT("_"); break; }
@@ -428,7 +426,7 @@ static bool RlmU_FinishWorld(const FString& World, const FMCRealmsNewWorld& N)
 {
 	IFileManager& FM = IFileManager::Get(); const FString Data = World / TEXT("data/minecraft"), Made = World / TEXT("dimensions/minecraft/overworld/data/minecraft/world_gen_settings.dat"); if (!FM.FileExists(*(World / TEXT("level.dat"))) || !FM.MakeDirectory(*Data, true) || (!FM.FileExists(*(Data / TEXT("world_gen_settings.dat"))) && !FM.Move(*(Data / TEXT("world_gen_settings.dat")), *Made))) return false; // Made: only a world tool on Paper (-mcpaper) puts it there
 	FM.DeleteDirectory(*(World / TEXT("dimensions")), false, true); FM.Delete(*(World / TEXT("session.lock")), false, true, true); if (!N.Rules.Num()) return true;
-	TArray<uint8> B; const auto Str = [&B](const FString& S) { const FTCHARToUTF8 U(*S); B.Add((uint8)(U.Length() >> 8)); B.Add((uint8)U.Length()); B.Append((const uint8*)U.Get(), U.Length()); }; const auto Int = [&B](int32 V) { for (int32 i = 24; i >= 0; i -= 8) B.Add((uint8)((uint32)V >> i)); }; B.Add(10); Str(FString()); B.Add(10); Str(TEXT("data")); // writeGameRules: a rule that is not named keeps its default
+	TArray<uint8> B; const auto Str = [&B](const FString& S) { const FTCHARToUTF8 U(*S); B.Add((uint8)(U.Length() >> 8)); B.Add((uint8)U.Length()); B.Append((const uint8*)U.Get(), U.Length()); }; const auto Int = [&B](int32 V) { for (int32 i = 24; i >= 0; i -= 8) B.Add((uint8)((uint32)V >> i)); }; B.Add(10); Str(FString()); B.Add(10); Str(TEXT("data")); // a rule that is not named keeps its default
 	for (const TPair<FString, FString>& R : N.Rules) { const FString Key = R.Key.Contains(TEXT(":")) ? R.Key : TEXT("minecraft:") + R.Key; const bool bBool = R.Value == TEXT("true") || R.Value == TEXT("false"); B.Add(bBool ? 1 : 3); Str(Key); if (bBool) B.Add(R.Value == TEXT("true") ? 1 : 0); else Int(FCString::Atoi(*R.Value)); } B.Add(0); B.Add(3); Str(TEXT("DataVersion")); Int(5136); B.Add(0);
 	TArray<uint8> Gz; z_stream Z; FMemory::Memzero(&Z, sizeof(Z)); if (deflateInit2(&Z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) return false; Gz.SetNumUninitialized((int32)deflateBound(&Z, B.Num()) + 64); Z.next_in = B.GetData(); Z.avail_in = B.Num(); Z.next_out = Gz.GetData(); Z.avail_out = Gz.Num(); const bool bOk = deflate(&Z, Z_FINISH) == Z_STREAM_END; Gz.SetNum((int32)Z.total_out); deflateEnd(&Z); return bOk && FFileHelper::SaveArrayToFile(Gz, *(Data / TEXT("game_rules.dat")));
 }
@@ -450,7 +448,7 @@ void Rlm_CreateWorld(FRlmScreenPtr Return, FRlmScreenPtr Last, int32 Slot, FMCRe
 				if (FRlmConfigure* C = RlmMain_AsConfigure(Return)) C->FetchServerData(Server->Id); if (Creation) RlmMain_Play(Server, Return, true); else Rlm_SetScreen(Return); RlmMain_RefreshServerList();
 			};
 			Rlm_SetScreen(MakeShared<FRlmAlert>([U] { U->Cancel(); }, Rlm_T(TEXT("mco.create.world.reset.title")), FMCRichText(), Rlm_T(TEXT("gui.cancel")), false));
-			if (!Creation) { U->Start(); return; } const FMCRealmsClientRef C = FMCRealmsClient::Get(); Async(EAsyncExecution::Thread, [U, Creation, C] { Creation->Run(C.Get()); U->Start(); }); // realmCreationTask.run(), then packAndUpload
+			if (!Creation) { U->Start(); return; } const FMCRealmsClientRef C = FMCRealmsClient::Get(); Async(EAsyncExecution::Thread, [U, Creation, C] { Creation->Run(C.Get()); U->Start(); });
 		});
 	}, [=] { GRlmUCreating = false; Rlm_SetScreen(Return); });
 }

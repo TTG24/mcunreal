@@ -86,7 +86,6 @@ namespace
 	}
 }
 
-bool MCOwnServer::IsPaper() { static const bool b = FParse::Param(FCommandLine::Get(), TEXT("mcpaper")); return b; }
 void MCOwnServer::Far(int32 Radius) { GOwnFar = Radius; }
 bool MCOwnServer::Linked() { return GOwnLink && GOwnLink->bHave; }
 MCOwnServer::FState MCOwnServer::State() { if (!GOwnLink) return FState(); FScopeLock K(&GOwnLink->Lock); return GOwnLink->State; }
@@ -96,7 +95,6 @@ FString MCOwnServer::Call(const FString& Command) { return MCLocalConsole(MCOwnW
 
 void MCOwnServer::Frame(bool bInOwnWorld, bool bPause)
 {
-	if (IsPaper()) return;
 	if (!bInOwnWorld) { OwnLinkClose(); return; }
 	if (!GOwnLink) { GOwnLink = MakeShared<FOwnLink, ESPMode::ThreadSafe>(); Async(EAsyncExecution::Thread, [L = GOwnLink.ToSharedRef(), Port = MCOwnWorldPort() + 1] { OwnLinkRun(L, Port); }); }
 	if (!GOwnLink->bHave) { GOwnSentPause = -1; GOwnSentOptions.Empty(); GOwnSentFar = -1; return; } // said again after a new connection

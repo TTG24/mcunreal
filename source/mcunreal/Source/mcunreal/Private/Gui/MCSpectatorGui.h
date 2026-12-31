@@ -8,7 +8,7 @@ class UMCConnection;
 
 void MCSpectatorGui_Draw(FMCGuiList& L, int32 W, int32 H, UMCConnection& C);
 
-// Input, from the player controller: hotbar keys 1-9 (Slot 0-8), middle mouse (key.spectatorHotbar), wheel (+1 up; false = menu closed).
+// Input, from the player controller: hotbar keys 1-9 (Slot 0-8), middle mouse (+1 up; false = menu closed).
 void MCSpectatorGui_Slot(UMCConnection& C, int32 Slot);
 void MCSpectatorGui_Action(UMCConnection& C);
 bool MCSpectatorGui_Wheel(UMCConnection& C, int32 Wheel);

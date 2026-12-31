@@ -1,6 +1,6 @@
 // The shine on enchanted things.
 #pragma once
-#include "CoreMinimal.h" // int64 (UE global typedef, CoreTypes.h)
+#include "CoreMinimal.h"
 
 struct FMCGlintState
 {

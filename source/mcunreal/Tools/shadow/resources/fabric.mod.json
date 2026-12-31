@@ -1,0 +1,13 @@
+{
+ "schemaVersion": 1,
+ "id": "mcunreal_shadow",
+ "version": "1.0.0",
+ "name": "MCUnreal",
+ "environment": "client",
+ "mixins": [
+  "mcshadow.mixins.json"
+ ],
+ "depends": {
+  "fabricloader": "*"
+ }
+}

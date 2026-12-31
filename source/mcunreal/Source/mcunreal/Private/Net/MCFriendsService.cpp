@@ -1,321 +1,120 @@
-// MCFriendsService.cpp, see MCFriendsService.h. PSM / RFL / PH / FLA are the client classes named there; MSF = MinecraftServicesFriendsService, MSU =
-// MinecraftServicesUserApiService, MSD = MinecraftServicesDiscoveryService and MC = MinecraftClient of authlib 13.0.85.
 #include "Net/MCFriendsService.h"
-#include "Net/MCProtocol.h"
-#include "Net/MCAccount.h"
-#include "Net/MCLanShare.h"      // GMCLanShare: the own world is published (MultiplayerScope.LAN)
-#include "Net/MCSignaling.h"
-#include "Net/MCServerPacks.h"   // MCOwnWorldKey: the bundled server stands for the singleplayer server
-#include "Gui/MCChat.h"          // GMCBootState
-#include "Gui/MCHud.h"           // GMCHud.Toasts, bOnline
-#include "Gui/MCTooltip.h"       // MCLang
-#include "Gui/MCGameScreens.h"   // the social screen's hidden players
-#include "Gui/MCMainMenu.h"      // GMCMenuFriends: the presence-aware screen
-#include "Player/MCOptions.h"
-#include "MCUnreal.h"
-#include "Async/Async.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
-#include "HttpModule.h"
-#include "Interfaces/IHttpRequest.h"
-#include "Interfaces/IHttpResponse.h"
-#include "Misc/CommandLine.h"
+#include "Gui/MCChat.h"
+#include "Gui/MCGameScreens.h"
+#include "Gui/MCHud.h"
+#include "Gui/MCMainMenu.h"
+#include "Gui/MCTooltip.h"
+#include "MCUnreal.h"
 #include "Misc/CoreDelegates.h"
-#include "Serialization/JsonReader.h"
+#include "Net/MCAccount.h"
+#include "Net/MCAccountService.h"
+#include "Net/MCLanShare.h"
+#include "Net/MCServerPacks.h"
+#include "Net/MCSignaling.h"
+#include "Player/MCOptions.h"
 #include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 
-FMCSocialManager GMCSocial;
-
-static const TCHAR* GMCFsPresenceNames[6] = { TEXT("PLAYING_HOSTED_SERVER"), TEXT("PLAYING_SERVER"), TEXT("PLAYING_REALMS"), TEXT("PLAYING_OFFLINE"), TEXT("ONLINE"), TEXT("OFFLINE") };
-const TCHAR* MCPresence_Name(EMCPresence P) { return GMCFsPresenceNames[(int32)P]; }
-
-// ---- the transport ----
-struct FMCFsAnswer { int32 Code = 0; bool bNoService = false, bBadJson = false; TSharedPtr<FJsonObject> Json; FString Etag; double RetryAfter = 0; bool Ok() const { return Code >= 200 && Code < 400 && !bBadJson; } };
-using FMCFsDone = TFunction<void(const FMCFsAnswer&)>;
-
-static TMap<FString, FString> GMCFsUrls;            // "player/getFriends" -> address
-static TArray<TFunction<void()>> GMCFsWaiting;      // requests that came before the first answer
-static bool GMCFsHave = false, GMCFsBusy = false; static double GMCFsNext = 0; static int32 GMCFsFails = 0;
-
-static FString MCFs_TestHost() // an automated run, or one whose other account services are replaced, never asks the real service unless told to
+FMCSocialManager GMCSocial; using FAnswer = MCAccountService::FAnswer; using R = EMCFriendsResult; using FObject = TSharedPtr<FJsonObject>;
+namespace
 {
-	FString H; if (FParse::Value(FCommandLine::Get(), TEXT("-mcdiscoveryhost="), H)) return H;
-	return FParse::Param(FCommandLine::Get(), TEXT("mcnoinput")) || FParse::Value(FCommandLine::Get(), TEXT("-mcserviceshost="), H) || FParse::Value(FCommandLine::Get(), TEXT("-mcsessionhost="), H) ? FString(TEXT("off")) : FString();
+const TCHAR* const PresenceNames[] = { TEXT("PLAYING_HOSTED_SERVER"), TEXT("PLAYING_SERVER"), TEXT("PLAYING_REALMS"), TEXT("PLAYING_OFFLINE"), TEXT("ONLINE"), TEXT("OFFLINE") }; double Clock() { return FPlatformTime::Seconds(); }
+R ResultOf(const FAnswer& A) { switch (A.Code) { case 400: return R::UnknownProfile; case 401: return R::Unauthorized; case 403: return R::Forbidden; case 429: return R::TooManyRequests; } return A.bNoAddress || !A.Code || A.Code >= 500 ? R::ServiceNotAvailable : A.Ok() ? R::Success : R::Error; }
+template<typename F> void Each(const FJsonObject& J, const TCHAR* List, F Do) { const TArray<TSharedPtr<FJsonValue>>* L; if (J.TryGetArrayField(List, L)) for (const TSharedPtr<FJsonValue>& V : *L) if (V) Do(*V); }
+bool Player(const FJsonObject& J, FGuid& Id) { FString S; return J.TryGetStringField(TEXT("profileId"), S) && FGuid::Parse(S, Id); }
+FString Order(const TCHAR* Field, const FString& Whom, bool bAdd) { const TSharedRef<FJsonObject> J = MakeShared<FJsonObject>(); J->SetStringField(Field, Whom); J->SetStringField(TEXT("updateType"), bAdd ? TEXT("ADD") : TEXT("REMOVE")); FString S; FJsonSerializer::Serialize(J, TJsonWriterFactory<>::Create(&S)); return S; }
+bool Without(TArray<FMCFriendDto>& L, const FGuid& Id) { return L.RemoveAll([&Id](const FMCFriendDto& F) { return F.Id == Id; }) > 0; } bool Has(const TArray<FMCFriendDto>& L, const FGuid& Id) { return L.ContainsByPredicate([&Id](const FMCFriendDto& F) { return F.Id == Id; }); }
 }
-static bool MCFs_Local(const FString& U) { return U.StartsWith(TEXT("http://127.0.0.1:")) && !U.Contains(TEXT("@")); }
-// Where a request may go: https only; with a test host only this computer.
-static bool MCFs_UrlOk(const FString& U) { return MCFs_TestHost().IsEmpty() ? U.StartsWith(TEXT("https://")) && !U.Contains(TEXT("@")) : MCFs_Local(U); }
-bool MCFriends_SocketUrlOk(const FString& U) { return U.StartsWith(MCFs_TestHost().IsEmpty() ? TEXT("wss://") : TEXT("ws://127.0.0.1:")) && !U.Contains(TEXT("@")); }
+const TCHAR* MCPresence_Name(EMCPresence P) { return PresenceNames[(int32)P]; }
 
-// MC.createUrlConnection / readInputStream: 5 s, X-Client-Version, the token, If-None-Match; 304 has no body
-static void MCFs_Http(const FString& Url, const TCHAR* Verb, bool bToken, const FString& Body, const FString& Etag, FMCFsDone Done)
-{
-	const TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Q = FHttpModule::Get().CreateRequest(); Q->SetURL(Url); Q->SetVerb(Verb); Q->SetTimeout(10.0f);
-	Q->SetHeader(TEXT("X-Client-Version"), MC_VERSION_NAME); if (bToken) Q->SetHeader(TEXT("Authorization"), TEXT("Bearer ") + MCAccount().AccessToken);
-	if (!Etag.IsEmpty()) Q->SetHeader(TEXT("If-None-Match"), Etag); if (!Body.IsEmpty()) { Q->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8")); Q->SetContentAsString(Body); }
-	Q->OnProcessRequestComplete().BindLambda([Done](FHttpRequestPtr, FHttpResponsePtr R, bool bOk)
-	{
-		FMCFsAnswer A; A.Code = bOk && R ? R->GetResponseCode() : 0;
-		if (A.Code)
-		{
-			A.Etag = R->GetHeader(TEXT("ETag")); const double Wait = FCString::Atod(*R->GetHeader(TEXT("Retry-After"))); if (Wait > 0) A.RetryAfter = Wait;
-			const FString Text = A.Code >= 200 && A.Code < 300 ? R->GetContentAsString() : FString(); if (!Text.TrimStartAndEnd().IsEmpty()) A.bBadJson = !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), A.Json) || !A.Json;
-		}
-		if (IsInGameThread()) Done(A); else AsyncTask(ENamedThreads::GameThread, [Done, A] { Done(A); });
-	});
-	Q->ProcessRequest();
-}
+// ---- what the account may do ----
 
-// MSD: asked once, again after 24 hours; a failure is tried again after 5 minutes, doubled up to six times
-static void MCFs_Discover()
-{
-	if (GMCFsBusy) return; GMCFsBusy = true; const FString Test = MCFs_TestHost();
-	MCFs_Http((Test.IsEmpty() ? FString(TEXT("https://discovery.minecraftservices.com")) : Test) + TEXT("/minecraft/client"), TEXT("GET"), false, FString(), FString(), [](const FMCFsAnswer& A)
-	{
-		GMCFsBusy = false; const TSharedPtr<FJsonObject>* D = nullptr; TMap<FString, FString> Urls;
-		if (A.Ok() && A.Json && A.Json->TryGetObjectField(TEXT("discovery"), D)) for (const auto& Service : (*D)->Values)
-		{
-			const TSharedPtr<FJsonObject>* S = nullptr; const TSharedPtr<FJsonObject>* E = nullptr; if (!Service.Value || !Service.Value->TryGetObject(S) || !(*S)->TryGetObjectField(TEXT("endpoints"), E)) continue;
-			for (const auto& Point : (*E)->Values) { const TSharedPtr<FJsonObject>* P = nullptr; FString U; if (Point.Value && Point.Value->TryGetObject(P) && (*P)->TryGetStringField(TEXT("uri"), U) && (MCFs_UrlOk(U) || MCFriends_SocketUrlOk(U) || U.StartsWith(TEXT("{signalingUri}")) || U.StartsWith(TEXT("ws://{signalingUri}")))) Urls.Add(FString(*Service.Key) + TEXT("/") + FString(*Point.Key), U); }
-		}
-		const double Now = FPlatformTime::Seconds();
-		if (Urls.Num()) { GMCFsUrls = MoveTemp(Urls); GMCFsHave = true; GMCFsFails = 0; GMCFsNext = Now + 86400.0; }
-		else { GMCFsNext = Now + 300.0 * (1 << FMath::Min(GMCFsFails, 6)); ++GMCFsFails; }
-		UE_LOG(LogMCUnreal, Log, TEXT("FRIENDS: discovery answer %d, %d addresses"), A.Code, GMCFsUrls.Num());
-		TArray<TFunction<void()>> W = MoveTemp(GMCFsWaiting); GMCFsWaiting.Reset(); for (const TFunction<void()>& F : W) F();
-	});
-}
-
-static void MCFs_Player(const FString& Endpoint, const TCHAR* Verb, const FString& Body, const FString& Etag, FMCFsDone Done)
-{
-	const FString Test = MCFs_TestHost();
-	if (!MCAccount().IsValid()) { FMCFsAnswer A; A.Code = 401; Done(A); return; }                       // a token nobody knows
-	if (!Test.IsEmpty() && !MCFs_Local(Test)) { FMCFsAnswer A; A.bNoService = true; Done(A); return; }  // switched off
-	auto Go = [Endpoint, Verb = FString(Verb), Body, Etag, Done]
-	{
-		const FString* U = GMCFsUrls.Find(TEXT("player/") + Endpoint); if (!U) { FMCFsAnswer A; A.bNoService = true; Done(A); return; } // no address: SERVICE_UNAVAILABLE
-		MCFs_Http(*U, *Verb, true, Body, Etag, Done);
-	};
-	if (FPlatformTime::Seconds() >= GMCFsNext) MCFs_Discover();
-	if (!GMCFsHave && GMCFsBusy) GMCFsWaiting.Add(Go); else Go();
-}
-
-void MCFriends_ServiceUrl(const FString& Key, TFunction<void(const FString&)> Done) // MSD.getUrl
-{
-	const FString Test = MCFs_TestHost(); if (!MCAccount().IsValid() || (!Test.IsEmpty() && !MCFs_Local(Test))) { Done(FString()); return; }
-	auto Go = [Key, Done] { const FString* U = GMCFsUrls.Find(Key); Done(U ? *U : FString()); };
-	if (FPlatformTime::Seconds() >= GMCFsNext) MCFs_Discover(); if (!GMCFsHave && GMCFsBusy) GMCFsWaiting.Add(Go); else Go();
-}
-
-static FString MCFs_Id(const FGuid& G) { return G.ToString(EGuidFormats::Digits).ToLower(); } // UUIDTypeAdapter: without dashes
-
-static EMCFriendsResult MCFs_HttpError(int32 Code) // MSF.handleHttpError
-{
-	return Code == 429 ? EMCFriendsResult::TooManyRequests : Code >= 500 ? EMCFriendsResult::ServiceNotAvailable : Code == 403 ? EMCFriendsResult::Forbidden
-		: Code == 400 ? EMCFriendsResult::UnknownProfile : Code == 401 ? EMCFriendsResult::Unauthorized : EMCFriendsResult::Error;
-}
-
-static void MCFs_List(const FJsonObject& J, const TCHAR* Key, TArray<FMCFriendDto>& Out)
-{
-	Out.Reset(); const TArray<TSharedPtr<FJsonValue>>* A = nullptr; if (!J.TryGetArrayField(Key, A)) return; // null -> an empty list
-	for (const TSharedPtr<FJsonValue>& V : *A) { const TSharedPtr<FJsonObject>* O = nullptr; FMCFriendDto F; FString Id; if (V && V->TryGetObject(O) && (*O)->TryGetStringField(TEXT("profileId"), Id) && FGuid::Parse(Id, F.Id)) { (*O)->TryGetStringField(TEXT("name"), F.Name); Out.Add(F); } }
-}
-static FMCFriendData MCFs_Data(const FJsonObject& J) { FMCFriendData D; MCFs_List(J, TEXT("friends"), D.Friends); MCFs_List(J, TEXT("incomingRequests"), D.Incoming); MCFs_List(J, TEXT("outgoingRequests"), D.Outgoing); return D; }
-
-// ---- PlayerSocialManager ----
 void FMCSocialManager::Start()
 {
-	if (bStarted) return; bStarted = true;
-	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float) { GMCSocial.Tick(); return true; }));
-	FCoreDelegates::OnEnginePreExit.AddLambda([] { GMCSocial.Exit(); });
-	if (!MCAccount().IsValid()) return; // OFFLINE_PROPERTIES: friends off, no requests
-	const FString Test = MCFs_TestHost(); if (Test.IsEmpty() || MCFs_Local(Test)) MCSignaling_Start();
-	MCFs_Player(TEXT("getAttributes"), TEXT("GET"), FString(), FString(), [this](const FMCFsAnswer& A) // MSU.fetchProperties
+	if (bStarted) return; bStarted = true; FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this](float) { Tick(); return true; })); FCoreDelegates::OnEnginePreExit.AddLambda([this] { if (bOn && All.Friends.Num()) MCAccountService::Ask(TEXT("POST"), TEXT("updatePresence"), TEXT("{\"status\":\"OFFLINE\"}"), FString(), [](const FAnswer&) {}); MCSignaling_Stop(); });
+	if (!MCAccount().IsValid()) return; if (MCAccountService::IsOn()) MCSignaling_Start(); MCAccountService::Ask(TEXT("GET"), TEXT("getAttributes"), FString(), FString(), [this](const FAnswer& A)
 	{
 		if (!A.Ok() || !A.Json) { UE_LOG(LogMCUnreal, Warning, TEXT("FRIENDS: the account's properties cannot be read (%d)"), A.Code); return; }
-		FMCUserFlags F; F.bChatAllowed = F.bServersAllowed = F.bRealmsAllowed = false; const TSharedPtr<FJsonObject>* O = nullptr;
-		if (A.Json->TryGetObjectField(TEXT("privileges"), O))
-		{
-			const auto On = [&](const TCHAR* K) { const TSharedPtr<FJsonObject>* P = nullptr; bool b = false; if ((*O)->TryGetObjectField(K, P)) (*P)->TryGetBoolField(TEXT("enabled"), b); return b; };
-			F.bChatAllowed = On(TEXT("onlineChat")); F.bServersAllowed = On(TEXT("multiplayerServer")); F.bRealmsAllowed = On(TEXT("multiplayerRealms")); F.bTelemetry = On(TEXT("telemetry")); F.bOptionalTelemetry = On(TEXT("optionalTelemetry"));
-		}
-		if (A.Json->TryGetObjectField(TEXT("profanityFilterPreferences"), O)) (*O)->TryGetBoolField(TEXT("profanityFilterOn"), F.bProfanityFilter);
-		FString S; if (A.Json->TryGetObjectField(TEXT("friendsPreferences"), O)) { if ((*O)->TryGetStringField(TEXT("friends"), S)) F.bFriends = S == TEXT("ENABLED"); if ((*O)->TryGetStringField(TEXT("acceptInvites"), S)) F.bAcceptInvites = S == TEXT("ENABLED"); }
-		if (A.Json->TryGetObjectField(TEXT("chatPreferences"), O) && (*O)->TryGetStringField(TEXT("textCommunication"), S)) { if (S == TEXT("ENABLED")) F.bChatAllowed = true; else if (S == TEXT("FRIENDS_ONLY")) F.bChatAllowed = F.bChatFriendsOnly = true; }
-		Flags = F; bFlagsKnown = true; bAllowRequests = F.bAcceptInvites; SetFriendListEnabled(F.bFriends);
+		const auto Part = [&A](const TCHAR* Of) { const FObject* O; return A.Json->TryGetObjectField(Of, O) ? *O : MakeShared<FJsonObject>(); }; const auto Word = [](const FObject& O, const TCHAR* Key) { FString S; O->TryGetStringField(Key, S); return S; }; const FObject May = Part(TEXT("privileges")), Friends = Part(TEXT("friendsPreferences")), Filter = Part(TEXT("profanityFilterPreferences")); const FString Chat = Word(Part(TEXT("chatPreferences")), TEXT("textCommunication")), Yes = TEXT("ENABLED");
+		const auto Allowed = [&May](const TCHAR* What) { const FObject* O; bool b = false; if (May->TryGetObjectField(What, O)) (*O)->TryGetBoolField(TEXT("enabled"), b); return b; }; FMCUserFlags F; F.bChatFriendsOnly = Chat == TEXT("FRIENDS_ONLY"); F.bChatAllowed = Allowed(TEXT("onlineChat")) || F.bChatFriendsOnly || Chat == Yes; F.bServersAllowed = Allowed(TEXT("multiplayerServer")); F.bRealmsAllowed = Allowed(TEXT("multiplayerRealms")); F.bTelemetry = Allowed(TEXT("telemetry")); F.bOptionalTelemetry = Allowed(TEXT("optionalTelemetry"));
+		Filter->TryGetBoolField(TEXT("profanityFilterOn"), F.bProfanityFilter); F.bFriends = Word(Friends, TEXT("friends")) == Yes; F.bAcceptInvites = Word(Friends, TEXT("acceptInvites")) == Yes; Flags = F; bTakesRequests = F.bAcceptInvites; SetFriendListEnabled(F.bFriends);
 	});
 }
+void FMCSocialManager::SetFriendListEnabled(bool b) { bOn = b; NextLook = 0; } // what is known stays
 
-void FMCSocialManager::Exit() { if (bStarted && bListEnabled && Latest.Friends.Num()) PostPresence(EMCPresence::Offline, false); MCSignaling_Stop(); }
+// ---- the list ----
 
-void FMCSocialManager::SetFriendListEnabled(bool b) { bListEnabled = b; if (b) NextTick = 0; } // RFL.start: the first tick comes at once; stop keeps the state and the last data
-
-EMCFriendState FMCSocialManager::FriendState(const FGuid& Id) const
+void FMCSocialManager::Take(const FJsonObject& J)
 {
-	const auto Has = [&](const TArray<FMCFriendDto>& L) { return L.ContainsByPredicate([&](const FMCFriendDto& F) { return F.Id == Id; }); };
-	return Has(Latest.Friends) ? EMCFriendState::Friends : Has(Latest.Outgoing) ? EMCFriendState::RequestSent : Has(Latest.Incoming) ? EMCFriendState::RequestReceived : EMCFriendState::NotFriends;
+	const auto Read = [&J](const TCHAR* Key, TArray<FMCFriendDto>& To) { To.Reset(); Each(J, Key, [&To](const FJsonValue& V) { const FObject* O; if (FMCFriendDto F; V.TryGetObject(O) && Player(**O, F.Id)) { (*O)->TryGetStringField(TEXT("name"), F.Name); To.Add(MoveTemp(F)); } }); }; Read(TEXT("friends"), All.Friends); Read(TEXT("incomingRequests"), All.Incoming); Read(TEXT("outgoingRequests"), All.Outgoing);
 }
-bool FMCSocialManager::IsBlocked(const FGuid& Id) const { return (bWasOnlineMode && BlockList.Contains(Id)) || GMCGameScreens.Social.Blocked.Contains(Id); }
+void FMCSocialManager::Fetch(TFunction<void()> Then) // Then: once there is a list that is newer than this call
+{
+	if (Then) Waiting.Add(MoveTemp(Then)); if (bFetching) return; bFetching = true; const int32 Served = Waiting.Num(); const auto End = [this, Served](R What) { Fetched(What); const TArray<TFunction<void()>> Now(Waiting.GetData(), Served); Waiting.RemoveAt(0, Served); for (const auto& F : Now) F(); if (Waiting.Num()) Fetch(); };
+	if (Clock() < Fresh) { End(R::Success); return; } Fresh = Clock() + 10; MCAccountService::Ask(TEXT("GET"), TEXT("getFriends"), FString(), ListStamp, [this, End](const FAnswer& A) { const R What = !A.Code || A.bNoAddress ? R::Error : ResultOf(A); if (What == R::Success) { if (A.Again > 0) FetchEvery = A.Again; if (!A.Stamp.IsEmpty()) ListStamp = A.Stamp; if (A.Json) Take(*A.Json); } End(What); });
+}
+void FMCSocialManager::Fetched(R What)
+{
+	using S = EMCFriendListState; const S Was = Is; bFetching = false; FetchedAt = Clock(); Is = What == R::Success ? S::Success : What == R::UnknownProfile ? S::UserMayLackActiveProfile : What == R::Unauthorized ? S::Unauthorized : What == R::Error ? S::GenericError : S::TemporaryUnavailable; const bool bNews = Is == S::Success && Tell(Was == S::Success); if (bNews || Was != Is || Is != S::Success) ++ListVersion;
+}
+bool FMCSocialManager::Tell(bool bNotes) // compares how everybody stands to this player now with what was last told; true: something is new
+{
+	using S = EMCFriendState; FKnowns Now; for (const auto& P : { TPair<const TArray<FMCFriendDto>*, S>(&All.Incoming, S::RequestReceived), { &All.Outgoing, S::RequestSent }, { &All.Friends, S::Friends } }) for (const FMCFriendDto& F : *P.Key) Now.Add(F.Id, { F.Name, P.Value }); bool bNews = Now.Num() != Told.Num(); bNotes &= GMCBootState != EMCBootState::Playing || GMCOptions.Get(TEXT("inGameNotification")) > 0.5;
+	for (const auto& P : Now)
+	{
+		const FKnown* Was = Told.Find(P.Key); if (Was && Was->How == P.Value.How && Was->Name == P.Value.Name) continue; bNews = true; if (!bNotes || (Was && Was->How == P.Value.How)) continue; const S How = P.Value.How; const TCHAR* Text = How == S::RequestReceived ? TEXT("gui.friends.toast.request_received.message") : How == S::RequestSent ? TEXT("gui.friends.toast.request_sent.message") : Was ? TEXT("gui.friends.toast.request_accepted.message") : TEXT("gui.friends.toast.friend_added.message");
+		FMCToast T; T.Kind = FMCToast::EKind::Friend; T.Title = MCPlainText(MCLang(Text).Replace(TEXT("%s"), *P.Value.Name)); if (How != S::RequestSent) T.FaceId = P.Key; GMCHud.Toasts.Add(T);
+	}
+	Told = MoveTemp(Now); return bNews;
+}
+void FMCSocialManager::ApplyFriendUpdate(EMCFriendUpdate Type, const FMCFriendDto& F)
+{
+	if (!bOn || Is != EMCFriendListState::Success) return; if (Type == EMCFriendUpdate::Reject) Without(All.Outgoing, F.Id); else if (Type != EMCFriendUpdate::Add) { for (auto* L : { &All.Friends, &All.Incoming, &All.Outgoing }) Without(*L, F.Id); if (Type == EMCFriendUpdate::Accept) All.Friends.Add(F); } else if (!Has(All.Friends, F.Id)) { Without(All.Incoming, F.Id); All.Incoming.Add(F); } if (Tell(true)) ++ListVersion;
+}
+EMCFriendState FMCSocialManager::FriendState(const FGuid& Id) const { return Has(All.Friends, Id) ? EMCFriendState::Friends : Has(All.Outgoing, Id) ? EMCFriendState::RequestSent : Has(All.Incoming, Id) ? EMCFriendState::RequestReceived : EMCFriendState::NotFriends; }
+bool FMCSocialManager::IsBlocked(const FGuid& Id) const { return (bWithOthers && Blocked.Contains(Id)) || GMCGameScreens.Social.Blocked.Contains(Id); }
 EMCFriendVisibility FMCSocialManager::Visibility(const FGuid& Id) const { return IsBlocked(Id) ? EMCFriendVisibility::Blocked : GMCGameScreens.Social.IsHidden(Id) ? EMCFriendVisibility::Muted : EMCFriendVisibility::Normal; }
 
-static void MCFs_FailureToast(EMCFriendsResult R) // PSM.showFailureToast
-{
-	const TCHAR* Key = R == EMCFriendsResult::TooManyRequests ? TEXT("gui.friends.error.rateLimited.message") : R == EMCFriendsResult::UnknownProfile ? TEXT("gui.friends.error.user_may_lack_active_profile")
-		: R == EMCFriendsResult::Unauthorized ? TEXT("gui.friends.error.unauthorized") : R == EMCFriendsResult::ServiceNotAvailable ? TEXT("gui.friends.error.unavailable.message") : TEXT("gui.friends.error.failed.message");
-	GMCHud.Toasts.AddSystemToast(MCToastId::FriendSystemNotification, MCPlainText(MCLang(Key)), FMCRichText(), -1.0);
-}
+// ---- changing something ----
 
-void FMCSocialManager::RunAction(const FString& Endpoint, const TCHAR* Verb, const FString& Body, bool bAnswerIsList, FDone Done)
+void FMCSocialManager::Change(const TCHAR* Verb, const TCHAR* What, const FString& Body, bool bGivesList, FDone Done)
 {
-	MCFs_Player(Endpoint, Verb, Body, FString(), [this, bAnswerIsList, Done](const FMCFsAnswer& A)
+	MCAccountService::Ask(Verb, What, Body, FString(), [this, bGivesList, Done](const FAnswer& A)
 	{
-		EMCFriendsResult R = EMCFriendsResult::Success;
-		if (A.bNoService || A.Code == 0) R = EMCFriendsResult::ServiceNotAvailable; else if (A.Code >= 400) R = MCFs_HttpError(A.Code); else if (A.bBadJson) R = EMCFriendsResult::Error; // MSF.putFriendAction
-		if (R != EMCFriendsResult::Success) { MCFs_FailureToast(R); if (Done) Done(R); return; }
-		if (bAnswerIsList && A.Json) { RequestCooldown = FPlatformTime::Seconds() + 10.0; FriendsEtag.Reset(); Cache = MCFs_Data(*A.Json); }
-		ForceUpdate([Done] { if (Done) Done(EMCFriendsResult::Success); });
+		const R Got = ResultOf(A); if (Got != R::Success) { const TCHAR* Why = Got == R::TooManyRequests ? TEXT("rateLimited.message") : Got == R::UnknownProfile ? TEXT("user_may_lack_active_profile") : Got == R::Unauthorized ? TEXT("unauthorized") : Got == R::ServiceNotAvailable ? TEXT("unavailable.message") : TEXT("failed.message"); GMCHud.Toasts.AddSystemToast(MCToastId::FriendSystemNotification, MCPlainText(MCLang(*(FString(TEXT("gui.friends.error.")) + Why))), FMCRichText(), -1.0); if (Done) Done(Got); return; }
+		if (bGivesList && A.Json) { Fresh = Clock() + 10; ListStamp.Reset(); Take(*A.Json); } if (!bOn) { if (Done) Done(Got); } else Fetch([Done] { if (Done) Done(R::Success); });
 	});
 }
-
-static FString MCFs_ActionBody(const TCHAR* Field, const FString& Value, const TCHAR* Type) // FriendActionRequest
-{
-	const TSharedRef<FJsonObject> B = MakeShared<FJsonObject>(); B->SetStringField(Field, Value); B->SetStringField(TEXT("updateType"), Type); FString S; FJsonSerializer::Serialize(B, TJsonWriterFactory<>::Create(&S)); return S;
-}
-void FMCSocialManager::SendRequest(const FString& Name, FDone Done) { RunAction(TEXT("updateFriends"), TEXT("PUT"), MCFs_ActionBody(TEXT("name"), Name, TEXT("ADD")), true, Done); }
+void FMCSocialManager::SendRequest(const FString& Name, FDone Done) { Change(TEXT("PUT"), TEXT("updateFriends"), Order(TEXT("name"), Name, true), true, Done); }
 void FMCSocialManager::Perform(const FGuid& Id, EMCFriendAction Action)
 {
-	if (Action == EMCFriendAction::None) return; ++ActionCount; PendingActions.Add(Id, Action);
-	const bool bAdd = Action == EMCFriendAction::AddFriend || Action == EMCFriendAction::AcceptIncoming;
-	RunAction(TEXT("updateFriends"), TEXT("PUT"), MCFs_ActionBody(TEXT("profileId"), MCFs_Id(Id), bAdd ? TEXT("ADD") : TEXT("REMOVE")), true, [this, Id](EMCFriendsResult) { PendingActions.Remove(Id); ++ListVersion; });
+	if (Action == EMCFriendAction::None) return; ++ActionCount; Running.Add(Id, Action); Change(TEXT("PUT"), TEXT("updateFriends"), Order(TEXT("profileId"), Id.ToString(EGuidFormats::Digits).ToLower(), Action == EMCFriendAction::AddFriend || Action == EMCFriendAction::AcceptIncoming), true, [this, Id](R) { Running.Remove(Id); ++ListVersion; });
 }
-void FMCSocialManager::UpdateSettings(bool bFriendsList, bool bAllowInvites, FDone Done) // UserAttributesRequest
-{
-	const FString Body = FString::Printf(TEXT("{\"friendsPreferences\":{\"friends\":\"%s\",\"acceptInvites\":\"%s\"}}"), bFriendsList ? TEXT("ENABLED") : TEXT("DISABLED"), bAllowInvites ? TEXT("ENABLED") : TEXT("DISABLED"));
-	RunAction(TEXT("updateAttributes"), TEXT("POST"), Body, false, Done);
-}
-void FMCSocialManager::ApplySettings(bool bFriendsList, bool bAllowInvites, TFunction<void(bool)> OnResult)
-{
-	UpdateSettings(bFriendsList, bAllowInvites, [this, bFriendsList, bAllowInvites, OnResult](EMCFriendsResult R) { const bool bOk = R == EMCFriendsResult::Success; if (bOk) { SetFriendListEnabled(bFriendsList); SetAllowFriendRequests(bAllowInvites); } if (OnResult) OnResult(bOk); });
-}
+void FMCSocialManager::UpdateSettings(bool bFriendsList, bool bAllowInvites, FDone Done) { const auto Word = [](bool b) { return b ? TEXT("ENABLED") : TEXT("DISABLED"); }; Change(TEXT("POST"), TEXT("updateAttributes"), FString::Printf(TEXT("{\"friendsPreferences\":{\"friends\":\"%s\",\"acceptInvites\":\"%s\"}}"), Word(bFriendsList), Word(bAllowInvites)), false, Done); }
+void FMCSocialManager::ApplySettings(bool bFriendsList, bool bAllowInvites, TFunction<void(bool)> OnResult) { UpdateSettings(bFriendsList, bAllowInvites, [=, this](R Got) { if (Got == R::Success) { SetFriendListEnabled(bFriendsList); SetAllowFriendRequests(bAllowInvites); } if (OnResult) OnResult(Got == R::Success); }); }
 
-// ---- RemoteFriendListUpdateHandler ----
-void FMCSocialManager::ForceUpdate(TFunction<void()> Done)
-{
-	if (!bListEnabled) { Done(); return; } WaitingUpdates.Add(Done); if (!bUpdating) RunUpdate(); // the scheduler has one thread: a second update waits for the first
-}
+// ---- who is online ----
 
-void FMCSocialManager::RunUpdate() // runUpdateFriendDataInternal over MSF.getFriendData
-{
-	bUpdating = true; const int32 Serving = WaitingUpdates.Num();
-	auto Finish = [this, Serving](EMCFriendsResult R)
-	{
-		FinishUpdate(R); TArray<TFunction<void()>> Now(WaitingUpdates.GetData(), Serving); WaitingUpdates.RemoveAt(0, Serving); for (const TFunction<void()>& F : Now) F();
-		if (WaitingUpdates.Num() && !bUpdating) RunUpdate();
-	};
-	if (FPlatformTime::Seconds() < RequestCooldown) { Finish(EMCFriendsResult::Success); return; } // MSF.canMakeRequest: the copy of the last ten seconds is fresh enough
-	RequestCooldown = FPlatformTime::Seconds() + 10.0; // MSF.getFriendData
-	MCFs_Player(TEXT("getFriends"), TEXT("GET"), FString(), FriendsEtag, [this, Finish](const FMCFsAnswer& A)
-	{
-		if (A.bNoService || A.Code == 0 || A.bBadJson) { Finish(EMCFriendsResult::Error); return; } if (A.Code >= 400) { Finish(MCFs_HttpError(A.Code)); return; }
-		if (A.RetryAfter > 0) FriendsPoll = A.RetryAfter; if (!A.Etag.IsEmpty()) FriendsEtag = A.Etag; if (A.Json) Cache = MCFs_Data(*A.Json); // 304: the copy still holds
-		Finish(EMCFriendsResult::Success);
-	});
-}
-
-void FMCSocialManager::FinishUpdate(EMCFriendsResult R)
-{
-	const EMCFriendListState Previous = ListState; bUpdating = false; LastUpdate = FPlatformTime::Seconds();
-	ListState = R == EMCFriendsResult::Success ? EMCFriendListState::Success : R == EMCFriendsResult::UnknownProfile ? EMCFriendListState::UserMayLackActiveProfile : R == EMCFriendsResult::Unauthorized ? EMCFriendListState::Unauthorized
-		: R == EMCFriendsResult::Error ? EMCFriendListState::GenericError : EMCFriendListState::TemporaryUnavailable;
-	if (R != EMCFriendsResult::Success) { ++ListVersion; return; }
-	Latest = Cache; const bool bChanged = DetectChanges(Previous); if (bChanged || Previous != ListState) ++ListVersion;
-}
-
-static void MCFs_FriendToast(const TCHAR* Key, const FMCFriendDto& F, bool bFace)
-{
-	FMCToast T; T.Kind = FMCToast::EKind::Friend; T.Title = MCPlainText(MCLang(Key).Replace(TEXT("%s"), *F.Name, ESearchCase::CaseSensitive)); if (bFace) T.FaceId = F.Id; GMCHud.Toasts.Add(T);
-}
-
-bool FMCSocialManager::DetectChanges(EMCFriendListState Previous)
-{
-	const auto Same = [](const TArray<FMCFriendDto>& A, const TArray<FMCFriendDto>& B) { if (A.Num() != B.Num()) return false; for (const FMCFriendDto& F : A) if (!B.Contains(F)) return false; return true; };
-	bool bChanged = true;
-	if (Previous == EMCFriendListState::Success)
-	{
-		if (GMCBootState != EMCBootState::Playing || GMCOptions.Get(TEXT("inGameNotification")) > 0.5)
-		{
-			for (const FMCFriendDto& F : Latest.Friends) if (!KnownFriends.Contains(F)) MCFs_FriendToast(!KnownOutgoing.Contains(F) && !KnownIncoming.Contains(F) ? TEXT("gui.friends.toast.friend_added.message") : TEXT("gui.friends.toast.request_accepted.message"), F, true);
-			for (const FMCFriendDto& F : Latest.Incoming) if (!KnownIncoming.Contains(F) && !Latest.Friends.Contains(F)) MCFs_FriendToast(TEXT("gui.friends.toast.request_received.message"), F, true);
-			for (const FMCFriendDto& F : Latest.Outgoing) if (!KnownOutgoing.Contains(F) && !Latest.Friends.Contains(F)) MCFs_FriendToast(TEXT("gui.friends.toast.request_sent.message"), F, false);
-		}
-		bChanged = !Same(KnownFriends, Latest.Friends) || !Same(KnownIncoming, Latest.Incoming) || !Same(KnownOutgoing, Latest.Outgoing);
-	}
-	KnownFriends = Latest.Friends; KnownIncoming = Latest.Incoming; KnownOutgoing = Latest.Outgoing; return bChanged;
-}
-
-void FMCSocialManager::ApplyFriendUpdate(EMCFriendUpdate Type, const FMCFriendDto& Friend)
-{
-	if (!bListEnabled || ListState != EMCFriendListState::Success) return; const FMCFriendData Before = Latest;
-	const auto Without = [&](TArray<FMCFriendDto>& L) { L.RemoveAll([&](const FMCFriendDto& F) { return F.Id == Friend.Id; }); };
-	if (Type == EMCFriendUpdate::Add) { if (FriendState(Friend.Id) != EMCFriendState::Friends) { Without(Latest.Incoming); Latest.Incoming.Add(Friend); } }
-	else if (Type == EMCFriendUpdate::Reject) Without(Latest.Outgoing);
-	else { Without(Latest.Friends); Without(Latest.Incoming); Without(Latest.Outgoing); if (Type == EMCFriendUpdate::Accept) Latest.Friends.Add(Friend); }
-	if (!(Before == Latest) && DetectChanges(EMCFriendListState::Success)) ++ListVersion;
-}
-
-// ---- PresenceHandler ----
 EMCPresence FMCSocialManager::PublicPresence() const
 {
-	const int32 Share = (int32)GMCOptions.Get(TEXT("sharePresence")); if (Share == 0) return EMCPresence::Offline; if (Share == 1 || GMCBootState != EMCBootState::Playing) return EMCPresence::Online;
-	if (GMCServerPacks.ServerKey == MCOwnWorldKey()) return GMCLanShare.bIsOpen ? EMCPresence::PlayingHostedServer : EMCPresence::PlayingOffline;
-	return bOnRealm ? EMCPresence::PlayingRealms : EMCPresence::PlayingServer;
+	using P = EMCPresence; const int32 Share = (int32)GMCOptions.Get(TEXT("sharePresence")); if (!Share) return P::Offline; if (Share == 1 || GMCBootState != EMCBootState::Playing) return P::Online; const bool bOwnWorld = GMCServerPacks.ServerKey == MCOwnWorldKey(); return !bOwnWorld ? bOnRealm ? P::PlayingRealms : P::PlayingServer : GMCLanShare.bIsOpen ? P::PlayingHostedServer : P::PlayingOffline;
 }
-
-void FMCSocialManager::PostPresence(EMCPresence Status, bool bKeep)
+void FMCSocialManager::PostPresence(EMCPresence P) // the answer says how the friends are; if there is none, what is known stays
 {
-	MCFs_Player(TEXT("updatePresence"), TEXT("POST"), FString::Printf(TEXT("{\"status\":\"%s\"}"), MCPresence_Name(Status)), PresenceEtag, [this, bKeep](const FMCFsAnswer& A)
+	PostedAt = Clock(); Posted = P; bPosted = true; MCAccountService::Ask(TEXT("POST"), TEXT("updatePresence"), FString::Printf(TEXT("{\"status\":\"%s\"}"), MCPresence_Name(P)), PresenceStamp, [this](const FAnswer& A)
 	{
-		if (!bKeep) return;
-		if (A.Ok())
+		if (!A.Ok()) return; if (A.Again > 0) PostEvery = A.Again; if (!A.Stamp.IsEmpty()) PresenceStamp = A.Stamp; if (!A.Json) return; Others.Reset(); Each(*A.Json, TEXT("presence"), [this](const FJsonValue& V)
 		{
-			if (A.RetryAfter > 0) PresencePoll = A.RetryAfter; if (!A.Etag.IsEmpty()) PresenceEtag = A.Etag; const TArray<TSharedPtr<FJsonValue>>* L = nullptr;
-			if (A.Json) { PresenceCache.Reset(); if (A.Json->TryGetArrayField(TEXT("presence"), L)) for (const TSharedPtr<FJsonValue>& V : *L)
-			{
-				const TSharedPtr<FJsonObject>* O = nullptr; FMCPresenceDto P; FString Id, S, T; if (!V || !V->TryGetObject(O) || !(*O)->TryGetStringField(TEXT("profileId"), Id) || !FGuid::Parse(Id, P.Id) || !(*O)->TryGetStringField(TEXT("status"), S)) continue;
-				for (int32 i = 0; i < 6; ++i) if (S == GMCFsPresenceNames[i]) P.Status = (EMCPresence)i; (*O)->TryGetStringField(TEXT("pmid"), P.Pmid); if ((*O)->TryGetStringField(TEXT("lastUpdated"), T)) FDateTime::ParseIso8601(*T, P.Updated); PresenceCache.Add(P);
-			} }
-		}
-		LatestPresence = PresenceCache; // an error gives the last answer again
+			const FObject* O; FMCPresenceDto One; FString S, T; if (!V.TryGetObject(O) || !Player(**O, One.Id) || !(*O)->TryGetStringField(TEXT("status"), S)) return; for (int32 I = 0; I < UE_ARRAY_COUNT(PresenceNames); ++I) if (S == PresenceNames[I]) One.Status = (EMCPresence)I; (*O)->TryGetStringField(TEXT("pmid"), One.Pmid); if ((*O)->TryGetStringField(TEXT("lastUpdated"), T)) FDateTime::ParseIso8601(*T, One.Updated); Others.Add(One);
+		});
 	});
 }
-
-void FMCSocialManager::UpdatePresenceWith(const FMCPresenceDto& P)
-{
-	for (FMCPresenceDto& O : LatestPresence) if (O.Id == P.Id) { if (P.Updated > O.Updated) O = P; return; } LatestPresence.Add(P);
-}
-
+void FMCSocialManager::UpdatePresenceWith(const FMCPresenceDto& P) { FMCPresenceDto* Had = Others.FindByPredicate([&P](const FMCPresenceDto& O) { return O.Id == P.Id; }); if (!Had) Others.Add(P); else if (P.Updated > Had->Updated) *Had = P; }
+void FMCSocialManager::AskBlocked() { NextBlocked = Clock() + 120; MCAccountService::Ask(TEXT("GET"), TEXT("getBlocklist"), FString(), FString(), [this](const FAnswer& A) { if (!A.Ok()) return; Blocked.Reset(); if (A.Json) Each(*A.Json, TEXT("blockedProfiles"), [this](const FJsonValue& V) { FString S; if (FGuid Id; V.TryGetString(S) && FGuid::Parse(S, Id)) Blocked.Add(Id); }); }); }
 void FMCSocialManager::Tick()
 {
-	const double Now = FPlatformTime::Seconds(); if (GMCBootState == EMCBootState::Menu) bOnRealm = false;
-	const bool bOnlineMode = GMCBootState == EMCBootState::Playing && GMCHud.bOnline && GMCServerPacks.ServerKey != MCOwnWorldKey() && MCAccount().IsValid();
-	if (bOnlineMode && !bWasOnlineMode && Now >= NextBlockRequest)
-	{
-		NextBlockRequest = Now + 120.0;
-		MCFs_Player(TEXT("getBlocklist"), TEXT("GET"), FString(), FString(), [this](const FMCFsAnswer& A)
-		{
-			const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (!A.Ok()) return; BlockList.Reset(); // an error leaves nobody new blocked
-			if (A.Json && A.Json->TryGetArrayField(TEXT("blockedProfiles"), L)) for (const TSharedPtr<FJsonValue>& V : *L) { FString S; FGuid G; if (V && V->TryGetString(S) && FGuid::Parse(S, G)) BlockList.Add(G); }
-		});
-	}
-	bWasOnlineMode = bOnlineMode;
-	if (!bListEnabled) return;
-	if (Now >= NextTick) // runBackgroundTick, once a second
-	{
-		NextTick = Now + 1.0; const double Foreground = FriendsPoll > 0 ? FriendsPoll : 60.0, Every = GMCMenuFriends.bOpen ? Foreground : Foreground * 5.0;
-		if (!bUpdating && (LastUpdate == 0 || Now - LastUpdate >= Every)) RunUpdate();
-	}
-	if (Latest.Friends.Num() && Now - LastPresencePost >= 5.0)
-	{
-		const EMCPresence P = PublicPresence(); if (!bPosted || P != LastPosted || Now - LastPresencePost >= (PresencePoll > 0 ? PresencePoll : 300.0)) { LastPresencePost = Now; LastPosted = P; bPosted = true; PostPresence(P, true); }
-	}
+	const double Now = Clock(); if (GMCBootState == EMCBootState::Menu) bOnRealm = false; const bool bWith = GMCBootState == EMCBootState::Playing && GMCHud.bOnline && GMCServerPacks.ServerKey != MCOwnWorldKey() && MCAccount().IsValid(); if (bWith && !bWithOthers && Now >= NextBlocked) AskBlocked(); bWithOthers = bWith; if (!bOn) return;
+	if (Now >= NextLook) { NextLook = Now + 1; if (!bFetching && (!FetchedAt || Now - FetchedAt >= FetchEvery * (GMCMenuFriends.bOpen ? 1 : 5))) Fetch(); } if (All.Friends.Num() && Now - PostedAt >= 5) if (const EMCPresence P = PublicPresence(); !bPosted || P != Posted || Now - PostedAt >= PostEvery) PostPresence(P);
 }

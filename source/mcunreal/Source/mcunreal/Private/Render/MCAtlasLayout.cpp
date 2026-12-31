@@ -56,15 +56,15 @@ bool MCAtlas_Restitch(const TArray<FString>& Extra)
 	const auto Meta = [](const FString& Path, int32 W, int32 H, GMCAtlas::FCAtlasAnim& A, TArray<GMCAtlas::FCAtlasAnimFrame>& F) { A = GMCAtlas::FCAtlasAnim(); if (const FString* T = GMCServerPackMeta.Find(Path)) ReadAnim(*T, W, H, A, F); };
 	for (int32 i = 0; i < B.Num(); ++i)
 	{
-		const FString Path = MCAtlas_TexturePath(B.Names[i]); const FMCGPackTexture* T = GMCServerPackTextures.Find(Path); if (!T) { if (GMCServerPackMeta.Contains(Path)) { FMCAtlasLayout& L = Want(); Meta(Path, B.Rects[i].W, B.Rects[i].H, L.Anims[i], L.Frames); } continue; }
+		const FString Path = MCAtlas_TexturePath(B.Names[i]); const FMCPackTexture* T = GMCServerPackTextures.Find(Path); if (!T) { if (GMCServerPackMeta.Contains(Path)) { FMCAtlasLayout& L = Want(); Meta(Path, B.Rects[i].W, B.Rects[i].H, L.Anims[i], L.Frames); } continue; }
 		FMCAtlasLayout& L = Want(); bMove |= T->W != (int32)B.Rects[i].W || T->H != (int32)B.Rects[i].H; L.Rects[i].W = T->W; L.Rects[i].H = T->H; Meta(Path, T->W, T->H, L.Anims[i], L.Frames);
 	}
 	for (const FString& Name : Extra)
 	{
-		if (B.Index.Contains(Name)) continue; FMCAtlasLayout& L = Want(); if (L.Num() >= MCAtlasMaxTextures) break; const FString Path = MCAtlas_TexturePath(Name); const FMCGPackTexture* T = GMCServerPackTextures.Find(Path);
+		if (B.Index.Contains(Name)) continue; FMCAtlasLayout& L = Want(); if (L.Num() >= MCAtlasMaxTextures) break; const FString Path = MCAtlas_TexturePath(Name); const FMCPackTexture* T = GMCServerPackTextures.Find(Path);
 		const int32 I = L.Rects.Add({ 0, 0, T ? (uint32)T->W : 16u, T ? (uint32)T->H : 16u }); L.Names.Add(Name); L.Index.Add(Name, I); L.Anims.Add(GMCAtlas::FCAtlasAnim()); if (T) Meta(Path, T->W, T->H, L.Anims[I], L.Frames);
 	}
-	if (bMove) // Stitcher: highest first, in rows; every picture keeps 16 pixels of its own edge around it
+	if (bMove && N) // nothing new: models that only wear the game's own pictures. Stitcher: highest first, in rows; every picture keeps 16 pixels of its own edge around it
 	{
 		const int32 Pad = (int32)GMCAtlas::GAtlasBleed; TArray<int32> Order; for (int32 i = 0; i < N->Num(); ++i) Order.Add(i); Order.StableSort([N](int32 A, int32 C) { return N->Rects[A].H != N->Rects[C].H ? N->Rects[A].H > N->Rects[C].H : N->Rects[A].W > N->Rects[C].W; });
 		int32 Widest = 0; for (const auto& R : N->Rects) Widest = FMath::Max(Widest, (int32)R.W + 2 * Pad); const auto Up = [](int32 V) { return (V + 15) / 16 * 16; }; bool bFits = false;

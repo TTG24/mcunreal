@@ -50,7 +50,7 @@ bool SeesTree(AMCUnrealPlayerController* PC, UMCConnection& C) { const double Ya
 }
 void MCTutorialTick(AMCUnrealPlayerController* PC, FMCActionState& Act)
 {
-	if (!PC || !PC->Connection) return; UMCConnection& C = *PC->Connection; if (Now.Step == Unread) { const FString Name = GMCOptions.Strings.FindRef(TEXT("tutorialStep")); Now.Step = Over; for (int32 I = 0; I < Over; ++I) if (Name == StepNames[I]) Now.Step = I; return; } if (Now.Step == Over) return; ++Now.Age; const bool bSurvival = C.JoinGameGameType == MC264::GT_SURVIVAL, bFirst = Now.Age == 1; if (Now.Step == Walk) { Moves(PC, bSurvival); return; } if (!bSurvival) { Go(Over); return; }
+	if (!PC || !PC->Connection) return; UMCConnection& C = *PC->Connection; if (Now.Step == Unread) { const FString Name = GMCOptions.Strings.FindRef(TEXT("tutorialStep")); Now.Step = Over; for (int32 I = 0; I < Over; ++I) if (Name == StepNames[I]) Now.Step = I; return; } if (Now.Step == Over) return; ++Now.Age; const bool bSurvival = C.JoinGameGameType == MCWire::Survival, bFirst = Now.Age == 1; if (Now.Step == Walk) { Moves(PC, bSurvival); return; } if (!bSurvival) { Go(Over); return; }
 	switch (Now.Step)
 	{
 	case FindTree: if (Carries(Trees) || (bFirst && HasBrokenTrees())) Go(MakePlanks); else if (SeesTree(PC, C)) Go(PunchTree); else if (Now.Age >= 6000) Show(FindTree); break;

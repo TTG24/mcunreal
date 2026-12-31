@@ -14,7 +14,7 @@ namespace
 
 	int32 IndexOf(const FString& P) { for (int32 i = 0; i < GRun.Num(); ++i) if (GRun[i].Path == P) return i; FEntry E; E.Path = P; return GRun.Add(E); }
 	double TimeOf(const FString& P) { for (const FEntry& E : GShown) if (E.Path == P) return E.Time; return 0; }
-	TArray<FPieField> Times(const FString& Path) // getTimes
+	TArray<FPieField> Times(const FString& Path)
 	{
 		double Global = TimeOf(TEXT("root")), Total = 0; const double Self = TimeOf(Path); const FString Pre = Path + Sep; TArray<FPieField> R;
 		const auto Direct = [&](const FString& K) { return K.Len() > Pre.Len() && K.StartsWith(Pre, ESearchCase::CaseSensitive) && K.Find(FString::Chr(Sep), ESearchCase::CaseSensitive, ESearchDir::FromStart, Pre.Len()) < 0; };
@@ -53,11 +53,11 @@ void MCProfiler_Key(int32 Digit)
 	if (F.IsValidIndex(Digit - 1) && F[Digit - 1].Name != TEXT("unspecified")) GPath += FString::Chr(Sep) + F[Digit - 1].Name;
 }
 
-void MCProfiler_Draw(FMCGuiList& L, int32 GuiW, int32 GuiH) // extractRenderState, bottom offset 10
+void MCProfiler_Draw(FMCGuiList& L, int32 GuiW, int32 GuiH)
 {
 	if (!GShown.Num()) return; TArray<FPieField> List = Times(GPath); const FPieField Node = List[0]; List.RemoveAt(0);
 	const int32 CX = GuiW - 140, Left = CX - 130, Right = CX + 130, Bottom = GuiH - 10 - 5, TextY = Bottom - List.Num() * 9, CY = TextY - 62 - 5; const auto W = [&L](const FString& S) { return L.WidthOf(MCPlainText(S)); };
-	const FString Glob = Pct(Node.Global); const int32 GW = W(Glob), Zero = W(TEXT("[0] ")), TopW = Right - GW - 5 - Left - Zero; FString Name = Node.Name.Replace(TEXT("\x1e"), TEXT(".")); TArray<FString> Parts, Lines; Name.ParseIntoArray(Parts, TEXT("."), false); FString Cur; // splitNodeName
+	const FString Glob = Pct(Node.Global); const int32 GW = W(Glob), Zero = W(TEXT("[0] ")), TopW = Right - GW - 5 - Left - Zero; FString Name = Node.Name.Replace(TEXT("\x1e"), TEXT(".")); TArray<FString> Parts, Lines; Name.ParseIntoArray(Parts, TEXT("."), false); FString Cur;
 	for (int32 i = 0; i < Parts.Num();) { const FString P = (i ? TEXT(".") : TEXT("")) + Parts[i]; if (W(Cur + P) > (Lines.Num() ? TopW - 10 : TopW)) { if (Cur.IsEmpty()) { Lines.Add(P); ++i; } else { Lines.Add(Cur); Cur.Empty(); } } else { Cur += P; ++i; } }
 	if (!Cur.IsEmpty()) Lines.Add(Cur); if (!Lines.Num()) Lines.Add(FString());
 	const int32 Top = CY - 62 - (Lines.Num() - 1) * 9; L.Fill(Left - 5, Top - 5, Right + 5, Bottom + 5, -1873784752);

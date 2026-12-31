@@ -19,7 +19,7 @@ void MCItemBundleEntryWeight(const FMCHudState::FMCBundleSlotEntry& E, int64& Nu
 void FMCItemCooldowns::Read(FMCReader& R) { const FString Group = R.ReadUtf(); if (const int32 Ticks = R.ReadVarInt()) AddCooldown(Group, Ticks); else RemoveCooldown(Group); }
 void FMCItemCooldowns::Tick() { ++TickCount; Cooldowns.RemoveAll([this](const FInstance& I) { return I.EndTime <= TickCount; }); }
 float FMCItemCooldowns::Percent(const FString& Group, float Partial) const { const FInstance* I = Find(Group); return I ? FMath::Clamp((I->EndTime - TickCount - Partial) / (I->EndTime - I->StartTime), 0.0f, 1.0f) : 0; }
-void FMCItemCooldowns::AddCooldown(const FString& Group, int32 Time) { FInstance* I = Find(Group); if (!I) { I = &Cooldowns.AddDefaulted_GetRef(); I->Group = Group; } I->StartTime = TickCount; I->EndTime = TickCount + Time; }
+void FMCItemCooldowns::AddCooldown(const FString& Group, int32 Time) { FInstance* I = const_cast<FInstance*>(Find(Group)); if (!I) { I = &Cooldowns.AddDefaulted_GetRef(); I->Group = Group; } I->StartTime = TickCount; I->EndTime = TickCount + Time; }
 void FMCItemCooldowns::RemoveCooldown(const FString& Group) { Cooldowns.RemoveAll([&Group](const FInstance& I) { return I.Group == Group; }); }
 
 void MCItemDecor_Draw(FMCGuiList& L, int32 X, int32 Y, int32 Count, int32 Damage, int32 MaxDamage, float CooldownPercent, const FString& CountText, int32 BundleNum, int32 BundleDen) // wear, how full it is, how long it must rest, how many

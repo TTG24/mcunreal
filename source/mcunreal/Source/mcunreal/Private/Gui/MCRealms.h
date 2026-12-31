@@ -1,4 +1,4 @@
-// MCRealms.h: Minecraft Realms (com/mojang/realmsclient): RealmsMainScreen and every screen behind it, drawn and driven as one page
+// MCRealms.h: Minecraft Realms (com/mojang/realmsclient)
 // of the menu. The screens live in MCRealmsUi.h / MCRealmsScreens*.cpp, the service in Net/MCRealmsClient.h.
 //
 // Coordinates are GUI pixels. Key codes are the ones of MCMenu_Vk (MCMainMenu.cpp:541): 41 escape, 40 enter, 44 space, 9 tab, the arrows
@@ -24,7 +24,7 @@ void MCRealms_DrawTitleIcons(FMCGuiList& L, int32 GuiW, int32 GuiH, double NowMs
 
 // Other ways in and out, for the owners of the start options and of the pause menu.
 void MCRealms_QuickPlay(const FString& RealmId);
-struct FMCRealmsNewWorld // what the create world page made, for RealmsCreateWorldFlow
+struct FMCRealmsNewWorld
 {
 	TArray<FString> Values;            // as MCWorldRepair_Create takes them: name, game mode, difficulty, hardcore, commands, seed, structures, bonus chest, preset, biome, enabled packs, disabled packs and, for a flat world, its generator settings as JSON
 	TMap<FString, FString> Rules;      // the changed game rules

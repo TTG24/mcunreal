@@ -13,18 +13,18 @@ enum EMCComp : int32
 	MCC_MAP_ID = 49, MCC_BUNDLE_CONTENTS = 53, MCC_PROVIDES_BANNER_PATTERNS = 68, MCC_BANNER_PATTERNS = 75, MCC_BEES = 80, MCC_COOKING_FUEL = 86, MCC_BREWING_FUEL = 87
 };
 
-// ---- ItemStack ----
-bool MCMenu_SameItem(const FMCHudState::FSlot& A, const FMCHudState::FSlot& B); // isSameItemSameComponents; the order of the patch entries does not matter
+// ---- stacks ----
+bool MCMenu_SameItem(const FMCHudState::FSlot& A, const FMCHudState::FSlot& B); // the same thing with the same parts
 bool MCMenu_Matches(const FMCHudState::FSlot& A, const FMCHudState::FSlot& B);
 bool MCMenu_Has(const FMCHudState::FSlot& S, int32 Comp);
 bool MCMenu_PatchValue(const TArray<uint8>& Patch, int32 Comp, TArray<uint8>& Out, bool& bGone); // the bytes a patch gives a component, or that it takes the component away; false: it says nothing about it
-int32 MCMenu_MaxStack(const FMCHudState::FSlot& S);                             // getMaxStackSize
+int32 MCMenu_MaxStack(const FMCHudState::FSlot& S);
 
-// ---- RecipePropertySet: the first part of ClientboundUpdateRecipesPacket. R is a copy of the packet reader. ----
+// ---- groups of items that some slots take, sent by the server ----
 void MCMenu_ReadPropertySets(FMCReader R);
-bool MCMenu_PropertySet(const TCHAR* Name, int32 ItemId); // Name without namespace: "smithing_base", "brewing_reagent", ...
+bool MCMenu_PropertySet(const TCHAR* Name, int32 ItemId); // "smithing_base", "brewing_reagent" ...
 
-// ---- slots of the open menu ----
+// ---- slots of the open container ----
 bool MCMenu_MayPlace(int32 Slot, const FMCHudState::FSlot& S);
 bool MCMenu_MayPickup(int32 Slot);
 int32 MCMenu_SlotMax(int32 Slot, const FMCHudState::FSlot& S);
@@ -32,7 +32,7 @@ bool MCMenu_CanTakeForPickAll(int32 Slot);
 bool MCMenu_MoveItemStackTo(FMCHudState::FSlot& Stack, int32 Start, int32 End, bool bBackwards);
 
 void MCMenu_DoClick(int32 Slot, int32 Button, int32 Input, UMCConnection* Conn);
-void MCMenu_SlotsChanged(); // what slotsChanged does on the client; the trade list calls it too after it moved the payment
+void MCMenu_SlotsChanged(); // works out the result again; the trade list calls it too after it has moved the payment
 void MCMenu_ButtonResult(); // the result after a pattern or recipe button of loom and stonecutter
 void MCMenu_AnvilNamed();   // the result after a new name in the anvil
 bool MCMenu_CostTest(const FMCHudState::FSlot& Cost, const FMCHudState::FSlot& S);

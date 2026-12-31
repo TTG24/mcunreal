@@ -1,4 +1,4 @@
-// MCSectionGraph.h: which 16x16x16 sections can be seen from the camera: VisGraph + SectionOcclusionGraph of the 26.4 client. Unreal hides covered chunks itself;
+// MCSectionGraph.h: which 16x16x16 sections can be seen from the camera: Unreal hides covered chunks itself
 // this one feeds the F3 numbers and the debug views chunk_section_paths, chunk_section_visibility and chunk_section_octree.
 #pragma once
 
@@ -18,7 +18,7 @@ FMCViewPlanes MCDebug_ViewPlanes(const APlayerController* PC, const FVector& Eye
 
 namespace MCSectionGraph
 {
-	bool CanSee(const FMCSectionNode& N, int32 A, int32 B); // facesCanSeeEachother
+	bool CanSee(const FMCSectionNode& N, int32 A, int32 B);
 	const TMap<FIntVector, FMCSectionNode>& Update(const UMCConnection& C, const UMCWorldManager& W, const FMCViewPlanes& View); // found again when the camera changes its section or a chunk changes
 	void Counts(const FMCViewPlanes& View, int32& Rendered, int32& Total);
 	void Columns(const FMCViewPlanes& View, TSet<FIntPoint>& Out); // the chunk columns (x, z) of the visible sections

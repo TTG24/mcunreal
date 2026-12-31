@@ -1,4 +1,7 @@
-// Light of sky and blocks where the server has not told it yet.
+// MCLightEngine.h: works out the light again where a block has changed; the light of a new column comes from the server.
+//
+// First everything goes dark that may have got its light through the changed places; what is lit from elsewhere stays and is remembered as a rim. Then light spreads from the rim and from the lamps, the
+// brightest first, so that every place gets its final value the first time it is reached. A section is a "room": a place is the number of its room and of its cell, and a step to the side is an addition.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -8,37 +11,19 @@ class FMCLightEngine
 {
 public:
 	struct FChanged { int64 Key; int32 Section; bool bSky; };
-
-	void BlockChanged(TMap<int64, FMCChunk>& Chunks, int32 X, int32 Y, int32 Z, uint32 Old, uint32 New, bool bSkyLight);
-	// The chunk was replaced or dropped: its sky light source heights are no longer valid.
-	void ChunkReplaced(int64 Key) { Sources.Remove(Key); }
-	bool HasWork() const { return ToCheck.Num() > 0; }
-	void Run(TMap<int64, FMCChunk>& Chunks, bool bSkyLight, TSet<int64>& OutKeys, TArray<FChanged>& OutSections);
+	void BlockChanged(TMap<int64, FMCChunk>& Chunks, int32 X, int32 Y, int32 Z, uint32 Old, uint32 New, bool bSkyLight); // after the block is in the column
+	bool HasWork() const { return Places.Num() > 0; }
+	void Run(TMap<int64, FMCChunk>& Chunks, bool bSkyLight, TSet<int64>& OutKeys, TArray<FChanged>& OutSections);        // OutKeys: columns that look different now
 
 private:
-	struct FNode { int32 X, Y, Z; uint16 Data; };
-	TSet<FIntVector> ToCheck;                 // blockNodesToCheck
-	TMap<int64, TArray<int32>> Sources;       // ChunkSkyLightSources: lowest y with full sky light, MIN_int32 = open below the world
-	TArray<FNode> Up, Down;                   // increaseQueue, decreaseQueue (FIFO)
+	enum { None = -1, Unknown = -2 }; enum EHow { Itself, Above, Open };
+	struct FRoom { FMCChunk* Column; FMCSectionLight* Light; const FMCSection* Blocks; FIntVector At; int32 Beside[6]; uint8 Near = 0; bool bChanged = false; }; // Light null: no light is kept there, for the sky it looks like the lowest row above; At.Y counts from the lowest section with light; Near: which columns beside see a change
+	using FPlace = uint32; static constexpr int32 CellBits = 12; static int32 CellOf(FPlace P) { return P & 4095; }
 
-	// State of one Run
-	TMap<int64, FMCChunk>* Map = nullptr; bool bSky = false;
-	TSet<int64>* Keys = nullptr; TSet<FIntVector> Written;
-	int64 LastKey = MIN_int64; FMCChunk* LastChunk = nullptr; int64 LastDirty = MIN_int64;
+	TSet<FIntVector> Places; TMap<int64, FMCChunk>* Map = nullptr; bool bSky = false;
+	TArray<FRoom> Rooms; TMap<FIntVector, int32> Known; TArray<TPair<FPlace, uint8>> Dark; TArray<FPlace> Bright[16]; TArray<TPair<FPlace, int32>> FromOpen;
 
-	FMCChunk* Chunk(int32 CX, int32 CZ);
-	FMCSectionLight* Layer(int32 X, int32 Y, int32 Z, int32* OutIndex = nullptr); // null: no light stored for that section
-	bool Storing(int32 X, int32 Y, int32 Z) { return Layer(X, Y, Z) != nullptr; }
-	int32 Level(int32 X, int32 Y, int32 Z);
-	void SetLevel(int32 X, int32 Y, int32 Z, int32 Value);
-	uint32 State(int32 X, int32 Y, int32 Z, bool& bOutside);
-	const TArray<int32>* SourcesOf(int32 CX, int32 CZ);
-	int32 LowestSource(int32 X, int32 Z, int32 Default);
-	void CheckSky(int32 X, int32 Y, int32 Z);
-	void CheckBlockLight(int32 X, int32 Y, int32 Z);
-	void Increase(const FNode& N);
-	void Decrease(const FNode& N);
-	int32 EmptySectionsBelow(int32 X, int32 Y, int32 Z);
-	void FromEmptySections(int32 X, int32 Y, int32 Z, int32 Dir, int32 ToLevel, bool bIncrease, int32 Below);
-	void Propagate();
+	int32 RoomAt(const FIntVector& At); int32 Beside(int32 Room, int32 Way);
+	uint32 BlockAt(FPlace P) const; int32 LevelAt(FPlace P) const { const FMCSectionLight& L = *Rooms[P >> CellBits].Light; const int32 C = CellOf(P); return !L.bHasData ? 0 : !L.Data.Num() ? L.Flat : L.Data.GetData()[C >> 1] >> (C & 1) * 4 & 15; } void Set(FPlace P, int32 Level);
+	template<typename F> void Around(FPlace P, F Do); void Pass(TSet<int64>& OutKeys, TArray<FChanged>& OutSections); void Lose(FPlace P, int32 Had); void Shine(FPlace P, int32 Level); void Column(int32 X, int32 Z); void Darken(); void Spread();
 };

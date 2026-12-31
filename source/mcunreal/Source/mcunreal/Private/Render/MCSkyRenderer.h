@@ -10,8 +10,6 @@ class UMaterialInterface;
 
 class UTexture2D;
 void MCSky_Prepare(); // makes the materials of sky and clouds ahead (Render/MCPrepareShaders.cpp)
-const TCHAR* MCSkyHlsl();
-const TCHAR* MCCloudFogHlsl(); // after it: the clouds behind the land over SkyC (needs CloudDir and From)
 UTexture2D* MCSkyTexture();
 
 UCLASS()

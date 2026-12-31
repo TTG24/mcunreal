@@ -31,7 +31,7 @@ FRlmLines FRlmLines::Make(const FMCRichText& T, int32 MaxWidth, int32 MaxLines)
 int32 FRlmLines::Draw(FMCGuiList& L, bool bCenter, int32 X, int32 Y, int32 LineHeight, int32 Color) const { for (const FMCRichText& T : Lines) { L.String(T, bCenter ? X - MCGui_Width(T) / 2 : X, Y, Color); Y += LineHeight; } return Y; }
 
 // ---- FRlmG ----
-bool FRlmG::Over(int32 X, int32 Y, int32 W, int32 H) const { return !bNoMouse && !GRlmKeys && Mx >= X && My >= Y && Mx < X + W && My < Y + H && (!L.bClip || (Mx >= L.CX0 && Mx < L.CX1 && My >= L.CY0 && My < L.CY1)); }
+bool FRlmG::Over(int32 X, int32 Y, int32 W, int32 H) const { return !bNoMouse && !GRlmKeys && Mx >= X && My >= Y && Mx < X + W && My < Y + H && (!L.bClip || L.Edge.Has(Mx, My)); }
 void FRlmG::Tip(const TArray<FMCRichText>& Lines, ETip At, const FRlmRect& Rect, bool bReplace) { if (!Lines.Num() || (bTip && !bReplace)) return; bTip = true; TipLines = Lines; TipAt = At; TipRect = Rect; TipX = Mx; TipY = My; }
 void FRlmG::Finish()
 {
@@ -40,7 +40,7 @@ void FRlmG::Finish()
 }
 void FRlmG::Outline(int32 X, int32 Y, int32 W, int32 H, int32 C) { L.Fill(X, Y, X + W, Y + 1, C); L.Fill(X, Y + H - 1, X + W, Y + H, C); L.Fill(X, Y + 1, X + 1, Y + H - 1, C); L.Fill(X + W - 1, Y + 1, X + W, Y + H - 1, C); }
 
-// ---- focus: ScreenRectangle, CEH ----
+// ---- focus: CEH ----
 FRlmRect FRlmRect::Border(ERlmDir D) const { switch (D) { case ERlmDir::Up: return { X, Y - 1, W, 1 }; case ERlmDir::Down: return { X, Y + H, W, 1 }; case ERlmDir::Left: return { X - 1, Y, 1, H }; default: return { X + W, Y, 1, H }; } }
 static bool Rlm_Positive(ERlmDir D) { return D == ERlmDir::Down || D == ERlmDir::Right; } static bool Rlm_Vertical(ERlmDir D) { return D == ERlmDir::Down || D == ERlmDir::Up; } static ERlmDir Rlm_Opposite(ERlmDir D) { return D == ERlmDir::Up ? ERlmDir::Down : D == ERlmDir::Down ? ERlmDir::Up : D == ERlmDir::Left ? ERlmDir::Right : ERlmDir::Left; } static bool Rlm_After(ERlmDir D, int32 A, int32 B) { return Rlm_Positive(D) ? A > B : B > A; }
 void Rlm_ApplyFocus(const FRlmPath& P, bool b) { for (int32 i = 0; i + 1 < P.Num(); ++i) P[i]->SetFocusedKid(b ? P[i + 1] : nullptr); if (P.Num()) P.Last()->SetFocused(b); }
@@ -65,7 +65,7 @@ FRlmPath FRlmNode::C_InDirection(const FRlmRect& F, const FRlmPtr& Ex, const FRl
 	const ERlmDir D = N.Dir, O = Rlm_Opposite(D); const bool bV = Rlm_Vertical(D); const ERlmDir Lo = bV ? ERlmDir::Left : ERlmDir::Up, Hi = bV ? ERlmDir::Right : ERlmDir::Down; const int32 First = F.Bound(O); TArray<FRlmPtr> Can;
 	for (const FRlmPtr& K : Kids()) if (K != Ex) { const FRlmRect R = K->Rect(); if (FMath::Max(R.Bound(Lo), F.Bound(Lo)) > FMath::Min(R.Bound(Hi), F.Bound(Hi))) continue; const int32 B = R.Bound(O); if (Rlm_After(D, B, First) || (B == First && Rlm_After(D, R.Bound(D), F.Bound(D)))) Can.Add(K); }
 	Can.StableSort([&](const FRlmPtr& A, const FRlmPtr& B) { const FRlmRect X1 = A->Rect(), X2 = B->Rect(); const int32 P = X1.Bound(O), Q = X2.Bound(O); return P != Q ? (Rlm_Positive(D) ? P < Q : P > Q) : X1.Bound(Lo) < X2.Bound(Lo); }); for (const FRlmPtr& K : Can) { const FRlmPath P = K->NextFocus(N); if (P.Num()) return P; }
-	// nextFocusPathVaguelyInDirection
+
 	const auto Mid = [&](const FRlmRect& R) { return (R.Bound(Lo) + R.Bound(Hi)) / 2; }; TArray<TPair<FRlmPtr, int64>> Far; for (const FRlmPtr& K : Kids()) if (K != Ex) { const FRlmRect R = K->Rect(); if (Rlm_After(D, R.Bound(O), F.Bound(D))) { const int64 A = R.Bound(O) - F.Bound(D), B = Mid(R) - Mid(F); Far.Emplace(K, A * A + B * B); } }
 	Far.StableSort([](const TPair<FRlmPtr, int64>& A, const TPair<FRlmPtr, int64>& B) { return A.Value < B.Value; }); for (const TPair<FRlmPtr, int64>& K : Far) { const FRlmPath P = K.Key->NextFocus(N); if (P.Num()) return P; } return {};
 }
@@ -76,26 +76,28 @@ void FRlmLayout::FChild::PutX(int32 At, int32 Space) { Node->SetX(At + Rlm_Lerp(
 void FRlmLayout::FChild::PutY(int32 At, int32 Space) { const float Lo = (float)C.T, Hi = (float)(Space - Node->GetH() - C.B); Node->SetY(At + FMath::FloorToInt(Lo + C.YA * (Hi - Lo) + 0.5f)); }
 void FRlmLayout::SetX(int32 V) { for (FChild& C : Childs) C.Node->SetX(C.Node->GetX() + V - GetX()); X = V; } void FRlmLayout::SetY(int32 V) { for (FChild& C : Childs) C.Node->SetY(C.Node->GetY() + V - GetY()); Y = V; }
 void FRlmLayout::Arrange() { for (FChild& C : Childs) C.Node->Arrange(); } void FRlmLayout::VisitWidgets(TFunctionRef<void(const TSharedRef<FRlmWidget>&)> F) { for (FChild& C : Childs) C.Node->VisitWidgets(F); }
-struct FRlmDivisor { int32 Den, Quot, Mod, Rem = 0; FRlmDivisor(int32 N, int32 D) : Den(D), Quot(D > 0 ? N / D : 0), Mod(D > 0 ? N % D : 0) {} int32 Next() { int32 V = Quot; Rem += Mod; if (Rem >= Den) { Rem -= Den; ++V; } return V; } };
+static int32 Rlm_Share(int32 All, int32 Parts, int32 I) { return Parts > 0 ? (int32)((int64)All * (I + 1) / Parts - (int64)All * I / Parts) : 0; } // the I-th of parts that are as alike as whole numbers can be
+struct FRlmTracks // the rows or columns of a grid: each as big as what lies in it needs
+{
+	TArray<int32> Size, At; int32 Gap; void Need(int32 From, int32 Count, int32 Room) { if (Size.Num() < From + Count) Size.SetNumZeroed(From + Count); Room -= (Count - 1) * Gap; for (int32 I = 0; I < Count; ++I) Size[From + I] = FMath::Max(Size[From + I], Rlm_Share(Room, Count, I)); }
+	int32 Place() { int32 End = 0; for (const int32 S : Size) { At.Add(End); End += S + Gap; } return Size.Num() ? End - Gap : 0; } int32 Over(int32 From, int32 Count) const { const int32 Last = From + Count - 1; return At[Last] + Size[Last] - At[From]; }
+};
 void FRlmGrid::Arrange()
 {
-	FRlmLayout::Arrange(); int32 MR = 0, MC = 0; for (const FChild& C : Childs) { MR = FMath::Max(MR, C.Row + C.Rows - 1); MC = FMath::Max(MC, C.Col + C.Cols - 1); } TArray<int32> CW, RH, CX, RY; CW.SetNumZeroed(MC + 1); RH.SetNumZeroed(MR + 1); CX.SetNumZeroed(MC + 1); RY.SetNumZeroed(MR + 1);
-	for (const FChild& C : Childs) { FRlmDivisor A(C.FullH() - (C.Rows - 1) * RowGap, C.Rows), B(C.FullW() - (C.Cols - 1) * ColGap, C.Cols); for (int32 i = C.Row; i < C.Row + C.Rows; ++i) RH[i] = FMath::Max(RH[i], A.Next()); for (int32 i = C.Col; i < C.Col + C.Cols; ++i) CW[i] = FMath::Max(CW[i], B.Next()); }
-	for (int32 i = 1; i <= MC; ++i) CX[i] = CX[i - 1] + CW[i - 1] + ColGap; for (int32 i = 1; i <= MR; ++i) RY[i] = RY[i - 1] + RH[i - 1] + RowGap;
-	for (FChild& C : Childs) { int32 AW = ColGap * (C.Cols - 1), AH = RowGap * (C.Rows - 1); for (int32 i = C.Col; i < C.Col + C.Cols; ++i) AW += CW[i]; C.PutX(X + CX[C.Col], AW); for (int32 i = C.Row; i < C.Row + C.Rows; ++i) AH += RH[i]; C.PutY(Y + RY[C.Row], AH); } W = CX[MC] + CW[MC]; H = RY[MR] + RH[MR];
+	FRlmLayout::Arrange(); FRlmTracks Cols{ {}, {}, ColGap }, Rows{ {}, {}, RowGap }; for (const FChild& C : Childs) { Cols.Need(C.Col, C.Cols, C.FullW()); Rows.Need(C.Row, C.Rows, C.FullH()); } W = Cols.Place(); H = Rows.Place(); for (FChild& C : Childs) { C.PutX(X + Cols.At[C.Col], Cols.Over(C.Col, C.Cols)); C.PutY(Y + Rows.At[C.Row], Rows.Over(C.Row, C.Rows)); }
 }
 void FRlmFrame::Arrange() { FRlmLayout::Arrange(); int32 RW = MinW, RH = MinH; for (const FChild& C : Childs) { RW = FMath::Max(RW, C.FullW()); RH = FMath::Max(RH, C.FullH()); } for (FChild& C : Childs) { C.PutX(X, RW); C.PutY(Y, RH); } W = RW; H = RH; }
 void FRlmFrame::AlignIn(FRlmNode& N, const FRlmRect& R, float AX, float AY) { N.SetX(R.X + Rlm_Lerp(AX, 0, (float)(R.W - N.GetW()))); N.SetY(R.Y + Rlm_Lerp(AY, 0, (float)(R.H - N.GetH()))); }
-void FRlmEqual::Arrange() { FRlmLayout::Arrange(); if (!Childs.Num()) return; int32 Sum = 0, MaxH = H; for (const FChild& C : Childs) { Sum += C.FullW(); MaxH = FMath::Max(MaxH, C.FullH()); } int32 At = X; FRlmDivisor D(W - Sum, Childs.Num() - 1); for (int32 i = 0; i < Childs.Num(); ++i) { if (i) At += D.Next(); Childs[i].PutX(At, Childs[i].FullW()); At += Childs[i].FullW(); Childs[i].PutY(Y, MaxH); } H = MaxH; }
+void FRlmEqual::Arrange() { FRlmLayout::Arrange(); int32 Free = W, High = H, At = X; for (const FChild& C : Childs) { Free -= C.FullW(); High = FMath::Max(High, C.FullH()); } for (int32 I = 0; I < Childs.Num(); ++I) { FChild& C = Childs[I]; C.PutX(At, C.FullW()); C.PutY(Y, High); At += C.FullW() + Rlm_Share(Free, Childs.Num() - 1, I); } H = High; }
 int32 FRlmFrameLayout::GetW() const { return Screen->W; } int32 FRlmFrameLayout::GetH() const { return Screen->H; } int32 FRlmFrameLayout::ContentH() const { return Screen->H - HeaderH - FooterH; }
 void FRlmFrameLayout::Arrange() { Header->MinW = Footer->MinW = Contents->MinW = Screen->W; Header->MinH = HeaderH; Header->SetPos(0, 0); Header->Arrange(); Footer->MinH = FooterH; Footer->Arrange(); Footer->SetY(Screen->H - FooterH); Contents->Arrange(); Contents->SetPos(0, FMath::Min(HeaderH + MarginTop, Screen->H - FooterH - Contents->GetH())); }
 void FRlmFrameLayout::TitleHeader(const FMCRichText& T) { Header->Add(MakeShared<FRlmString>(T)); }
 
-// ---- AbstractWidget ----
+
 void FRlmWidget::Render(FRlmG& G)
 {
 	if (!bVisible) return; bHovered = G.Over(GetX(), GetY(), GetW(), GetH()); DrawWidget(G); if (!Tooltip.Num()) { bTipShown = false; return; }
-	const bool bFoc = IsFocused(), bShow = bHovered || (bFoc && GRlmKeys); if (bShow != bTipShown) { if (bShow) TipStart = G.Now; bTipShown = bShow; } if (!bShow || G.Now - TipStart < TipDelayMs) return; // WidgetTooltipHolder
+	const bool bFoc = IsFocused(), bShow = bHovered || (bFoc && GRlmKeys); if (bShow != bTipShown) { if (bShow) TipStart = G.Now; bTipShown = bShow; } if (!bShow || G.Now - TipStart < TipDelayMs) return;
 	TArray<FMCRichText> Lines; MCGui_Split(Tooltip, 170, Lines); G.Tip(Lines, !bHovered && bFoc && GRlmKeys ? FRlmG::ETip::Widget : FRlmG::ETip::Menu, Rect(), bFoc);
 }
 bool FRlmWidget::MouseClicked(const FRlmMouse& M, bool bDouble) { if (!IsActive() || M.Button || !MouseOver(M.X, M.Y)) return false; DownSound(); OnClick(M, bDouble); return true; }
@@ -131,7 +133,7 @@ void FRlmFocusText::DrawWidget(FRlmG& G)
 bool FRlmFocusText::KeyPressed(const FRlmKey& K) { if (IsActive() && K.Selection() && Link) { Link(); return true; } return false; } void FRlmFocusText::OnClick(const FRlmMouse&, bool) { if (Link) Link(); } void FRlmFocusText::Narrate(const FMCNarrationOutput& O) { O.Add(EMCNarrated::Title, MCTextString(Msg)); }
 FRlmDots::FRlmDots(const FMCRichText& T) { Msg = T; W = MCGui_Width(T); H = 28; } void FRlmDots::DrawWidget(FRlmG& G) { const int32 C = GetX() + GetW() / 2; G.L.String(Msg, C - MCGui_Width(Msg) / 2, GetY() + 2, -1); const FMCRichText D = Rlm_Lit(Rlm_Dots(G.Now)); G.L.String(D, C - MCGui_Width(D) / 2, Bottom() - 11, -8355712); }
 
-// ---- EditBox ----
+
 FRlmBox::FRlmBox(int32 InW, int32 InH, const FMCRichText& Name) { Msg = Name; W = InW; H = InH; B.Width = [](const FString& S) { return MCGui_Width(MCPlainText(S)); }; }
 void FRlmBox::SetValue(const FString& V) { Place(); B.Value = V.Left(B.MaxLength); B.bFocused = bFocus; B.DisplayPos = 0; B.Cursor = B.Highlight = B.Value.Len(); const int32 Inner = B.bBordered ? B.W - 8 : B.W; while (B.DisplayPos < B.Cursor && B.Width(B.Value.Mid(B.DisplayPos)) > Inner) ++B.DisplayPos; if (Responder) Responder(B.Value); }
 void FRlmBox::SetMaxLength(int32 V) { B.MaxLength = V; if (B.Value.Len() > V) { B.Value = B.Value.Left(V); B.Cursor = FMath::Min(B.Cursor, V); B.Highlight = FMath::Min(B.Highlight, V); if (Responder) Responder(B.Value); } }
@@ -147,13 +149,13 @@ bool FRlmBox::CharTyped(TCHAR C) { if (!IsActive() || !IsFocused() || !bEditable
 void FRlmBox::DrawWidget(FRlmG& G) { Place(); const int32 At = G.L.Ops.Num(); B.Draw(G.L, G.Now); if (B.bBordered && G.L.Ops.IsValidIndex(At) && G.L.Ops[At].Kind == FMCGuiOp::EKind::Sprite) G.L.Ops[At].Id = (bFocus && B.bCanChangeValue) || Highlighted() ? TEXT("widget/text_field_highlighted") : TEXT("widget/text_field"); if (bHovered) MCGui_RequestCursor(bEditable ? EMCCursor::IBeam : EMCCursor::NotAllowed); }
 void FRlmBox::Narrate(const FMCNarrationOutput& O) { O.Add(EMCNarrated::Title, MCNarrate_Text(TEXT("gui.narrate.editBox"), { MCTextString(Msg), B.Value })); }
 
-// ---- AbstractSliderButton ----
+
 void FRlmSlider::SetFocused(bool b) { bFocus = b; Sync(); S.SetFocused(b, true); } void FRlmSlider::OnClick(const FRlmMouse& M, bool) { Sync(); const double Old = S.Value; S.Click(M.X); After(Old); } void FRlmSlider::OnDrag(const FRlmMouse& M, double, double) { Sync(); const double Old = S.Value; S.Drag(M.X); After(Old); }
 void FRlmSlider::OnRelease(const FRlmMouse&) { S.Release(); Rlm_Click(); if (Released) Released(S.Value); } bool FRlmSlider::KeyPressed(const FRlmKey& K) { Sync(); const double Old = S.Value; if (!S.KeyPress(K.Selection(), K.Vk == 1073741904, K.Vk == 1073741903)) return false; After(Old); return true; }
 void FRlmSlider::DrawWidget(FRlmG& G) { Sync(); S.Text = Msg; S.Draw(G.L, G.bNoMouse ? MIN_int32 : G.Mx, G.bNoMouse ? MIN_int32 : G.My, G.Now); }
 void FRlmSlider::Narrate(const FMCNarrationOutput& O) { O.Add(EMCNarrated::Title, MCNarrate_Text(TEXT("gui.narrate.slider"), { MCTextString(Msg) })); if (bActive) O.Add(EMCNarrated::Usage, MCLang(!IsFocused() ? TEXT("narration.slider.usage.hovered") : S.bCanChangeValue ? TEXT("narration.slider.usage.focused") : TEXT("narration.slider.usage.focused.keyboard_cannot_change_value"))); if (Tooltip.Num()) O.Add(EMCNarrated::Hint, MCTextString(Tooltip)); }
 
-// ---- ASA + AbstractContainerWidget ----
+
 void FRlmArea::DrawBar(FRlmG& G) { if (!Scrollable()) return; const int32 BX = ScrollBarX(); G.L.Sprite(TEXT("widget/scroller_background"), BX, GetY(), 6, GetH()); G.L.Sprite(TEXT("widget/scroller"), BX, ScrollBarY(), 6, ScrollerH()); if (!G.bNoMouse && OverBar(G.Mx, G.My)) MCGui_RequestCursor(bScrolling ? EMCCursor::ResizeNS : EMCCursor::PointingHand); }
 bool FRlmArea::MouseClicked(const FRlmMouse& M, bool bDouble) { bScrolling = Scrollable() && M.Button == 0 && OverBar(M.X, M.Y); const bool b = bScrolling; return C_Clicked(M, bDouble) || b; }
 bool FRlmArea::MouseReleased(const FRlmMouse& M) { FRlmWidget::MouseReleased(M); return C_Released(M); }
@@ -249,7 +251,7 @@ void FRlmScreen::DrawAll(FRlmG& G)
 	MCNarrate_Screen(FString::Printf(TEXT("realms %p %.0f"), this, OpenedMs), Narration(), G.Now, [this](TArray<FMCNarratable>& Out) { TArray<TSharedPtr<FRlmWidget>> A; for (const FRlmPtr& C : Children) static_cast<FRlmWidget*>(C.Get())->Narratables(A); A.StableSort([](const TSharedPtr<FRlmWidget>& P, const TSharedPtr<FRlmWidget>& Q) { return P->TabGroup < Q->TabGroup; }); for (const TSharedPtr<FRlmWidget>& N : A) if (N->NarrationActive()) { FMCNarratable E; E.Id = (int32)GetTypeHash(N.Get()); E.bFocused = N->IsFocused(); E.bHovered = N->bHovered; E.Update = [N](const FMCNarrationOutput& O) { N->Narrate(O); }; Out.Add(MoveTemp(E)); } }, NarrateNavigation());
 }
 
-// ---- PopupScreen, ConfirmScreen, ConfirmLinkScreen, AlertScreen, GenericMessageScreen ----
+
 void FRlmPopup::Init()
 {
 	if (Behind) Behind->Open(W, H); Layout->Default.Center(); const int32 CW = Width - 36; Layout->Add(MakeShared<FRlmText>(Rlm_Bold(Title), CW, true)); if (!Image.IsEmpty()) Layout->Add(MakeShared<FRlmImage>(130, 64, Image, false)); for (const FMCRichText& M : Messages) Layout->Add(MakeShared<FRlmText>(M, CW, true));

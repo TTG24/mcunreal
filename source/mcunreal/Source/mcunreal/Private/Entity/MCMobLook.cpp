@@ -4,6 +4,7 @@
 #include "Entity/MCMobTraits.h"
 #include "Entity/MCModelDraw.h"
 #include "Gui/MCGuiOps.h"
+#include "Net/MCMods.h"
 #include "Net/MCRegistryData.h"
 #include "World/MCEnvironment.h"
 
@@ -26,12 +27,13 @@ template <class T> const T* RowOf(TArrayView<const T> Rows, const FString& Type)
 
 FColor WoolOf(int32 Dye) { const FColor C = GMCDye[Dye & 15]; auto Dim = [](uint8 V) { return (uint8)(V * 0.75f); }; return Dye ? FColor(Dim(C.R), Dim(C.G), Dim(C.B)) : FColor(230, 230, 230); }
 FColor Rainbow(float Age) { const int32 Ticks = FMath::FloorToInt32(Age), Step = Ticks / 25; const float Part = (Ticks % 25 + Age - Ticks) / 25; const FColor A = WoolOf(Step % 16), B = WoolOf((Step + 1) % 16); auto Mix = [Part](uint8 X, uint8 Y) { return (uint8)(X + FMath::FloorToInt32(Part * (Y - X))); }; return FColor(Mix(A.R, B.R), Mix(A.G, B.G), Mix(A.B, B.B)); } // through all colours, one in 25 ticks
-void Hide(mcm::ModelPart& P) { P.visible = false; for (auto& Q : P.Children) Hide(*Q); }
+void Hide(mcm::ModelPart& P) { P.visible = false; for (mcm::ModelPart& Q : P.Kids()) Hide(Q); }
 }
 
 bool FMCLivingVisual::Angry(int32 Key) const { return MCMob_Long(Rec, Key) > FMath::Max<int64>(0, FMCEnvironment::Get().GetGameTime()); }
 
-FString FMCLivingVisual::Skin(const mcm::RenderState& S) const
+FString FMCLivingVisual::Skin(const mcm::RenderState& S) const { return Rec.Mod ? MCMods_Skin(*Rec.Mod, UsualSkin(S), S.isBaby) : UsualSkin(S); }
+FString FMCLivingVisual::UsualSkin(const mcm::RenderState& S) const
 {
 	const bool b = S.isBaby; const FString& K = Type; FString T = b ? Look->BabyTexture : Look->Texture; auto Named_ = [&](const TCHAR* Name) { const FMCMetaValue* V = Rec.Metadata.Find(MCKey::Entity::DATA_CUSTOM_NAME); return V && V->Rich && MCTextString(*V->Rich) == Name; }; auto Young = [&](const FString& Name) { Take(T, Name + Baby_(b)); };
 	if (Is(MCTrait::Person)) return PlayerSkin.Body.StartsWith(TEXT("mob/")) ? PlayerSkin.Body.Mid(4) : PlayerSkin.Body;
@@ -82,6 +84,6 @@ void FMCLivingVisual::Layers(const mcm::RenderState& S, TArray<FLayer>& Out)
 	const bool bVillager = Type == TEXT("villager"); if (!bVillager && Type != TEXT("zombie_villager")) return; // clothes of the land, then of the job, then a badge for its level
 	struct FJob { const TCHAR* Name; uint8 Hat; }; static const FJob Jobs[] = { { TEXT("none"), 0 }, { TEXT("armorer"), 0 }, { TEXT("butcher"), 1 }, { TEXT("cartographer"), 0 }, { TEXT("cleric"), 0 }, { TEXT("farmer"), 2 }, { TEXT("fisherman"), 2 }, { TEXT("fletcher"), 2 }, { TEXT("leatherworker"), 0 }, { TEXT("librarian"), 2 }, { TEXT("mason"), 0 }, { TEXT("nitwit"), 0 }, { TEXT("shepherd"), 2 }, { TEXT("toolsmith"), 0 }, { TEXT("weaponsmith"), 0 } }; // Hat: 2 covers the head, 1 only its rim
 	const FMCMetaValue* V = Rec.Metadata.Find(bVillager ? MCKey::Villager::DATA_VILLAGER_DATA : MCKey::ZombieVillager::DATA_VILLAGER_DATA); const bool bTold = V && V->IntArr.Num() == 3; const int32 Land = bTold ? FMath::Clamp(V->IntArr[0], 0, 6) : 2, Job = bTold ? V->IntArr[1] : 0, Level = bTold ? FMath::Clamp(V->IntArr[2], 1, 5) : 1; const bool bJob = Job > 0 && Job < UE_ARRAY_COUNT(Jobs);
-	const uint8 Hat = bJob ? Jobs[Job].Hat : 0; const bool bLandHat = bVillager && (Land == 0 || Land == 4), bBare = Hat == 2 || (Hat == 1 && bLandHat); mcm::Model* Clothes = Own; if (bBare) { Clothes = Extra(b ? Look->BabyModel : Look->Model, FString(b ? Look->BabyLayer : Look->Layer)); if (mcm::ModelPart* H = Clothes && Clothes->root ? Clothes->root->Find("head") : nullptr) Hide(*H); }
+	const uint8 Hat = bJob ? Jobs[Job].Hat : 0; const bool bLandHat = bVillager && (Land == 0 || Land == 4), bBare = Hat == 2 || (Hat == 1 && bLandHat); mcm::Model* Clothes = Own; if (bBare) { Clothes = Extra(b ? Look->BabyModel : Look->Model, FString(b ? Look->BabyLayer : Look->Layer)); if (mcm::ModelPart* H = Clothes && Clothes->root ? Clothes->root->Below("head") : nullptr) Hide(*H); }
 	auto Wear = [&](mcm::Model* M, const FString& File) { if (const FString T = Type + TEXT("/") + File; MCMob_TextureExists(T)) Out.Add({ M, T }); }; Wear(Clothes, (b ? TEXT("baby/") : TEXT("type/")) + Word(TEXT("desert jungle plains savanna snow swamp taiga"), Land)); if (b || !bJob) return; constexpr int32 Nitwit = 11; Wear(Own, FString(TEXT("profession/")) + Jobs[Job].Name); if (Job != Nitwit) Wear(Own, TEXT("profession_level/") + Word(TEXT("stone iron gold emerald diamond"), Level - 1));
 }

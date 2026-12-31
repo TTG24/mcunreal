@@ -15,7 +15,7 @@ struct FMCVisualCtx
 	FString Type;                           // "oak_boat", without "minecraft:"
 	FVector At = FVector::ZeroVector;       // interpolated position: Minecraft axes, blocks
 	float YRot = 0, XRot = 0;               // interpolated entity rotation, degrees
-	float Age = 0, Partial = 0;             // tickCount + partialTicks; partialTicks
+	float Age = 0, Partial = 0;
 	FQuat Camera = FQuat::Identity;         // camera.orientation() in Minecraft axes
 	FVector CameraPos = FVector::ZeroVector;// Minecraft axes, blocks
 	FVector2D Light = FVector2D(240, 240);  // block level x 16, sky level x 16 at the entity's light probe

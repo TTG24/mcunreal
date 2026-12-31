@@ -77,7 +77,7 @@ class FMCTerrainGpuModule : public IModuleInterface
 {
 	// The engine would send crash reports and usage data of its crash program to Epic Games; both are on by default, and a game run cannot even read the player's own choice (GEditorSettingsIni is empty then, so the
 	// defaults hold). Here it gets a settings file that exists only in memory and says no. With the window off as well the crash program is never asked: nothing is shown and nothing leaves this computer.
-	// The log holds the error and the call stack. Early enough: this module starts with PostConfigInit. Check: dev/tests/nosend1.py.
+	// The log holds the error and the call stack. Early enough: Check: dev/tests/nosend1.py.
 	static void KeepToOurselves()
 	{
 		if (!GConfig || (GIsEditor && !IsRunningGame())) return;
@@ -98,8 +98,8 @@ class FMCTerrainGpuModule : public IModuleInterface
 			UE_LOG(LogMCTerrain, Log, TEXT("PRIVACY: crash reports to Epic %s, usage data %s, crash window %s"), bA ? TEXT("ON") : TEXT("off"), bB ? TEXT("ON") : TEXT("off"), V && V->GetBool() ? TEXT("off") : TEXT("ON"));
 		});
 	}
-	// Intel's frame generation takes over the window as soon as its module is loaded (PostSplashScreen, after this one), and only then. So it is always loaded, switched off (r.XeFG.Enabled 0), and the player can switch it on at any time without a new start (asked for on 2026-12-27).
-	// It stays out where there is no window (hidden tests) and with frameGeneration:-1 in options.txt, should it ever trouble a computer.
+	// Intel's frame generation takes over the window as soon as its module is loaded So it is always loaded, switched off (r.XeFG.Enabled 0), and the player can switch it on at any time without a new start (asked for on 2026-12-27).
+	// It stays out where there is no window (hidden tests)
 	// On a card of NVIDIA the frame generation of DLSS does this instead (Plugins/NVIDIA, StreamlineRHI, loaded in the same phase): only one of the two may have the window.
 	static void FrameGeneration()
 	{

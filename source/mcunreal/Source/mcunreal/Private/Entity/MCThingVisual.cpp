@@ -30,7 +30,7 @@ bool FMCThingVisual::Replay(const FMCVisualCtx& C, uint32 Look, const FVector& A
 }
 void FMCThingVisual::Keep(const FMCVisualCtx& C, const FMCItemMeshes& M, bool bBurns)
 {
-	if (!Hanging) return; static const TSet<int32> Turning = { MCItemModels::IdOf(TEXT("clock")), MCItemModels::IdOf(TEXT("compass")), MCItemModels::IdOf(TEXT("recovery_compass")) }; const FMCMetaValue* I = C.R->Metadata.Find(MCKey::ItemFrame::DATA_ITEM); bool bStill = !bBurns && !(I && I->ItemCount > 0 && Turning.Contains(I->ItemId)); Glints.Reset(); FBox B(ForceInit);
+	if (!Hanging) return; static const TSet<int32> Turning = { MCItemModels::IdOf(TEXT("clock")), MCItemModels::IdOf(TEXT("compass")), MCItemModels::IdOf(TEXT("recovery_compass")) }; const FMCMetaValue* I = C.R->Metadata.Find(MCKey::ItemFrame::DATA_ITEM); bool bStill = !bBurns && !(I && I->Stack() && Turning.Contains(I->Item->ItemId)); Glints.Reset(); FBox B(ForceInit);
 	for (const auto& Part : M) { const FString& Name = Part.Key; if (Name.StartsWith(TEXT("glint/"))) { bStill &= MCItemModels::AskGlint(Name); Glints.Add(Name); } else bStill &= !Name.EndsWith(TEXT("|g")); for (const FVector& P : Part.Value.P) B += P; }
 	bBox = B.IsValid != 0; BoxOf = C.R->MetaSerial; auto Blocks = [&C](const FVector& V) { return C.At + FVector(V.X, V.Z, V.Y) / 100; }; BoxLo = Blocks(B.Min); BoxHi = Blocks(B.Max); MCGpuModels::Keep(&Kept); Kept.bGood = bStill;
 }

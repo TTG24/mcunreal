@@ -35,7 +35,7 @@ void MCOverlays_DrawEyeQuads(FMCGuiList& L, int32 W, int32 H, const FMCOverlayIn
 	auto Card = [&](const FString& Path, double Half, const FBox2D& Uv, int32 Color, const FVector2D& Off = FVector2D::ZeroVector, double Turn = 0) // half a block away
 	{
 		constexpr double Away = 0.5; const double A = FMath::DegreesToRadians(Turn); FVector2D P[4]; for (int32 I = 0; I < 4; ++I) { const double X = I == 0 || I == 3 ? -Half : Half, Y = I < 2 ? -Half : Half, Px = X * FMath::Cos(A) - Away * FMath::Sin(A) + Off.X, Deep = X * FMath::Sin(A) + Away * FMath::Cos(A); P[I] = FVector2D((Wide * Px / Deep + 1) / 2 * W, (1 - High * (Y + Off.Y) / Deep) / 2 * H); }
-		L.Quad(Path, P[0].X, P[0].Y, Uv.Max.X, Uv.Max.Y, P[1].X, P[1].Y, Uv.Min.X, Uv.Max.Y, P[2].X, P[2].Y, Uv.Min.X, Uv.Min.Y, P[3].X, P[3].Y, Uv.Max.X, Uv.Min.Y, Color);
+		L.Quad(Path, { FMCGuiCorner{ P[0], Uv.Max }, FMCGuiCorner{ P[1], { Uv.Min.X, Uv.Max.Y } }, FMCGuiCorner{ P[2], Uv.Min }, FMCGuiCorner{ P[3], { Uv.Max.X, Uv.Min.Y } } }, Color);
 	};
 	if (In.bHasBlockOverlay) Card(In.BlockOverlayPath, 1, In.BlockUv, Ink(1, 0.1f, 0.1f, 0.1f)); if (!In.bFirstPerson || In.bIsSpectator) return; if (In.bHasWaterOverlay) Card(TEXT("textures/misc/underwater.png"), 1, FBox2D(In.WaterShift, In.WaterShift + 4), In.WaterColor);
 	if (In.bOnFire) for (const double Side : { 1.0, -1.0 }) { Card(TEXT("strip:block/fire_1"), 0.5, In.FireUv, Ink(0.9f), FVector2D(0.24 * Side, -0.3), -10 * Side); L.Ops.Last().U = In.FireFrame; }

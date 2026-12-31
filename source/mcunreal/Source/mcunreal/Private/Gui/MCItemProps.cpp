@@ -1,5 +1,6 @@
 #include "Gui/MCItemProps.h"
 #include "Generated/MCItemIcons.generated.h"
+#include "Net/MCMods.h"
 
 namespace
 {
@@ -12,8 +13,8 @@ namespace
 	const FMCItemProp* Prop(int32 Id) { return Id >= 0 && Id < (int32)UE_ARRAY_COUNT(GMCItemProps) ? &GMCItemProps[Id] : nullptr; }
 }
 
-int32 MCItem_MaxStack(int32 ItemId) { const FMCItemProp* P = Prop(ItemId); return P ? P->Stack : 64; }
-int32 MCItem_Rarity(int32 ItemId) { const FMCItemProp* P = Prop(ItemId); return P ? P->Rarity : 0; }
+int32 MCItem_MaxStack(int32 ItemId) { const FMCItemProp* P = Prop(ItemId); if (P) return P->Stack; const FMCModItem* M = MCMods_Items().Find(ItemId); return M ? M->Stack : 64; }
+int32 MCItem_Rarity(int32 ItemId) { const FMCItemProp* P = Prop(ItemId); if (P) return P->Rarity; const FMCModItem* M = MCMods_Items().Find(ItemId); return M ? M->Rarity : 0; }
 int32 MCItem_Remainder(int32 ItemId)
 {
 	const FMCItemProp* P = Prop(ItemId); if (!P || !P->Remainder[0]) return -1;

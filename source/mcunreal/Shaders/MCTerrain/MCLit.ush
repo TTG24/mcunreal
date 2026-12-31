@@ -1,5 +1,6 @@
 // MCLit.ush: what the materials of the realistic look compute (built in MCLit.cpp). Same inputs as the unlit terrain material: UV, light 0..240 (block, sky), vertex colour = tint x face shade x smooth light.
 #pragma once
+#include "/MCTerrain/MCColour.ush"
 
 float  MCHash(float2 P) { P = frac(P * float2(0.1031, 0.1030)); P += dot(P, P.yx + 33.33); return frac((P.x + P.y) * P.x); }
 float  MCNoise(float2 P) { const float2 I = floor(P), F = frac(P), U = F * F * (3 - 2 * F); return lerp(lerp(MCHash(I), MCHash(I + float2(1, 0)), U.x), lerp(MCHash(I + float2(0, 1)), MCHash(I + 1), U.x), U.y); }
@@ -40,28 +41,6 @@ struct FMCLitOut { float3 Base; float3 Normal; float Rough; float Spec; float Me
 float MCGoes(float Range, float2 Pixel) { return Range - 44.0 + 36.0 * InterleavedGradientNoise(floor(Pixel) + 5.588238 * (float)View.StateFrameIndexMod8, 0); }
 
 #if PIXELSHADER
-// texture_sampling.glsl sampleNearest(): sharp pixels without flicker, as in the unlit material
-float4 MCAtlasSample(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 du, float2 dv)
-{
-	const float2 W = max(sqrt(du * du + dv * dv), 1e-9), P = UV * Size, C = round(P) - 0.5; return T.SampleGrad(S, (C + saturate((P - C - 0.5) / (Size * W) + 0.5)) / Size, du, dv);
-}
-
-// A plant or a rail seen exactly from its edge: one pixel covers the whole picture, the small levels of the atlas say "half full" and a thin line stood there, also above and below the plant. Java has it too;
-// the user wants it gone (2026-12-28). Then the one texel under the pixel says whether there is anything
-float MCEdgeOn(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 du, float2 dv, float A)
-{
-	const float La = length(du * Size), Lb = length(dv * Size), Mx = max(La, Lb), Mn = min(La, Lb); [branch] if (Mx < 3.0 || Mx < Mn * 6.0) return A; return min(A, T.SampleLevel(S, (floor(UV * Size) + 0.5) / Size, 0).a);
-}
-
-// options.textureFiltering, as the terrain material of Render/MCChunkActor.cpp has it: 0 none, 1 four samples (RGSS) from afar, 2 and more: so many along the long side
-float4 MCAtlasFilter(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 du, float2 dv, float Kind)
-{
-	float4 C = MCAtlasSample(T, S, UV, Size, du, dv);
-	[branch] if (Kind > 1.5) { const float La = length(du * Size), Lb = length(dv * Size), Mx = max(La, Lb); [branch] if (Mx > 1.0) { const float Mn = max(max(min(La, Lb), Mx / Kind), 1.0), N = clamp(ceil(Mx / Mn), 1.0, Kind), Lod = log2(Mn); const float2 Mj = La > Lb ? du : dv; C = 0; for (float i = 0; i < N; i += 1.0) C += T.SampleLevel(S, UV + Mj * ((i + 0.5) / N - 0.5), Lod); C /= N; } }
-	else if (Kind > 0.5) { const float Mp = min(1.0 / Size.x, 1.0 / Size.y); const float2 W = sqrt(du * du + dv * dv); const float Bf = smoothstep(Mp, Mp * 2.0, max(W.x, W.y)); [branch] if (Bf > 0.0) { const float Me = max(0.0, log2(max(sqrt(length(du) * length(dv)), 1e-9) / Mp)); const float2 Of[4] = { float2(0.125, 0.375), float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125) }; float4 Sum = 0; for (int i = 0; i < 4; ++i) Sum += T.SampleLevel(S, UV + Of[i] / Size, Me); C = lerp(C, Sum * 0.25, Bf); } }
-	return C;
-}
-
 // Parallax: the ray goes from pixel to pixel of the texture, every pixel is a little pillar as high as the relief atlas says. Exact, and it ends at the first pillar that is hit: one read where the surface is at the top.
 // T: place in the atlas in pixels. Way: pixels the ray moves on the surface until it reaches the full depth. The ray stays in its sprite (16 pixels) by coming in again on the other side, as the next block has it.
 float2 MCParallax(Texture2D Relief, float2 T, float2 Way, int Steps, out float2 Side)

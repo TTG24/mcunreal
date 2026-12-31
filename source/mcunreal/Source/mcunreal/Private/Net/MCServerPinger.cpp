@@ -1,302 +1,70 @@
 #include "Net/MCServerPinger.h"
-#include "Net/MCProtocol.h"
-#include "Net/MCBuffer.h"    // FMCWriter/FMCReader wire primitives
-#include "Net/MCServerAddress.h"
 #include "Async/Async.h"
 #include "Containers/Ticker.h"
-#include "HAL/IConsoleManager.h"
-#include "Net/MCTransport.h" // FMCTransport: one select-based IO thread + socket per ping
-#include "Gui/MCHud.h"       // MCHud_Text: component NBT tag -> FMCRichText with the client language
 #include "Dom/JsonObject.h"
+#include "Gui/MCHud.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/Base64.h"
+#include "Net/MCBuffer.h"
+#include "Net/MCProtocol.h"
+#include "Net/MCServerAddress.h"
+#include "Net/MCTransport.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
-#include "Misc/Base64.h"
-#include "Windows/AllowWindowsPlatformTypes.h"
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include "Windows/HideWindowsPlatformTypes.h"
+#include <atomic>
 
-FMCServerPinger::~FMCServerPinger() = default;
-FMCServerPinger::FJob::~FJob() = default;
+struct FMCServerPinger::FAsk { std::atomic<bool> bDone{ false }, bStop{ false }; FString Host; uint16 Port = 25565; FMCServerStatus Is; TUniquePtr<FNbtTag> Words; }; // Words become a text on the game thread, which knows the language
 
 namespace
 {
-	// VarInt at Offset in Buf: bytes consumed, or -1 when incomplete (>4 continuation bytes seen, or buffer ran out).
-	int32 MC_PingTryVarInt(const TArray<uint8>& Buf, int32 Offset, int32& OutValue)
-	{
-		uint32 Result = 0;
-		int32 Shift = 0;
-		for (int32 i = 0; i < 5; ++i)
-		{
-			if (Offset + i >= Buf.Num()) return -1;
-			const uint8 B = Buf[Offset + i];
-			Result |= (uint32)(B & 0x7F) << Shift;
-			if ((B & 0x80) == 0) { OutValue = (int32)Result; return i + 1; }
-			Shift += 7;
-		}
-		return -1;
-	}
-
-	TArray<uint8> MC_PingFrame(uint8 PacketId, const TArray<uint8>& Body)
-	{
-		FMCWriter W;
-		W.WriteVarInt(Body.Num() + 1); // id varint is 1 byte for ids < 128
-		W.WriteVarInt(PacketId);
-		W.WriteBytes(Body);
-		return W.Data;
-	}
-
-	int64 MC_PingNowMs() { return (int64)(FPlatformTime::Seconds() * 1000.0); }
-
-	// Status JSON (a Component) -> NBT tag shape MCRichText_FromNbt consumes: strings, compounds, lists, numbers, bools map 1:1.
-	TUniquePtr<FNbtTag> MC_StatusJsonToTag(const TSharedPtr<FJsonValue>& V)
-	{
-		if (!V.IsValid()) return nullptr;
-		TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>();
-		switch (V->Type) // FJsonValue.Type is
-		{
-		case EJson::String:
-			T->Type = ENbtType::String; T->Str = V->AsString(); return T;
-		case EJson::Number:
-		{
-			const double D = V->AsNumber();
-			if (D == FMath::FloorToDouble(D) && FMath::Abs(D) <= 2147483647.0) { T->Type = ENbtType::Int; T->I = (int32)D; }
-			else { T->Type = ENbtType::Float; T->F = (float)D; }
-			return T;
-		}
-		case EJson::Boolean:
-			T->Type = ENbtType::Byte; T->B = V->AsBool() ? 1 : 0; return T;
-		case EJson::Object:
-		{
-			T->Type = ENbtType::Compound;
-			const TSharedPtr<FJsonObject> O = V->AsObject();
-			if (!O.IsValid()) return nullptr;
-			for (const TPair<FString, TSharedPtr<FJsonValue>>& Field : O->Values)
-			{
-				if (TUniquePtr<FNbtTag> Child = MC_StatusJsonToTag(Field.Value)) T->Compound.Add(Field.Key, MoveTemp(Child));
-			}
-			return T;
-		}
-		case EJson::Array:
-		{
-			const TArray<TSharedPtr<FJsonValue>> Items = V->AsArray();
-			if (Items.IsEmpty()) return nullptr;
-			T->Type = ENbtType::List;
-			bool bAllCompound = true;
-			for (const TSharedPtr<FJsonValue>& Item : Items) if (!Item.IsValid() || Item->Type != EJson::Object) bAllCompound = false;
-			T->ListElementType.Add(bAllCompound ? ENbtType::Compound : ENbtType::String);
-			for (const TSharedPtr<FJsonValue>& Item : Items)
-			{
-				TUniquePtr<FNbtTag> Child = MC_StatusJsonToTag(Item);
-				if (!Child) { Child = MakeUnique<FNbtTag>(); Child->Type = ENbtType::String; } // null element: empty literal
-				T->List.Add(MoveTemp(Child));
-			}
-			return T;
-		}
-		default:
-			return nullptr; // Null
-		}
-	}
-
-	bool MC_StatusReadResponse(const FString& Json, TFunctionRef<FMCRichText(const FNbtTag&)> Text, FMCServerStatus& S)
-	{
-		TSharedPtr<FJsonObject> Root;
-		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Json);
-		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid()) return false;
-
-		if (const TSharedPtr<FJsonValue> Desc = Root->TryGetField(TEXT("description"))) // TryGetField returns by value (JsonObject.h:355)
-		{
-			if (const TUniquePtr<FNbtTag> Tag = MC_StatusJsonToTag(Desc)) S.Description = Text(*Tag);
-		}
-
-		if (const TSharedPtr<FJsonValue> Players = Root->TryGetField(TEXT("players")))
-		{
-			const TSharedPtr<FJsonObject>* P = nullptr; // TryGetObject takes const TSharedPtr<FJsonObject>*& (JsonValue.h:90)
-			if (Players->TryGetObject(P) && P) // TryGetObject succeeds only for objects and always yields a non-null FJsonObject
-			{
-				S.bHasPlayers = (*P)->TryGetNumberField(TEXT("max"), S.MaxPlayers) && (*P)->TryGetNumberField(TEXT("online"), S.OnlinePlayers); // both are needed
-				if (const TSharedPtr<FJsonValue> Sample = (*P)->TryGetField(TEXT("sample")))
-				{
-					const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
-					if (Sample->TryGetArray(Items))
-					{
-						for (const TSharedPtr<FJsonValue>& Item : *Items)
-						{
-							const TSharedPtr<FJsonObject>* Entry = nullptr;
-							if (Item.IsValid() && Item->TryGetObject(Entry) && Entry)
-							{
-								FMCStatusSample Sam;
-								Sam.Id = (*Entry)->GetStringField(TEXT("id"));
-								Sam.Name = (*Entry)->GetStringField(TEXT("name")); // NameAndId.CODEC fieldOf "name"
-								S.Sample.Add(MoveTemp(Sam));
-							}
-						}
-					}
-				}
-			}
-		}
-
-		if (const TSharedPtr<FJsonValue> Version = Root->TryGetField(TEXT("version")))
-		{
-			const TSharedPtr<FJsonObject>* V = nullptr;
-			if (Version->TryGetObject(V) && V)
-			{
-				S.bHasVersion = (*V)->TryGetStringField(TEXT("name"), S.VersionName) && (*V)->TryGetNumberField(TEXT("protocol"), S.VersionProtocol); // both are needed
-			}
-		}
-
-		if (const TSharedPtr<FJsonValue> Favicon = Root->TryGetField(TEXT("favicon")))
-		{
-			FString Icon;
-			static const FString Prefix = TEXT("data:image/png;base64,");
-			if (Favicon->TryGetString(Icon) && Icon.StartsWith(Prefix)) // FJsonValue::TryGetString is a direct member (JsonValue.h)
-			{
-				Icon = Icon.RightChop(Prefix.Len());
-				Icon.ReplaceInline(TEXT("\n"), TEXT(""));
-				FBase64::Decode(Icon, S.Favicon);
-			}
-		}
-
-		if (const TSharedPtr<FJsonValue> Secure = Root->TryGetField(TEXT("enforcesSecureChat")))
-		{
-			bool bVal = false;
-			if (Secure->TryGetBool(bVal)) S.bEnforcesSecureChat = bVal;
-		}
-
-		if (const TSharedPtr<FJsonValue> Contact = Root->TryGetField(TEXT("contact")))
-		{
-			FString Val;
-			if (Contact->TryGetString(Val)) S.Contact = Val;
-		}
-		return true;
-	}
-}
-
-void FMCServerPinger::Ping(const FString& Address, TFunction<void(const FMCServerStatus&)> Done)
+using FTag = TUniquePtr<FNbtTag>; using FValue = TSharedPtr<FJsonValue>; constexpr double Patience = 30; // seconds without a word
+FTag TagOf(const FValue& V) // a text as the game itself sends it; null for nothing
 {
-	TUniquePtr<FPing> Entry = MakeUnique<FPing>();
-	MCServerAddress_Parse(Address, Entry->Host, Entry->Port); Entry->Done = MoveTemp(Done);
-	Entry->Job = MakeShared<FJob, ESPMode::ThreadSafe>();
-	Async(EAsyncExecution::Thread, [Job = Entry->Job, Host = Entry->Host, Port = Entry->Port]
-	{
-		FString Ip; uint16 RealPort = 0;
-		if (MCServerAddress_Resolve(Host, Port, Ip, RealPort)) { Job->bResolved = true; TUniquePtr<FMCTransport> T = MakeUnique<FMCTransport>(); if (T->Connect(Ip, RealPort)) Job->Transport = MoveTemp(T); }
-		Job->bReady = true;
-	});
-	Pings.Add(MoveTemp(Entry));
+	FTag T = MakeUnique<FNbtTag>(); const TArray<FValue>* All; const TSharedPtr<FJsonObject>* O; if (!V || V->IsNull()) return nullptr; if (V->Type == EJson::String) { T->Type = ENbtType::String; T->Str = V->AsString(); } else if (V->Type == EJson::Boolean) { T->Type = ENbtType::Byte; T->B = V->AsBool(); }
+	else if (V->Type == EJson::Number) { const double D = V->AsNumber(); const int32 I = (int32)FMath::Clamp<double>(D, MIN_int32, MAX_int32); T->Type = I == D ? ENbtType::Int : ENbtType::Float; if (I == D) T->I = I; else T->F = (float)D; }
+	else if (V->TryGetObject(O)) { T->Type = ENbtType::Compound; for (const auto& F : (*O)->Values) if (FTag Child = TagOf(F.Value)) T->Compound.Add(FString(F.Key), MoveTemp(Child)); }
+	else if (V->TryGetArray(All) && All->Num()) { T->Type = ENbtType::List; for (const FValue& One : *All) { FTag Child = TagOf(One); if (!Child) { Child = MakeUnique<FNbtTag>(); Child->Type = ENbtType::String; } T->List.Add(MoveTemp(Child)); } } else return nullptr; return T;
+}
+bool Read(const FString& Json, FMCServerStatus& S, FTag& Words)
+{
+	TSharedPtr<FJsonObject> All; if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), All) || !All) return false; const TSharedPtr<FJsonObject>* O; const TArray<FValue>* L; FString Picture; Words = TagOf(All->TryGetField(TEXT("description")));
+	if (All->TryGetObjectField(TEXT("players"), O)) { S.bHasPlayers = (*O)->TryGetNumberField(TEXT("max"), S.MaxPlayers) && (*O)->TryGetNumberField(TEXT("online"), S.OnlinePlayers); if ((*O)->TryGetArrayField(TEXT("sample"), L)) for (const FValue& V : *L) if (const TSharedPtr<FJsonObject>* P; V && V->TryGetObject(P)) { FMCStatusSample& One = S.Sample.AddDefaulted_GetRef(); (*P)->TryGetStringField(TEXT("id"), One.Id); (*P)->TryGetStringField(TEXT("name"), One.Name); } }
+	if (All->TryGetObjectField(TEXT("version"), O)) S.bHasVersion = (*O)->TryGetStringField(TEXT("name"), S.VersionName) && (*O)->TryGetNumberField(TEXT("protocol"), S.VersionProtocol); // half of either is as good as none
+	if (All->TryGetStringField(TEXT("favicon"), Picture) && Picture.RemoveFromStart(TEXT("data:image/png;base64,"))) { Picture.ReplaceInline(TEXT("\n"), TEXT("")); FBase64::Decode(Picture, S.Favicon); } return true;
+}
+bool Next(TArray<uint8>& In, TArray<uint8>& Packet) // takes the first whole packet out; its length stands before it, seven bits a byte
+{
+	uint32 Long = 0; int32 At = 0; for (bool bMore = true; bMore; ++At) { if (At > 4 || At >= In.Num()) return false; Long |= (uint32)(In[At] & 127) << At * 7; bMore = In[At] > 127; } if (Long > (uint32)(In.Num() - At)) return false; Packet = TArray<uint8>(&In[0] + At, (int32)Long); In.RemoveAt(0, At + (int32)Long); return true;
+}
+void Say(FMCTransport& To, uint8 Id, const FMCWriter& What) { FMCWriter W; W.WriteVarInt(What.Data.Num() + 1); W.WriteVarInt(Id); W.WriteBytes(What.Data); To.SendRaw(W.Data.GetData(), W.Data.Num()); }
 }
 
+void FMCServerPinger::Ping(const FString& Address, FDone Done)
+{
+	const TSharedPtr<FAsk> A = MakeShared<FAsk>(); MCServerAddress_Parse(Address, A->Host, A->Port); Asks.Emplace(A, MoveTemp(Done)); Async(EAsyncExecution::Thread, [A]
+	{
+		FMCServerStatus& S = A->Is; FString Ip; uint16 Port = 0; FMCTransport Wire; ON_SCOPE_EXIT { Wire.Close(); A->bDone = true; }; if (!MCServerAddress_Resolve(A->Host, A->Port, Ip, Port)) return; if (!Wire.Connect(Ip, Port)) { S.bUnreachable = true; return; }
+		FMCWriter Hello; Hello.WriteVarInt(MCWire::Protocol); Hello.WriteUtf(A->Host, 1024); Hello.WriteUShort(A->Port); Hello.WriteVarInt(1); Say(Wire, 0, Hello); Say(Wire, 0, FMCWriter()); // who asks, and that it only wants to know; then the question itself
+		TArray<uint8> In, Packet; double Heard = FPlatformTime::Seconds(), Asked = 0; while (!A->bStop)
+		{
+			const bool bOpen = Wire.IsConnected(); TArray<uint8> New; Wire.PollReceived(New); const double Now = FPlatformTime::Seconds(); if (New.Num()) { In.Append(New); Heard = Now; } // a server may answer and hang up at once
+			while (Next(In, Packet)) { FMCReader R(Packet.GetData(), Packet.Num()); const int32 Id = Packet.Num() ? R.ReadVarInt() : -1; if (Id == 1 && Asked > 0) { S.PingMs = (int64)((Now - Asked) * 1000); return; } if (Id) continue; if (Asked > 0 || !Read(R.ReadUtf(MAX_int32), S, A->Words)) return; S.bOk = true; Asked = FPlatformTime::Seconds(); FMCWriter W; W.WriteLong((int64)(Asked * 1000)); Say(Wire, 1, W); } // the second question measures the way
+			if (!bOpen || Now - Heard > Patience) return; FPlatformProcess::Sleep(Asked > 0 ? 0.001f : 0.01f);
+		}
+	});
+}
 void FMCServerPinger::Tick()
 {
-	// Completed callbacks fire after the loop: Done may Ping() again and mutate Pings.
-	struct FDone { TFunction<void(const FMCServerStatus&)> Done; FMCServerStatus Status; };
-	TArray<FDone> Completed;
-
-	TArray<TUniquePtr<FPing>> Now = MoveTemp(Pings); Pings.Reset();
-	for (TUniquePtr<FPing>& Entry : Now)
-	{
-
-		if (Entry->Job)
-		{
-			if (!Entry->Job->bReady) { Pings.Add(MoveTemp(Entry)); continue; }
-			Entry->Transport = MoveTemp(Entry->Job->Transport); const bool bResolved = Entry->Job->bResolved; Entry->Job.Reset(); Entry->LastData = FPlatformTime::Seconds();
-			if (!Entry->Transport) { Entry->Status.bUnreachable = bResolved; Entry->Status.ErrorTextKey = TEXT("multiplayer.status.cannot_connect"); Completed.Add(FDone{ MoveTemp(Entry->Done), MoveTemp(Entry->Status) }); continue; }
-			FMCWriter W; W.WriteVarInt(MC264::ProtocolVersion); W.WriteUtf(Entry->Host, 1024); W.WriteUShort(Entry->Port); W.WriteVarInt(1); // ClientIntentionPacket: protocol, the typed host and port, intention STATUS
-			TArray<uint8> Out = MC_PingFrame(0x00, W.Data); Out.Append(MC_PingFrame(0x00, TArray<uint8>())); // and the empty status request
-			Entry->Transport->SendRaw(Out.GetData(), Out.Num());
-		}
-		const bool bOpen = Entry->Transport->IsConnected(); // read before the last bytes are taken: a server may answer and close at once
-
-		TArray<uint8> Received;
-		Entry->Transport->PollReceived(Received);
-		Entry->Buf.Append(Received); if (Received.Num()) Entry->LastData = FPlatformTime::Seconds();
-
-		// Consume whole frames: [VarInt len][VarInt packetId][payload].
-		int32 Offset = 0;
-		while (true)
-		{
-			int32 FrameLen = 0;
-			const int32 VLen = MC_PingTryVarInt(Entry->Buf, Offset, FrameLen);
-			if (VLen < 0 || Offset + VLen + FrameLen > Entry->Buf.Num()) break; // incomplete frame: wait for more bytes
-			if (FrameLen <= 0) { ++Offset; continue; }                          // degenerate length: skip the byte, keep scanning
-			FMCReader R(Entry->Buf.GetData() + Offset + VLen, FrameLen);
-			const int32 PacketId = R.ReadVarInt();
-			const TArray<uint8> Payload = R.ReadBytes(FrameLen - R.Tell());
-			Entry->Buf.RemoveAt(0, Offset + VLen + FrameLen);
-			Offset = 0;
-
-			if (PacketId == 0x00 && !Entry->bReceivedPing)
-			{
-				Entry->bReceivedPing = true;
-				FMCReader PR(Payload.GetData(), Payload.Num()); // FMCReader takes (const uint8*, int32) (MCBuffer.h:77)
-				int32 JsonLen = PR.ReadVarInt(); JsonLen = FMath::Clamp(JsonLen, 0, PR.Remaining()); // lenientJson(32767) counts characters, not bytes
-				const TArray<uint8> JsonBytes = PR.ReadBytes(JsonLen);
-				FString Json;
-				{
-					const FUTF8ToTCHAR Conv(reinterpret_cast<const char*>(JsonBytes.GetData()), JsonBytes.Num());
-					Json = FString::ConstructFromPtrSize(Conv.Get(), Conv.Length()); // FString(ptr, n) would take n as slack and read past the end
-				}
-				const auto Text = [](const FNbtTag& T) { return MCHud_Text(T); };
-				if (MC_StatusReadResponse(Json, Text, Entry->Status))
-				{
-					Entry->Status.bOk = true;
-					Entry->PingStart = MC_PingNowMs();
-					FMCWriter W;
-					W.WriteLong(Entry->PingStart);
-					const TArray<uint8> Frame = MC_PingFrame(0x01, W.Data);
-					Entry->Transport->SendRaw(Frame.GetData(), Frame.Num());
-					Entry->bSuccess = true;
-				}
-				else
-				{
-					Entry->Transport->Close(); // JSON decode failure breaks the connection; onDisconnect then reports cannot_connect
-				}
-			}
-			else if (PacketId == 0x00)
-			{
-				Entry->Transport->Close();
-			}
-			else if (PacketId == 0x01)
-			{
-				FMCReader PR(Payload.GetData(), Payload.Num());
-				PR.ReadLong();
-				Entry->Status.PingMs = MC_PingNowMs() - Entry->PingStart;
-				Entry->Transport->Close();
-				Entry->bDone = true;
-				Completed.Add(FDone{ MoveTemp(Entry->Done), MoveTemp(Entry->Status) });
-			}
-		}
-
-		if (Entry->bDone) continue;
-		if (!bOpen || !Entry->Transport->IsConnected() || FPlatformTime::Seconds() - Entry->LastData > 30.0)
-		{
-			if (!Entry->bSuccess) { Entry->Status.bOk = false; Entry->Status.ErrorTextKey = TEXT("multiplayer.status.cannot_connect"); }
-			Completed.Add(FDone{ MoveTemp(Entry->Done), MoveTemp(Entry->Status) }); continue;
-		}
-		Pings.Add(MoveTemp(Entry)); // back in; order within one tick is irrelevant (Java iterates a synchronized list too)
-	}
-
-	for (FDone& Finished : Completed) Finished.Done(Finished.Status);
+	TArray<TPair<TSharedPtr<FAsk>, FDone>> Come; for (int32 I = 0; I < Asks.Num(); ) if (Asks[I].Key->bDone) { Come.Add(MoveTemp(Asks[I])); Asks.RemoveAt(I); } else ++I; for (const auto& C : Come) { FAsk& A = *C.Key; if (A.Words) A.Is.Description = MCHud_Text(*A.Words); C.Value(A.Is); } // whoever is told may ask again
 }
+void FMCServerPinger::Cancel() { for (const auto& A : Asks) A.Key->bStop = true; Asks.Reset(); }
 
-void FMCServerPinger::Cancel()
-{
-	for (const TUniquePtr<FPing>& Entry : Pings) if (Entry->Transport) Entry->Transport->Close();
-	Pings.Empty();
-}
-// mc.test.slp <address>: logs the answer (tests)
 FMCRichText MCStatus_ComponentFromJson(const FString& Json)
 {
-	TArray<TSharedPtr<FJsonValue>> A; // wrapped in a list, because a component may be a bare string
-	const TSharedRef<TJsonReader<>> Rd = TJsonReaderFactory<>::Create(TEXT("[") + Json + TEXT("]"));
-	if (FJsonSerializer::Deserialize(Rd, A) && A.Num() > 0)
-		if (const TUniquePtr<FNbtTag> Tag = MC_StatusJsonToTag(A[0])) return MCHud_Text(*Tag);
-	return MCPlainText(Json);
+	TArray<FValue> A; if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(TEXT("[") + Json + TEXT("]")), A) && A.Num()) if (const FTag T = TagOf(A[0])) return MCHud_Text(*T); return MCPlainText(Json); // it may be a bare word, which only a list can hold
 }
-
-static FAutoConsoleCommand GMCTestPing(TEXT("mc.test.slp"), TEXT("mc.test.slp <address>"), FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A)
+static FAutoConsoleCommand GMCTestPing(TEXT("mc.test.slp"), TEXT("mc.test.slp <address>: logs the answer"), FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A)
 {
-	if (!A.Num()) return; TSharedRef<FMCServerPinger> P = MakeShared<FMCServerPinger>(); TSharedRef<bool> bDone = MakeShared<bool>(false); const FString Addr = A[0];
-	P->Ping(Addr, [bDone, Addr](const FMCServerStatus& S) { *bDone = true; UE_LOG(LogTemp, Display, TEXT("PING %s ok %d unreachable %d motd '%s' version '%s' %d players %d/%d icon %d ping %lld"), *Addr, S.bOk, S.bUnreachable, *MCTextString(S.Description), *S.VersionName, S.VersionProtocol, S.OnlinePlayers, S.MaxPlayers, S.Favicon.Num(), S.PingMs); });
+	if (!A.Num()) return; const TSharedRef<FMCServerPinger> P = MakeShared<FMCServerPinger>(); const TSharedRef<bool> bDone = MakeShared<bool>(false); P->Ping(A[0], [bDone, At = A[0]](const FMCServerStatus& S) { *bDone = true; UE_LOG(LogTemp, Display, TEXT("PING %s ok %d unreachable %d motd '%s' version '%s' %d players %d/%d icon %d ping %lld"), *At, S.bOk, S.bUnreachable, *MCTextString(S.Description), *S.VersionName, S.VersionProtocol, S.OnlinePlayers, S.MaxPlayers, S.Favicon.Num(), S.PingMs); });
 	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([P, bDone](float) { P->Tick(); return !*bDone; }));
 }));

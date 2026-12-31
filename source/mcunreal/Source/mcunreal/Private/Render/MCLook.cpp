@@ -9,6 +9,7 @@
 #include "MCLitVoxel.h"
 #include "MCUltra.h"
 #include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
 #include "World/MCClimate.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -37,7 +38,6 @@
 #include "MCTerrainGpu.h"
 #include "World/MCWorldManager.h"
 
-float MCTexFilterValue(); // Render/MCChunkActor.cpp
 static std::atomic<int32> GStep{ 0 }; static int32 GVersion = 1; static TWeakObjectPtr<AMCLitLook> GLook;
 struct FTwins { TWeakObjectPtr<UTexture2D> Of; UMaterialInterface* Lit[2] = {}; }; static TMap<UMaterialInterface*, FTwins> GTwins; static TMap<UMaterialInterface*, UMaterialInterface*> GBack; // unlit -> lit, lit -> unlit; both are rooted
 bool MCLook_On() { return GStep > 0; }
@@ -87,7 +87,7 @@ void MCLook_Options()
 
 UMaterialInterface* MCLook_Terrain(int32 Kind)
 {
-	static const EMCLitMaterial Of[4] = { EMCLitMaterial::Solid, EMCLitMaterial::Water, EMCLitMaterial::Glass, EMCLitMaterial::GlassMesh }; return MCLook_On() && GLook.IsValid() ? GLook->Material(Of[Kind]) : nullptr;
+	static const EMCLitMaterial Of[3] = { EMCLitMaterial::Solid, EMCLitMaterial::Water, EMCLitMaterial::Glass }; return MCLook_On() && GLook.IsValid() ? GLook->Material(Of[Kind]) : nullptr;
 }
 
 UMaterialInterface* MCLook_For(UMaterialInterface* M, bool bMesh)
@@ -167,36 +167,36 @@ const FMCSkinMask* MCLook_Mask(UMaterialInterface* M)
 	FTexture2DMipMap& Mip = D->Mips[0]; const int32 N = Mip.SizeX * Mip.SizeY; if (Mip.BulkData.GetBulkDataSize() < N * 4) return nullptr; if (const FColor* C = (const FColor*)Mip.BulkData.LockReadOnly()) { Out = MakeUnique<FMCSkinMask>(); Out->W = Mip.SizeX; Out->H = Mip.SizeY; Out->Bits.Init(false, N); int32 Holes = 0; for (int32 i = 0; i < N; ++i) { const bool b = C[i].A > 25; Out->Bits[i] = b; Holes += b ? 0 : 1; } if (!Holes) Out.Reset(); } Mip.BulkData.Unlock(); if (Out) Out->Mean = Mean(Tex); return Out.Get();
 }
 
-static void NearMeshes(UMCWorldManager& WM, const FVector& Eye, bool bAnew) // chests, beds, signs, banners, and the glass and ice of the near chunks: they have meshes of their own. Looked at ten times a second, handed over when something has changed
+static void NearMeshes(UMCWorldManager& WM, const FVector& Eye, bool bAnew) // chests, beds, signs, banners: they have meshes of their own. Looked at ten times a second, handed over when something has changed
 {
 	static double Next = 0.0; static uint32 Was = 0; const double Now = FPlatformTime::Seconds(); if (bAnew) Was = 0; else if (Now < Next) return; Next = Now + 0.1;
-	const int32 CX = FMath::FloorToInt32(Eye.X / 1600.0), CZ = FMath::FloorToInt32(Eye.Y / 1600.0); struct FOne { UProceduralMeshComponent* C; bool bGlass; }; TArray<FOne> All; uint32 Sum = 1; const auto& Actors = WM.GetChunkActors();
-	for (int32 z = -3; z <= 3; ++z) for (int32 x = -3; x <= 3; ++x) if (const TObjectPtr<AMCChunkActor>* A = Actors.Find(((int64)(CX + x) << 32) | (uint32)(CZ + z)); A && IsValid(A->Get())) for (int32 k = 0; k < 3; ++k)
+	const int32 CX = FMath::FloorToInt32(Eye.X / 1600.0), CZ = FMath::FloorToInt32(Eye.Y / 1600.0); TArray<UProceduralMeshComponent*> All; uint32 Sum = 1; const auto& Actors = WM.GetChunkActors();
+	for (int32 z = -3; z <= 3; ++z) for (int32 x = -3; x <= 3; ++x) if (const TObjectPtr<AMCChunkActor>* A = Actors.Find(((int64)(CX + x) << 32) | (uint32)(CZ + z)); A && IsValid(A->Get())) for (UProceduralMeshComponent* C : { (*A)->SpecialMesh.Get(), (*A)->SpecialMoving.Get() })
 	{
-		UProceduralMeshComponent* C = k == 1 ? (*A)->GetSemiMesh() : k ? (*A)->SpecialMoving.Get() : (*A)->SpecialMesh.Get(); if (!C || !C->GetNumSections()) continue; bool bAny = false;
+		if (!C || !C->GetNumSections()) continue; bool bAny = false;
 		for (int32 s = 0; s < C->GetNumSections(); ++s) if (const FProcMeshSection* S = C->GetProcMeshSection(s); S && S->ProcVertexBuffer.Num() && S->ProcIndexBuffer.Num() >= 3) // 40 of the places say whether it is another shape
 		{
 			bAny = true; const int32 N = S->ProcVertexBuffer.Num(), Step = FMath::Max(1, N / 40); Sum = HashCombineFast(Sum, HashCombineFast(N, ::GetTypeHash(CX + x) * 31 + ::GetTypeHash(CZ + z))); for (int32 i = 0; i < N; i += Step) { const FVector3f P(S->ProcVertexBuffer[i].Position); Sum = FCrc::MemCrc32(&P, 12, Sum); }
 		}
-		if (bAny) All.Add({ C, k == 1 });
+		if (bAny) All.Add(C);
 	}
-	MCUltra_SeesGlass(WM.HasFarGlass() || All.ContainsByPredicate([](const FOne& O) { return O.bGlass; }));
-	if (Sum == Was) return; Was = Sum; const FIntVector Base(FMath::FloorToInt32(Eye.X / 100.0), FMath::FloorToInt32(Eye.Y / 100.0), FMath::FloorToInt32(Eye.Z / 100.0)); const FMCAtlasLayout& Lay = MCAtlas(); TArray<FMCUltraCorner> Solid, Glass;
-	for (const FOne& O : All) for (int32 s = 0; s < O.C->GetNumSections(); ++s)
+	MCUltra_SeesGlass(WM.HasFarGlass());
+	if (Sum == Was) return; Was = Sum; const FIntVector Base(FMath::FloorToInt32(Eye.X / 100.0), FMath::FloorToInt32(Eye.Y / 100.0), FMath::FloorToInt32(Eye.Z / 100.0)); const FMCAtlasLayout& Lay = MCAtlas(); TArray<FMCUltraCorner> Solid;
+	for (const UProceduralMeshComponent* C : All) for (int32 s = 0; s < C->GetNumSections(); ++s)
 	{
-		const FProcMeshSection* S = O.C->GetProcMeshSection(s); if (!S || !S->bSectionVisible) continue; FColor Look = FColor::White;
-		if (!O.bGlass) { UMaterialInterface* const* U = GBack.Find(O.C->GetMaterial(s)); const FTwins* T = U ? GTwins.Find(*U) : nullptr; if (!T) continue; Look = Mean(T->Of.Get()); } // only what is drawn with light: no beams, portals, cracks
-		TArray<FMCUltraCorner>& Out = O.bGlass ? Glass : Solid; if (Out.Num() > 4 * 60000) break; const FTransform& At = O.C->GetComponentTransform(); const FVector Off(Base.X, Base.Y, Base.Z); const auto Put = [&](uint32 i)
+		const FProcMeshSection* S = const_cast<UProceduralMeshComponent*>(C)->GetProcMeshSection(s); if (!S || !S->bSectionVisible) continue; FColor Look = FColor::White;
+		{ UMaterialInterface* const* U = GBack.Find(C->GetMaterial(s)); const FTwins* T = U ? GTwins.Find(*U) : nullptr; if (!T) continue; Look = Mean(T->Of.Get()); } // only what is drawn with light: no beams, portals, cracks
+		TArray<FMCUltraCorner>& Out = Solid; if (Out.Num() > 4 * 60000) break; const FTransform& At = C->GetComponentTransform(); const FVector Off(Base.X, Base.Y, Base.Z); const auto Put = [&](uint32 i)
 		{
-			const FProcMeshVertex& V = S->ProcVertexBuffer[i]; FMCUltraCorner& C = Out.AddDefaulted_GetRef(); C.P = FVector3f(At.TransformPosition(V.Position) / 100.0 - Off); C.UV = FVector2f((float)(V.UV0.X + V.UV2.X) * Lay.W, (float)(1.0 - V.UV0.Y - V.UV2.Y) * Lay.H);
-			C.Tint = FColor((uint8)(Look.R * V.Color.R / 255), (uint8)(Look.G * V.Color.G / 255), (uint8)(Look.B * V.Color.B / 255)); C.Block = (uint8)FMath::Clamp(V.UV1.X, 0.0, 240.0); C.Sky = (uint8)FMath::Clamp(V.UV1.Y, 0.0, 240.0);
+			const FProcMeshVertex& V = S->ProcVertexBuffer[i]; FMCUltraCorner& New = Out.AddDefaulted_GetRef(); New.P = FVector3f(At.TransformPosition(V.Position) / 100.0 - Off); New.UV = FVector2f((float)(V.UV0.X + V.UV2.X) * Lay.W, (float)(1.0 - V.UV0.Y - V.UV2.Y) * Lay.H);
+			New.Tint = FColor((uint8)(Look.R * V.Color.R / 255), (uint8)(Look.G * V.Color.G / 255), (uint8)(Look.B * V.Color.B / 255)); New.Block = (uint8)FMath::Clamp(V.UV1.X, 0.0, 240.0); New.Sky = (uint8)FMath::Clamp(V.UV1.Y, 0.0, 240.0);
 		};
 		const TArray<uint32>& T = S->ProcIndexBuffer; for (int32 i = 0; i + 2 < T.Num(); i += 3)
 		{
 			if (!S->ProcVertexBuffer.IsValidIndex(FMath::Max3(T[i], T[i + 1], T[i + 2]))) continue; Put(T[i]); Put(T[i + 1]); Put(T[i + 2]); if (i + 5 < T.Num() && T[i + 3] == T[i] && T[i + 4] == T[i + 2] && S->ProcVertexBuffer.IsValidIndex(T[i + 5])) { Put(T[i + 5]); i += 3; } else Put(T[i + 2]); // two triangles that make a quad, or one with a corner twice
 		}
 	}
-	const int32 Num = Solid.Num() / 4; Solid.Append(Glass); UE_LOG(LogMCUnreal, Verbose, TEXT("ULTRA: near meshes %d solid quads, %d of glass"), Num, Glass.Num() / 4); MCUltra_Near(Base, MoveTemp(Solid), Num);
+	const int32 Num = Solid.Num() / 4; UE_LOG(LogMCUnreal, Verbose, TEXT("ULTRA: near meshes %d quads"), Num); MCUltra_Near(Base, MoveTemp(Solid), Num);
 }
 
 // Lamps the rays cannot find by a picture of the block atlas: things with a mesh of their own, portals, invisible light. Chunks within 5 round the camera, each looked through again only when it has changed

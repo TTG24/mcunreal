@@ -9,6 +9,5 @@ namespace MCOwnWorld
 	bool IsHere(); // played in a world of this computer, not on a server
 	FMCWorldSettings Read(const UMCConnection& C, int32 Difficulty, bool bLocked);
 	void Apply(UMCConnection& C, const FMCWorldSettings& Was, const FMCWorldSettings& Now);
-	void Tick(UMCConnection* C); void Left(); // Left: the world is closed
 	const TCHAR* ModeName(int32 Mode); int32 FreePort(int32 Wanted = 0); // -1: it is taken; 0: any
 }

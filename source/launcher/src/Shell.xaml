@@ -154,9 +154,11 @@
 
     <Border x:Name="Panel" Width="392" HorizontalAlignment="Right" Background="{DynamicResource Sheet}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Visibility="Collapsed" TextElement.Foreground="{DynamicResource Ink}" KeyboardNavigation.TabNavigation="Cycle">
       <Border.RenderTransform><TranslateTransform x:Name="PanelMove"/></Border.RenderTransform>
-      <Grid Margin="28,20,28,22">
-        <StackPanel>
+      <Grid Margin="28,20,28,22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <Grid><TextBlock Text="Settings" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="24" FontWeight="SemiBold"/><Button Style="{StaticResource Icon}" HorizontalAlignment="Right" Margin="0,0,-10,0" Click="OnGear" Foreground="{DynamicResource Ink}" AutomationProperties.Name="Close the settings" Tag="M0,0 L10.5,10.5 M10.5,0 L0,10.5"/></Grid>
+        <ScrollViewer Grid.Row="1" Margin="-2,4,-22,10" Padding="2,0,14,0" VerticalScrollBarVisibility="Auto" Focusable="False">
+          <ScrollViewer.Resources><Style TargetType="ScrollBar"><Setter Property="Width" Value="8"/><Setter Property="MinWidth" Value="8"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="3" Margin="1,0" Background="{DynamicResource Ink}" Opacity="0.28"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style></ScrollViewer.Resources>
+        <StackPanel>
           <TextBlock Style="{StaticResource Head}" Text="Memory for your own worlds"/>
           <Border Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="RamAuto" Style="{StaticResource Choice}" Content="Automatic" GroupName="ram" Checked="OnSetting"/><RadioButton x:Name="RamOwn" Style="{StaticResource Choice}" Content="Choose" GroupName="ram" Checked="OnSetting"/></UniformGrid></Border>
           <Grid x:Name="RamRow" Margin="2,10,2,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions><Slider x:Name="Ram" Style="{StaticResource Track}" ValueChanged="OnRam" AutomationProperties.Name="Memory in gigabytes"/><TextBlock x:Name="RamText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold"/></Grid>
@@ -165,6 +167,9 @@
           <TextBlock Style="{StaticResource Head}" Text="Graphics"/>
           <Border x:Name="ApiBox" Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="ApiDx" Style="{StaticResource Choice}" Content="DirectX 12" GroupName="api" Checked="OnGraphics"/><RadioButton x:Name="ApiVk" Style="{StaticResource Choice}" Content="Vulkan" GroupName="api" Checked="OnGraphics"/><RadioButton x:Name="ApiFast" Style="{StaticResource Choice}" Content="Performance" GroupName="api" Checked="OnGraphics"/></UniformGrid></Border>
           <TextBlock x:Name="ApiNote" Style="{StaticResource Small}" Margin="2,6,0,0"/>
+          <Grid><TextBlock Style="{StaticResource Head}" Text="Mods"/><Button x:Name="ModFolder" Style="{StaticResource Link}" Content="Open the folder" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,5" Click="OnModFolder" AutomationProperties.Name="Open the folder of the mods"/></Grid>
+          <Border x:Name="ModBox" Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="ModNone" Style="{StaticResource Choice}" Content="None" GroupName="mods" Checked="OnMods"/><RadioButton x:Name="ModFabric" Style="{StaticResource Choice}" Content="Fabric" GroupName="mods" Checked="OnMods"/><RadioButton x:Name="ModNeo" Style="{StaticResource Choice}" Content="NeoForge" GroupName="mods" Checked="OnMods"/><RadioButton x:Name="ModForge" Style="{StaticResource Choice}" Content="Forge" GroupName="mods" Checked="OnMods"/></UniformGrid></Border>
+          <TextBlock x:Name="ModNote" Style="{StaticResource Small}" Margin="2,6,0,0"/>
           <TextBlock Style="{StaticResource Head}" Text="While you play, the launcher"/>
           <Border Style="{StaticResource Group}"><UniformGrid Rows="1"><RadioButton x:Name="WhileHide" Style="{StaticResource Choice}" Content="gets small" GroupName="while" Checked="OnSetting"/><RadioButton x:Name="WhileStay" Style="{StaticResource Choice}" Content="stays" GroupName="while" Checked="OnSetting"/><RadioButton x:Name="WhileClose" Style="{StaticResource Choice}" Content="closes" GroupName="while" Checked="OnSetting"/></UniformGrid></Border>
           <Grid><TextBlock Style="{StaticResource Head}" Text="Help in the Minecraft Launcher"/><Button x:Name="AppPage" Style="{StaticResource Link}" Content="Sign-in by code" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,5" Click="OnAppPage"/></Grid>
@@ -172,8 +177,8 @@
           <Grid><TextBlock Style="{StaticResource Head}" Text="Your Minecraft: Java Edition folder"/><Button Style="{StaticResource Link}" Content="Change" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0,5" Click="OnFolder" AutomationProperties.Name="Choose another Minecraft folder"/></Grid>
           <TextBlock x:Name="FolderText" FontSize="13.5" Margin="2,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="FolderNote" Style="{StaticResource Small}" Margin="2,3,0,0"/>
-        </StackPanel>
-        <StackPanel VerticalAlignment="Bottom">
+        </StackPanel></ScrollViewer>
+        <StackPanel Grid.Row="2">
           <UniformGrid Rows="1" Margin="-4,0,-4,8"><Button x:Name="Verify" Style="{StaticResource Soft}" Content="Check files" Margin="4,0" Padding="4,0" Click="OnVerify"/><Button Style="{StaticResource Soft}" Content="Open the log" Margin="4,0" Padding="4,0" Click="OnLog"/><Button x:Name="Leave" Style="{StaticResource Soft}" Content="Sign out" Margin="4,0" Padding="4,0" Click="OnLeave"/></UniformGrid>
           <Button x:Name="Unhook" Style="{StaticResource Soft}" Content="Remove MCUnreal" Click="OnUnhook"/>
         </StackPanel>

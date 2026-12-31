@@ -16,7 +16,7 @@
 
 static FRlmScreenPtr RlmM_Of(const TWeakPtr<FRlmNode>& S) { return StaticCastSharedPtr<FRlmScreen>(S.Pin()); }
 static bool RlmM_InMenu() { return GMCBootState == EMCBootState::Menu; } // an answer that comes after the menu was left opens nothing
-struct FRlmM_Tip // WidgetTooltipHolder of a row
+struct FRlmM_Tip
 {
 	FMCRichText Text; double Start = 0; bool bShown = false;
 	void Refresh(FRlmG& G, bool bHovered, bool bFocused, const FRlmRect& R)
@@ -73,16 +73,9 @@ struct FRlmM_Main : FRlmScreen
 	virtual void Reposition() override { if (Layout) { List->UpdateSize(W, *Layout); Layout->Arrange(); } }
 	virtual void OnClose() override { Rlm_SetScreen(Last); }
 	virtual void Tick() override { CheckAvailability(); const TSharedPtr<FMCRealmsSubscriptionSet> D = Data; if (D) D->Tick(); }
-	void CheckAvailability()
+	void CheckAvailability() // may this account use Realms; once
 	{
-		if (bAsked || !Availability->bDone || Rlm_Screen().Get() != this) return; bAsked = true; using ET = FMCRealmsAvailability::EType; switch (Availability->Type)
-		{
-		case ET::Success: InitData(); return;
-		case ET::IncompatibleClient: Rlm_SetScreen(RlmScr_ClientOutdated(Last)); return;
-		case ET::NeedsParentalConsent: Rlm_SetScreen(RlmScr_ParentalConsent(Last)); return;
-		case ET::AuthenticationError: Rlm_SetScreen(RlmScr_Error(Rlm_T(TEXT("mco.error.invalid.session.title")), Rlm_T(TEXT("mco.error.invalid.session.message")), Last)); return;
-		default: Rlm_SetScreen(RlmScr_Error(Availability->Fail, Last)); return;
-		}
+		using T = FMCRealmsAvailability::EType; if (bAsked || !Availability->bDone || Rlm_Screen().Get() != this) return; bAsked = true; const T Is = Availability->Type; if (Is == T::Success) InitData(); else Rlm_SetScreen(Is == T::IncompatibleClient ? RlmScr_ClientOutdated(Last) : Is == T::NeedsParentalConsent ? RlmScr_ParentalConsent(Last) : Is == T::AuthenticationError ? RlmScr_Error(Rlm_T(TEXT("mco.error.invalid.session.title")), Rlm_T(TEXT("mco.error.invalid.session.message")), Last) : RlmScr_Error(Availability->Fail, Last));
 	}
 
 	void UpdateLayout() { UpdateLayout(!Servers.Num() && !Notes.Num() ? EState::NoRealms : EState::List); }
@@ -146,7 +139,7 @@ struct FRlmM_Main : FRlmScreen
 		if (N.bUrlButton) P->Button(Rlm_Lit(N.ButtonText.Text(MCLang(TEXT("mco.notification.visitUrl.buttonText.default")))), [Me, Drop, Url = N.Url](FRlmPopup& B) { const FRlmScreenPtr Pop = B.Self(); Rlm_SetScreen(MakeShared<FRlmConfirmLink>([Me, Pop, Url](bool b) { if (b) { Rlm_OpenUri(Url); Rlm_SetScreen(Me); } else Rlm_SetScreen(Pop); }, Url, true)); Drop(); });
 		P->Button(Rlm_T(TEXT("gui.ok")), [Drop](FRlmPopup& B) { B.OnClose(); Drop(); }); P->Closed = Drop; return P;
 	}
-	void RefreshAll() { List->Refresh(); UpdateLayout(); UpdateButtons(); } // refreshListAndLayout
+	void RefreshAll() { List->Refresh(); UpdateLayout(); UpdateButtons(); }
 	void OpenPdp()
 	{
 		if (!bToPdp) return; bToPdp = false; if (!Servers.Num() && Rlm_Screen().Get() == this) Rlm_SetScreen(RlmScr_Pdp(Last, bTrial, [Me = Self(), this] { OpenJoin(); }, [Me = Self()] { Rlm_SetScreen(Me); }));
@@ -166,11 +159,14 @@ struct FRlmM_Main : FRlmScreen
 	virtual FString Narration() override { const FString T = MCTextString(Title); return State == EState::Loading ? T + TEXT(". ") + MCLang(TEXT("mco.selectServer.loading")) : State == EState::NoRealms ? T + TEXT(". ") + MCLang(TEXT("mco.selectServer.noRealms")) : T; }
 	virtual void Render(FRlmG& G) override
 	{
-		TipPlayers.Reset(); FRlmScreen::Render(G); if (FMCRealmsClient::Get()->IsLocal()) { const FMCRichText T = Rlm_Lit(TEXT("LOCAL!")); MCGui_Splash(G.L, T, W / 2 - 25, 20, -UE_DOUBLE_PI / 9, 1.5, -8388737, false); }
-		if (!TipPlayers.Num() || G.bTip) return; int32 TW = 0; for (const TPair<FString, FGuid>& P : TipPlayers) TW = FMath::Max(TW, MCGui_Width(Rlm_Lit(P.Key))); const FMCRichText Head = Rlm_T(TEXT("mco.onlinePlayers")); TW = FMath::Max(TW + 16, MCGui_Width(Head)); const int32 TH = 10 + TipPlayers.Num() * 12 + 2; int32 X0 = 0, Y0 = 0;
-		MCTooltip_PositionDefault(G.GuiW, G.GuiH, G.Mx, G.My, TW, TH, X0, Y0); G.L.Sprite(TEXT("tooltip/background"), X0 - 12, Y0 - 12, TW + 24, TH + 24); G.L.Sprite(TEXT("tooltip/frame"), X0 - 12, Y0 - 12, TW + 24, TH + 24); G.L.String(Head, X0, Y0, -1); Y0 += 12;
-		for (int32 i = 0; i < TipPlayers.Num(); ++i) { const int32 At = Y0 + 2 + i * 12; Rlm_PlayerFace(G, X0 + 2, At, 10, TipPlayers[i].Value); G.L.String(Rlm_Lit(TipPlayers[i].Key), X0 + 14, At + 2, -1); }
+		TipPlayers.Reset(); FRlmScreen::Render(G); if (FMCRealmsClient::Get()->IsLocal()) MCGui_Splash(G.L, Rlm_Lit(TEXT("LOCAL!")), W / 2 - 25, 20, -UE_DOUBLE_PI / 9, 1.5, (int32)0xFF7FFF7F, false); if (TipPlayers.Num() && !G.bTip) ShowPlayers(G);
 	}
+	void ShowPlayers(FRlmG& G) const // who plays there now, beside the mouse: faces and names
+	{
+		constexpr int32 Row = 12, Head = 12, Rim = 12; const FMCRichText Above = Rlm_T(TEXT("mco.onlinePlayers")); int32 Wide = MCGui_Width(Above), Px, Py; for (const auto& P : TipPlayers) Wide = FMath::Max(Wide, MCGui_Width(Rlm_Lit(P.Key)) + 16); const int32 High = Head + TipPlayers.Num() * Row; MCTooltip_PositionDefault(G.GuiW, G.GuiH, G.Mx, G.My, Wide, High, Px, Py);
+		for (const TCHAR* Part : { TEXT("tooltip/background"), TEXT("tooltip/frame") }) G.L.Sprite(Part, Px - Rim, Py - Rim, Wide + 2 * Rim, High + 2 * Rim); G.L.String(Above, Px, Py, -1); Py += Head + 2; for (const auto& P : TipPlayers) { Rlm_PlayerFace(G, Px + 2, Py, 10, P.Value); G.L.String(Rlm_Lit(P.Key), Px + 14, Py + 2, -1); Py += Row; }
+	}
+
 };
 
 struct FRlmM_Server : FRlmM_Entry
@@ -213,7 +209,7 @@ struct FRlmM_Server : FRlmM_Entry
 	virtual FString Narration() override { return New() ? MCNarrate_Text(TEXT("gui.narrate.button"), { MCLang(TEXT("mco.selectServer.uninitialized")) }) : MCNarrate_Text(TEXT("narrator.select"), { S->bName ? S->Name : FString(TEXT("unknown server")) }); }
 };
 
-struct FRlmM_LinkButton : FRlmButton { TFunction<bool()> Lit; using FRlmButton::FRlmButton; virtual void Contents(FRlmG& G) override { G.L.Sprite(MCButtonSprite(bActive, Highlighted() || (Lit && Lit())), GetX(), GetY(), GetW(), GetH()); MCScrollingLabelOverContents(G.L, Label(), GetX(), GetY(), GetW(), GetH(), 2, G.Now); } }; // setOverrideRenderHighlightedSprite
+struct FRlmM_LinkButton : FRlmButton { TFunction<bool()> Lit; using FRlmButton::FRlmButton; virtual void Contents(FRlmG& G) override { G.L.Sprite(MCButtonSprite(bActive, Highlighted() || (Lit && Lit())), GetX(), GetY(), GetW(), GetH()); MCScrollingLabelOverContents(G.L, Label(), GetX(), GetY(), GetW(), GetH(), 2, G.Now); } };
 struct FRlmM_Note : FRlmM_Entry
 {
 	TSharedRef<FRlmGrid> Grid = MakeShared<FRlmGrid>(); TSharedPtr<FRlmFrame> Frame; TSharedPtr<FRlmText> Text; TSharedPtr<FRlmButton> Cross; TSharedPtr<FRlmM_LinkButton> Open; TArray<TSharedRef<FRlmWidget>> All; int32 LastW = -1;
@@ -317,7 +313,7 @@ struct FRlmM_Configure : FRlmConfigure
 FRlmConfigureRef RlmScr_Configure(FRlmScreenPtr Main, int64 ServerId) { return FRlmM_Configure::Make(Main, ServerId); }
 FRlmConfigure* RlmMain_AsConfigure(const FRlmScreenPtr& S) { return S && GRlmMConfigures.ContainsByPredicate([&S](const TWeakPtr<FRlmNode>& K) { return K.Pin() == S; }) ? static_cast<FRlmConfigure*>(S.Get()) : nullptr; }
 
-static struct FRlmM_Icons { TSharedPtr<FMCRealmsAvailability> Valid; TSharedPtr<FMCRealmsSubscriptionSet> Data; int32 Config = 0, Invites = 0; bool bNew = true, bTrial = false, bNews = false, bUnseen = false; int64 DrawnAt = -10, TickedAt = -1; } GRlmMIcons; static int64 GRlmMTick = 0; // Config: 0 none, 1 onlyNotifications, 2 showAll
+static struct FRlmM_Icons { TSharedPtr<FMCRealmsAvailability> Valid; TSharedPtr<FMCRealmsSubscriptionSet> Data; int32 Config = 0, Invites = 0; bool bNew = true, bTrial = false, bNews = false, bUnseen = false; int64 DrawnAt = -10, TickedAt = -1; } GRlmMIcons; static int64 GRlmMTick = 0;
 static void RlmM_IconsTick(bool bAppeared)
 {
 	FRlmM_Icons& I = GRlmMIcons; FMCRealmsData& D = FMCRealmsData::Get(); if (I.bNew) { I.bNew = false; I.Valid = MCRealmsAvailability_Get(); I.Data = nullptr; I.Config = 0; I.Invites = 0; } if (bAppeared) { D.Notifications.Reset(); if (I.Data) I.Data->ForceUpdate(); }

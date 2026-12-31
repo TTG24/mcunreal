@@ -10,7 +10,7 @@ for p, _, F in os.walk(G):
         if not skip.search(r): files.append((a, 'game/' + r))
 for p, _, F in os.walk(O + 'setup'):
     for f in F: a = os.path.join(p, f).replace('\\', '/'); files.append((a, 'setup/' + a[len(O + 'setup/'):]))
-for f in ('mcownserver.jar', 'mcserverdebug.jar'): files.append((R + 'dev/mcunreal/Content/MCUnreal/Data/' + f, 'setup/own/' + f)) # the tested ones
+for f in ('mcownserver.jar', 'mcserverdebug.jar', 'mcshadow.jar'): files.append((R + 'dev/mcunreal/Content/MCUnreal/Data/' + f, 'setup/own/' + f)) # the tested ones
 open(O + 'needed_files.txt', 'w', newline='\n').write(open(R + 'launcher/setup/needed_files.txt').read().rstrip() + '\nData/blockstatedump.tsv\n'); files.append((O + 'needed_files.txt', 'setup/needed_files.txt')); files.append((O + 'NOTICES.txt', 'game/NOTICES.txt'))
 files.append((R + 'dev/mcunreal/Plugins/NVIDIA/DLSS/Source/ThirdParty/NGX/LICENSE.txt', 'game/Licences/NVIDIA DLSS/LICENSE.txt'))
 for a in glob.glob(R + 'dev/pub/mcunreal/Plugins/XeSS/**/*', recursive=True):
@@ -18,7 +18,7 @@ for a in glob.glob(R + 'dev/pub/mcunreal/Plugins/XeSS/**/*', recursive=True):
 files = list({n: (a, n) for a, n in files}.values()); bad = []
 code = re.compile(r'\.(cpp|h|hpp|inl|cs|java|py|usf|ush|sh|bat|ps1|uasset|umap|pdb|lib|exp|ogg|psd)$', re.I); own_ok = {'game/MCUnreal.exe'}
 own = json.load(open(O + 'private_words.json')); words = [w.encode() for w in own['ascii']] + [w.encode('utf-16-le') for w in own['both']]      # names, folders and addresses of the maker's computer; the list stays there
-mine = {hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in glob.glob(R + 'mcunreal/Content/MCUnreal/**/*', recursive=True) if os.path.isfile(f) and not f.endswith(('mcownserver.jar', 'mcserverdebug.jar'))}       # everything made from Minecraft
+mine = {hashlib.sha1(open(f, 'rb').read()).hexdigest() for f in glob.glob(R + 'mcunreal/Content/MCUnreal/**/*', recursive=True) if os.path.isfile(f) and not f.endswith(('mcownserver.jar', 'mcserverdebug.jar', 'mcshadow.jar'))}       # everything made from Minecraft
 user, other = own['user'], 'player'; assert len(user) == len(other); home = [((a + user).encode(c), (a + other).encode(c)) for c in ('utf-8', 'utf-16-le') for a in ('C:\\Users\\', 'C:/Users/')]      # paths of the build in the program: the same length, another name
 def clean(b):
     for x, y in home: b = b.replace(x, y)

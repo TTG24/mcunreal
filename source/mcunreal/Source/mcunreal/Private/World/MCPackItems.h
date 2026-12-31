@@ -1,5 +1,5 @@
-// MCPackItems.h: which model a stack shows (assets/<ns>/items/*.json: ItemModelResolver, RangeSelectItemModel, SelectItemModel,
-// ConditionalItemModel, CompositeModel), for resource packs and the item_model component. Without either nothing here runs.
+
+// Without either nothing here runs.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -14,8 +14,8 @@ struct FMCPackComps // the components of a stack that only item definitions read
 	TArray<float> Floats; TArray<bool> Flags; TArray<FString> Strings; TArray<int32> Colors; // CUSTOM_MODEL_DATA
 	TMap<FString, FString> BlockState;                                   // BLOCK_STATE
 	FString TooltipStyle;                                                // TOOLTIP_STYLE
-	bool bEquip = false; int32 EquipSlot = 0; FString EquipAsset, Overlay; // EQUIPPABLE: EquipmentSlot id, asset_id, camera_overlay
-	bool bConsume = false; float ConsumeSeconds = 1.6f; int32 ConsumeAnim = 1; // CONSUMABLE: ItemUseAnimation id
+	bool bEquip = false; int32 EquipSlot = 0; FString EquipAsset, Overlay;
+	bool bConsume = false; float ConsumeSeconds = 1.6f; int32 ConsumeAnim = 1;
 	int32 AttackType = -1, AttackTicks = 6, InteractType = -1, InteractTicks = 6; bool bBlocks = false; // ATTACK_ANIMATION, INTERACT_ANIMATION, BLOCKS_ATTACKS
 	TMap<FString, int32> Enchants, Stored; TMap<FString, FString> Values; // enchantment -> level; the simple components as text, for "component" cases
 	struct FToolRule { FString Tag; TArray<int32> Blocks; float Speed = -1.0f; int32 Correct = -1; }; TArray<FToolRule> ToolRules; float ToolSpeed = 1.0f; bool bToolCreative = true;
@@ -51,8 +51,6 @@ FString MCPackItem_EquipSlot(const struct FMCEquipItem& It, const FString& ItemS
 
 // The tints with the stack's state added; unchanged in the plain game. UseTicks -1 = not in use.
 FMCItemTints MCPackItem_With(FMCItemTints T, const struct FMCEquipItem& It, int32 UseTicks = -1);
-FMCItemTints MCPackItem_With(FMCItemTints T, const struct FMCMetaValue& It);
 FMCItemTints MCPackItem_With(FMCItemTints T, const FMCHudState::FSlot& It, bool bUse, bool bCarried = false); // a stack of the own player
 FMCItemTints MCPackItem_Tints(const struct FMCEquipItem& It); // everything of the stack that its picture depends on
-FMCItemTints MCPackItem_Tints(const struct FMCMetaValue& It);
 TSharedPtr<FMCPackItemState> MCPackItem_Make(int32 ItemId, int32 Count, int32 Damage, int32 MaxDamage, int32 Charged, const FString& Trim, const TSharedPtr<FMCPackComps>& Comps);

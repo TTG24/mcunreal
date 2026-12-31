@@ -22,7 +22,7 @@ void FMCHud::Crosshair(FMCGuiList& L, int32 W, int32 H) const
 {
 	if (GMCDebug3DCrosshair) return; L.Sprite(TEXT("hud/crosshair"), (W - 15) / 2, (H - 15) / 2, 15, 15); if (GMCOptions.Get(TEXT("attackIndicator")) != 1) return; const float Ready = GMCHand.AttackStrength(0), Pause = (float)(20 / GMCPlayer.AttrAttackSpeed); const int32 X = W / 2 - 8, Y = H / 2 + 9; // under it: how far the arm is ready to hit hard
 	if (Ready < 1) { L.Sprite(TEXT("hud/crosshair_attack_indicator_background"), X, Y, 16, 4); if (const int32 N = (int32)(Ready * 17)) L.SpriteRegion(TEXT("hud/crosshair_attack_indicator_progress"), 16, 4, 0, 0, X, Y, N, 4); return; } if (!bLivingTarget || Pause <= 5 || !Chat.Conn) return;
-	const FVector Eye = GMCPlayer.Pos + FVector(0, GMCPlayer.EyeHeight(), 0); const FMCAim A = MCAim_From(*Chat.Conn, Eye, MCAim_Way(GMCPlayer.YRot, GMCPlayer.XRot)); if (A.Eid >= 0 && MCStack_Reaches(MCHandItem(GMCHand.bUsing ? GMCHand.UseHand : 0), FVector::Dist(Eye, A.Point), Chat.Conn->JoinGameGameType == MC264::GT_CREATIVE)) L.Sprite(TEXT("hud/crosshair_attack_indicator_full"), X, Y, 16, 16);
+	const FVector Eye = GMCPlayer.Pos + FVector(0, GMCPlayer.EyeHeight(), 0); const FMCAim A = MCAim_From(*Chat.Conn, Eye, MCAim_Way(GMCPlayer.YRot, GMCPlayer.XRot)); if (A.Eid >= 0 && MCStack_Reaches(MCHandItem(GMCHand.bUsing ? GMCHand.UseHand : 0), FVector::Dist(Eye, A.Point), Chat.Conn->JoinGameGameType == MCWire::Creative)) L.Sprite(TEXT("hud/crosshair_attack_indicator_full"), X, Y, 16, 16);
 }
 void FMCHud::Hotbar(FMCGuiList& L, int32 W, int32 H, float Partial) const
 {

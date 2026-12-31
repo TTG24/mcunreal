@@ -1,4 +1,5 @@
 #include "Gui/MCScreen.h"
+#include "Net/MCShadow.h"
 #include "Gui/MCCreativeStacks.h"
 #include "Gui/MCHud.h"
 #include "Gui/MCItemDecor.h"
@@ -23,11 +24,11 @@ enum : int32 { DoPick, DoSend, DoSwap, DoCopy, DoThrow, DoShare, DoGather };
 static constexpr int32 SlotStep = 18, WideEnough = 379; // the recipe book fits beside the page from this width on
 
 // ---- the slots ----
-static void Lay(const FMCMenuKind& K, const TArray<FMCSlotBlock>& Own, int32 InvY)
+static void Lay(const FMCMenuKind& K, const TArray<FMCSlotBlock>& Own, int32 InvY, bool bBag = true) // bBag: the player's own slots belong to it
 {
 	FMCScreenState& S = GMCScr; const bool bOnlyPlayer = S.Kind == MC_SCR_INVENTORY; int32 Kept = 0; S.Places.Reset();
 	auto Put = [&](const FMCSlotBlock& B, int32 First) { for (int32 I = 0; I < B.Columns * B.Rows; ++I) S.Places.Add({ B.X + I % B.Columns * SlotStep, B.Y + I / B.Columns * SlotStep, First < 0 ? ~Kept++ : First + I, B.Icon }); };
-	for (const FMCSlotBlock& B : Own) Put(B, bOnlyPlayer ? S.Places.Num() : -1); S.Stored = bOnlyPlayer ? -1 : Kept; Put({ K.InvX, InvY, 9, 3 }, 9); Put({ K.InvX, InvY + 58, 9, 1 }, 36); for (const FMCSlotBlock& B : K.After) Put(B, bOnlyPlayer ? 45 : -1);
+	for (const FMCSlotBlock& B : Own) Put(B, bOnlyPlayer ? S.Places.Num() : -1); S.Stored = bOnlyPlayer ? -1 : Kept; if (bBag) { Put({ K.InvX, InvY, 9, 3 }, 9); Put({ K.InvX, InvY + 58, 9, 1 }, 36); } for (const FMCSlotBlock& B : K.After) Put(B, bOnlyPlayer ? 45 : -1);
 	S.ChestSlots.Reset(); S.ChestSlots.SetNum(Kept); if (const TArray<FStack>* Came = S.Containers.Find(S.ContainerId)) for (int32 I = 0; I < S.Places.Num(); ++I) if (S.Places[I].From < 0 && Came->IsValidIndex(I)) S.ChestSlots[~S.Places[I].From] = (*Came)[I];
 }
 int32 MCScreen_SlotCount() { return GMCScr.Places.Num(); }
@@ -70,11 +71,19 @@ void MCScreen_OpenInventory()
 		static const TSet<FString> Packs = { TEXT("horse"), TEXT("donkey"), TEXT("mule"), TEXT("skeleton_horse"), TEXT("zombie_horse"), TEXT("llama"), TEXT("trader_llama"), TEXT("camel"), TEXT("camel_husk"), TEXT("nautilus"), TEXT("zombie_nautilus") };
 		FString Type = On->TypeName; Type.RemoveFromStart(TEXT("minecraft:")); if (Packs.Contains(Type) || Type.EndsWith(TEXT("_chest_boat")) || Type.EndsWith(TEXT("_chest_raft"))) { Conn->SendPlayerCommand(UMCConnection::CMD_OPEN_INVENTORY); return; }
 	}
-	OpenPage(MC_SCR_INVENTORY, 0, -1, MCPlainText(MCLang(TEXT("container.crafting")))); GMCScr.bCreative = Conn && Conn->IsInstabuild(); if (GMCScr.bCreative) BeginCreative(); UE_LOG(LogMCNoise, Log, TEXT("PAGE: inventory opened"));
+	if (MCShadow_TakesPages()) { MCShadow_OpenInventory(); return; } OpenPage(MC_SCR_INVENTORY, 0, -1, MCPlainText(MCLang(TEXT("container.crafting")))); GMCScr.bCreative = Conn && Conn->IsInstabuild(); if (GMCScr.bCreative) BeginCreative(); UE_LOG(LogMCNoise, Log, TEXT("PAGE: inventory opened"));
+}
+// A page of a mod: we only know how many slots it has. They stand in rows as in a chest; nearly every menu has the player's 36 behind its own.
+static bool IsUnknown(int32 Type) { return Type >= 6 && !MCMenuKind_OfType(Type); }
+void MCScreen_FitUnknown(int32 Slots)
+{
+	FMCScreenState& S = GMCScr; if (S.Kind != MC_SCR_CHEST || !IsUnknown(S.MenuTypeId) || Slots == S.Places.Num() || Slots <= 0) return; const bool bBag = Slots >= 36; const int32 Own = bBag ? Slots - 36 : Slots, Rows = FMath::Clamp(FMath::DivideAndRoundUp(Own, 9), 1, 6), Wide = FMath::Max(9, FMath::DivideAndRoundUp(Own, 6));
+	TArray<FMCSlotBlock> Blocks; if (Own >= Wide) Blocks.Add({ 8, 18, Wide, Own / Wide }); if (Own % Wide) Blocks.Add({ 8, 18 + Own / Wide * SlotStep, Own % Wide, 1 }); S.Size.Y = 114 + Rows * SlotStep; Lay(*MCMenuKind_Of(MC_SCR_CHEST), Blocks, S.Size.Y - 83, bBag); S.KbFocusSlot = -1;
+	UE_LOG(LogMCUnreal, Log, TEXT("MCScreen: an unknown page of type %d has %d slots, %d its own"), S.MenuTypeId, Slots, Own);
 }
 void MCScreen_OpenMenu(int32 Id, int32 Type, const FMCRichText& Title)
 {
-	constexpr int32 Lectern = 18, Chests = 6; if (const FMCMenuKind* K = MCMenuKind_OfType(Type)) return OpenPage(K->Kind, Id, Type, Title); if (Type != Lectern) return OpenPage(MC_SCR_CHEST, Id, Type, Title, Type >= 0 && Type < Chests ? Type + 1 : 3);
+	if (MCShadow_TakesPages()) return; constexpr int32 Lectern = 18, Chests = 6; if (const FMCMenuKind* K = MCMenuKind_OfType(Type)) return OpenPage(K->Kind, Id, Type, Title); if (Type != Lectern) { OpenPage(MC_SCR_CHEST, Id, Type, Title, Type >= 0 && Type < Chests ? Type + 1 : 3); if (const TArray<FStack>* Came = GMCScr.Containers.Find(Id)) MCScreen_FitUnknown(Came->Num()); return; }
 	FMCScreenState& S = GMCScr; S.Kind = MC_SCR_CLOSED; S.ContainerId = Id; S.MenuTypeId = Type; S.Title = Title; S.Page.Reset(); S.Places.Reset(); S.ChestSlots.Reset(); S.StateId = S.ContainersStateId.FindRef(Id); S.LastSentStateId = S.LastEchoedStateId = -1; S.Carried = GMCHudState.CarriedItem; GMCHud.Book.Drop(); GMCHud.Book.Stand(Id); // a book, not a page with slots
 }
 void MCScreen_OpenMount(int32 Id, int32 Columns, int32 Entity)

@@ -34,7 +34,7 @@ void MCOwnCrash_Watch(FMCDisconnectScreen& Page, bool bJustLost)
 			What = FString::Printf(TEXT("The program of the server ended with code %d"), Code);
 			const FString Out = FString::Printf(TEXT("---- Minecraft Crash Report ----\n\nTime: %s\nDescription: %s\n\nThe last lines of the server (bundled_server.log):\n%s\n"), *FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S")), *What, *Log.Right(32 * 1024)); if (!FFileHelper::SaveStringToFile(Out, *Report, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) Report.Empty();
 		}
-		if (bMemory) { Page.Title = MCPlainText(MCLang(TEXT("outOfMemory.title"))); What = TEXT("java.lang.OutOfMemoryError"); } // OutOfMemoryScreen
+		if (bMemory) { Page.Title = MCPlainText(MCLang(TEXT("outOfMemory.title"))); What = TEXT("java.lang.OutOfMemoryError"); }
 		else Page.Title = MCPlainText(TEXT("The server of this world has crashed"));                                              // Java's client has no words of its own: it ends
 		Page.ReportDir = Report.IsEmpty() ? FString() : FPaths::GetPath(Report); Page.Reason = MCPlainText(What);
 		UE_LOG(LogMCUnreal, Error, TEXT("OWNCRASH: %s; ended %d with code %d, report %s"), *What.Replace(TEXT("\n"), TEXT(" / ")), bEnded, Code, *Report);

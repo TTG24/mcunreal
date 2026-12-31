@@ -5,11 +5,11 @@
 #include "Async/Async.h"
 #include "Net/MCRealmsHttp.h"
 
-FString MCRealms_Args(const FString& Text, const TArray<FString>& Args);  // the %s, %1$s and %% of a translation (TranslatableContents)
+FString MCRealms_Args(const FString& Text, const TArray<FString>& Args);  // the %s, %1$s and %% of a translation
 FString MCRealms_Text(const TCHAR* Key, const TArray<FString>& Args = {});
 bool MCRealms_HasKey(const FString& Key);
 
-struct FMCRealmsError // RealmsError
+struct FMCRealmsError
 {
 	enum class EKind : uint8 { Authentication, Custom, Json, Raw }; EKind Kind = EKind::Custom;
 	int32 HttpCode = 500, Code = -1; FString Key; TArray<FString> Args; // Custom: a language key, or Message as it is
@@ -20,7 +20,7 @@ struct FMCRealmsError // RealmsError
 	static FMCRealmsError Custom(int32 Code, const TCHAR* Key, const TArray<FString>& Args = {});
 	static FMCRealmsError Html(int32 Code, const FString& Payload);
 };
-struct FMCRealmsFail // RealmsServiceException, RetryCallException
+struct FMCRealmsFail
 {
 	bool bFail = false, bRetry = false; int32 DelaySeconds = 5; FMCRealmsError Error; FString RetryAfter;
 	explicit operator bool() const { return bFail; }
@@ -33,22 +33,22 @@ enum class EMCRealmsWorldType : uint8 { Normal, Minigame, AdventureMap, Experien
 enum class EMCRealmsCompat : uint8 { Unverifiable, Incompatible, ReleaseTypeIncompatible, NeedsDowngrade, NeedsUpgrade, Compatible };
 const TCHAR* MCRealms_Name(EMCRealmsWorldType T); // "ADVENTUREMAP"
 const TCHAR* MCRealms_Name(EMCRealmsCompat C);
-FString MCRealms_WorldTypeText(EMCRealmsWorldType T); // mco.backup.entry.worldType.*
+FString MCRealms_WorldTypeText(EMCRealmsWorldType T);
 
 struct FMCRealmsPlayer { FString Name; FGuid Id; bool bOperator = false, bAccepted = false, bOnline = false; };
-struct FMCRealmsOptions // RealmsWorldOptions
+struct FMCRealmsOptions
 {
 	int32 SpawnProtection = 0, Difficulty = 2, GameMode = 0; bool bForceGameMode = false, bEmpty = false; FString SlotName, Version; EMCRealmsCompat Compatibility = EMCRealmsCompat::Unverifiable;
 	int64 TemplateId = -1; FString TemplateImage; bool bTemplateImage = false;
 	FString GetSlotName(int32 Slot) const; static FString DefaultSlotName(int32 Slot); FMCRealmsOptions Copy() const; // the copy forgets the template, as Java's
 };
-using FMCRealmsSettings = TArray<TPair<FString, FString>>; // List<RealmsSetting>
+using FMCRealmsSettings = TArray<TPair<FString, FString>>;
 struct FMCRealmsSlot { int32 SlotId = 1; FMCRealmsOptions Options; FMCRealmsSettings Settings; bool IsHardcore() const; static FMCRealmsSlot Defaults(int32 Slot); static FMCRealmsSettings Hardcore(bool b); };
 struct FMCRealmsRegion { const TCHAR* Name; const TCHAR* Id; const TCHAR* Key; };
 TConstArrayView<FMCRealmsRegion> MCRealms_Regions();
-const FMCRealmsRegion* MCRealms_FindRegion(const FString& Name); // by nameId or by the enum's name; "invalid" for others
+const FMCRealmsRegion* MCRealms_FindRegion(const FString& Name); // "invalid" for others
 struct FMCRealmsRegionPref { int32 Preference = 1; const FMCRealmsRegion* Region = nullptr; bool operator==(const FMCRealmsRegionPref& O) const { return Preference == O.Preference && Region == O.Region; } }; // 0 automatic player, 1 automatic owner, 2 manual
-struct FMCRealmsRegionData { const FMCRealmsRegion* Region = nullptr; int32 Quality = 5; }; // ServiceQuality 1 great .. 5 unknown
+struct FMCRealmsRegionData { const FMCRealmsRegion* Region = nullptr; int32 Quality = 5; };
 FString MCRealms_QualityIcon(int32 Quality); // "icon/ping_5"
 
 struct FMCRealmsServer
@@ -62,11 +62,11 @@ struct FMCRealmsServer
 	const FMCRealmsSlot& Slot(int32 Index) const; FMCRealmsSlot& Slot(int32 Index); FString WorldName(int32 Index) const; TSharedRef<FMCRealmsServer> Copy() const; bool Same(const FMCRealmsServer& O) const; // equals
 };
 using FMCRealmsServerRef = TSharedPtr<FMCRealmsServer>;
-void MCRealms_SortServers(TArray<FMCRealmsServerRef>& List); // RealmsServer.McoServerComparator
+void MCRealms_SortServers(TArray<FMCRealmsServerRef>& List);
 
 struct FMCRealmsBackup
 {
-	FString Id; int64 LastModifiedMs = 0, Size = 0; bool bUploaded = false; TArray<TPair<FString, FString>> Metadata, Changes; // in the order of Java's HashMap
+	FString Id; int64 LastModifiedMs = 0, Size = 0; bool bUploaded = false; TArray<TPair<FString, FString>> Metadata, Changes;
 	static void Put(TArray<TPair<FString, FString>>& Map, const FString& K, const FString& V); const FString* Meta(const FString& K) const;
 };
 struct FMCRealmsInviteCode { FString Code; int64 ExpirationMs = -1; bool bEnabled = false; }; // -1 = null
@@ -85,8 +85,8 @@ struct FMCRealmsUploadInfo { bool bValid = false, bWorldClosed = false; FString 
 struct FMCRealmsDownloadInfo { FString Link, PackUrl, PackHash; };
 struct FMCRealmsTemplate { FString Id, Name, Version, Author, Link, Image, Trailer, RecommendedPlayers; EMCRealmsWorldType Type = EMCRealmsWorldType::Normal; }; // Normal = WORLD_TEMPLATE
 struct FMCRealmsTemplateList { TArray<FMCRealmsTemplate> Templates; int32 Page = 0, Size = 0, Total = -1; bool IsLastPage() const { return Page * Size >= Total && Page > 0 && Total > 0 && Size > 0; } };
-using FMCRealmsOnline = TMap<int64, TArray<FGuid>>; // RealmsServerPlayerLists
-struct FMCRealmsUploadSession // UploadSessionResponseDto.Result; the numbers are -1 when the answer has none
+using FMCRealmsOnline = TMap<int64, TArray<FGuid>>;
+struct FMCRealmsUploadSession // the numbers are -1 when the answer has none
 {
 	bool bValid = false; FString Token, UploadUrl, StatusUrl, CompleteUrl, CancelUrl, RenewUrl, ExpiresAt; int32 BlockUpload = -1; double MaxSinglePut = -1, BlockSize = -1, MaxBlocks = -1, MaxSize = -1, MaxParallel = -1; bool bFormats = false; TArray<FString> Formats;
 	static FMCRealmsUploadSession Parse(const FString& Json);
@@ -96,9 +96,9 @@ enum class EMCRealmsCompatible : uint8 { Compatible, Outdated, Other };
 
 struct FMCRealmsClient
 {
-	static TSharedRef<FMCRealmsClient, ESPMode::ThreadSafe> Get(); // getOrCreate, game thread
+	static TSharedRef<FMCRealmsClient, ESPMode::ThreadSafe> Get();
 	bool SignedIn() const { return bSignedIn; } bool IsLocal() const { return bLocal; } const FString& Session() const { return Sid; } const FString& User() const { return Name; } const FString& Token() const { return AccessToken; }
-	bool HasFlag(const TCHAR* Flag); // getFeatureFlags().contains; "v2upload", "download_v2", "realms_in_aks". Waits for the first answer
+	bool HasFlag(const TCHAR* Flag); // "v2upload", "download_v2", "realms_in_aks". Waits for the first answer
 	static void SetBlocked(const TSet<FGuid>& Ids);
 
 	TArray<FMCRealmsServerRef> ListRealms(FMCRealmsFail& F);
@@ -171,15 +171,15 @@ template <class T> void MCRealms_Call(TFunction<T(FMCRealmsClient&, FMCRealmsFai
 }
 inline void MCRealms_CallVoid(TFunction<void(FMCRealmsClient&, FMCRealmsFail&)> Work, TFunction<void(FMCRealmsFail&)> Done) { MCRealms_Call<bool>([Work = MoveTemp(Work)](FMCRealmsClient& C, FMCRealmsFail& F) { Work(C, F); return true; }, [Done = MoveTemp(Done)](bool&, FMCRealmsFail& F) { if (Done) Done(F); }); }
 
-// ---- RealmsAvailability ----
+
 struct FMCRealmsAvailability { enum class EType : uint8 { Success, IncompatibleClient, NeedsParentalConsent, AuthenticationError, UnexpectedError }; EType Type = EType::Success; FMCRealmsFail Fail; bool bDone = false; };
 TSharedRef<FMCRealmsAvailability> MCRealmsAvailability_Get(); // bDone is set later, on the game thread; asked again after an unexpected error
 
-// ---- DataFetcher ----
+
 double MCRealms_NowMs();
-template <class T> struct TMCRealmsTask // DataFetcher.Task
+template <class T> struct TMCRealmsTask
 {
-	TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Updater; double Period = 60000; int32 MaxBackoff = 0, Failures = 0; // 0 = RepeatedDelayStrategy.CONSTANT
+	TFunction<T(FMCRealmsClient&, FMCRealmsFail&)> Updater; double Period = 60000; int32 MaxBackoff = 0, Failures = 0;
 	struct FPending { bool bDone = false; T Value; FMCRealmsFail Fail; double Time = 0; };
 	TSharedPtr<FPending> Pending; bool bLast = false; T Last; double LastTime = 0, NextUpdate = -1;
 	void UpdateIfNeeded(double Now)
@@ -194,7 +194,7 @@ template <class T> struct TMCRealmsTask // DataFetcher.Task
 	}
 	void Reset() { Pending = nullptr; bLast = false; NextUpdate = -1; }
 };
-struct FMCRealmsSubscriptionSet // DataFetcher.Subscription
+struct FMCRealmsSubscriptionSet
 {
 	struct FItem { TFunction<void(double)> Update; TFunction<void()> Run, Reset; }; TArray<FItem> Items;
 	template <class T> void Subscribe(TMCRealmsTask<T>& Task, TFunction<void(const T&)> Output)
@@ -207,7 +207,7 @@ struct FMCRealmsSubscriptionSet // DataFetcher.Subscription
 	void Tick() { const TArray<FItem> A = Items; for (const FItem& I : A) I.Update(MCRealms_NowMs()); }
 	void Reset() { for (const FItem& I : Items) I.Reset(); }
 };
-struct FMCRealmsData // RealmsDataFetcher + RealmsNewsManager
+struct FMCRealmsData
 {
 	TMCRealmsTask<TArray<FMCRealmsNotification>> Notifications; TMCRealmsTask<TArray<FMCRealmsServerRef>> ServerList; TMCRealmsTask<int32> PendingInvites; TMCRealmsTask<bool> Trial; TMCRealmsTask<FString> News; TMCRealmsTask<FMCRealmsOnline> OnlinePlayers;
 	bool bUnreadNews = false; FString NewsLink; void UpdateUnreadNews(const FString& Link);

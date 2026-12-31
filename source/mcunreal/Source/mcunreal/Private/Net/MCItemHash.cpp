@@ -1,4 +1,6 @@
 #include "Net/MCItemHash.h"
+#include "Net/MCMods.h"
+#include "Net/MCStacks.h"
 #include "MCUnreal.h"
 #include "Entity/MCEntityTypeIds.generated.h"
 #include "Generated/MCItemIcons.generated.h"
@@ -6,486 +8,351 @@
 #include "HAL/IConsoleManager.h"
 #include "World/MCBlockFx.h"
 #include "World/MCItemModels.h"
+#include <nmmintrin.h>
+using namespace MCItemIcons;
 
-int32 MCEntity_RegistryNum(const TCHAR* Registry); // MCConnection.cpp: how many entries the server synced, 0 = none
-FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id); // MCConnection.cpp: names in the order the server synced them
+int32 MCEntity_RegistryNum(const TCHAR* Registry);              // how many entries the server sent, 0 = none
+FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id);
 
-uint32 MCItemHash_Crc32c(const uint8* Data, int32 Num) // Castagnoli, reflected polynomial 0x82F63B78, start and end inverted
+uint32 MCItemHash_Crc32c(const uint8* D, int32 Num) // the processor has this checksum built in
 {
-	static uint32 Table[256]; static bool bInit = false;
-	if (!bInit) { for (uint32 I = 0; I < 256; ++I) { uint32 C = I; for (int32 K = 0; K < 8; ++K) C = (C & 1) ? (C >> 1) ^ 0x82F63B78u : C >> 1; Table[I] = C; } bInit = true; }
-	uint32 C = 0xFFFFFFFFu; for (int32 I = 0; I < Num; ++I) C = Table[(C ^ Data[I]) & 0xFF] ^ (C >> 8);
-	return C ^ 0xFFFFFFFFu;
+	uint64 C = 0xFFFFFFFF; for (; Num >= 8; Num -= 8, D += 8) { uint64 V; FMemory::Memcpy(&V, D, 8); C = _mm_crc32_u64(C, V); }
+	uint32 S = (uint32)C; for (; Num > 0; --Num) S = _mm_crc32_u8(S, *D++); return ~S;
 }
 
-namespace MCItemHashImpl
+namespace
 {
-struct FBuf
-{
-	TArray<uint8, TInlineAllocator<64>> D;
-	FBuf(uint8 Tag) { D.Add(Tag); }
-	FBuf& LE(uint64 V, int32 Bytes) { for (int32 I = 0; I < Bytes; ++I) D.Add((uint8)(V >> (I * 8))); return *this; }
-	uint32 Hash() const { return MCItemHash_Crc32c(D.GetData(), D.Num()); }
-};
-static uint32 HByte(int8 V) { return FBuf(6).LE((uint8)V, 1).Hash(); }
-static uint32 HShort(int16 V) { return FBuf(7).LE((uint16)V, 2).Hash(); }
-static uint32 HInt(int32 V) { return FBuf(8).LE((uint32)V, 4).Hash(); }
-static uint32 HLong(int64 V) { return FBuf(9).LE((uint64)V, 8).Hash(); }
-static uint32 HFloat(float V) { uint32 B; FMemory::Memcpy(&B, &V, 4); return FBuf(10).LE(B, 4).Hash(); }
-static uint32 HDouble(double V) { uint64 B; FMemory::Memcpy(&B, &V, 8); return FBuf(11).LE(B, 8).Hash(); }
-static uint32 HBool(bool V) { return FBuf(13).LE(V ? 1 : 0, 1).Hash(); }
-static uint32 HStr(const FString& S) { FBuf B(12); B.LE((uint32)S.Len(), 4); for (int32 I = 0; I < S.Len(); ++I) B.LE((uint16)S[I], 2); return B.Hash(); } // createString: UTF-16 units
-static uint32 HList(const TArray<uint32>& E) { FBuf B(4); for (const uint32 V : E) B.LE(V, 4); B.D.Add(5); return B.Hash(); }
-static uint32 HIntArray(const TArray<int32>& E) { FBuf B(16); for (const int32 V : E) B.LE((uint32)V, 4); B.D.Add(17); return B.Hash(); }
+// ---- the fingerprint of a value ----
+// One byte for the kind, then the value, the lowest byte first; lists and maps hold the fingerprints of what is in them and end with a byte of their own.
 
-struct FMap // createMap / mapBuilder: entries sorted by key hash, then value hash, both unsigned
+struct FPrint
 {
-	TArray<TPair<uint32, uint32>> E;
-	FMap& Add(uint32 K, uint32 V) { E.Emplace(K, V); return *this; }
-	FMap& Add(const TCHAR* K, uint32 V) { E.Emplace(HStr(K), V); return *this; }
-	uint32 Hash() { E.Sort([](const TPair<uint32, uint32>& A, const TPair<uint32, uint32>& B) { return A.Key != B.Key ? A.Key < B.Key : A.Value < B.Value; }); FBuf B(2); for (const TPair<uint32, uint32>& P : E) B.LE(P.Key, 4).LE(P.Value, 4); B.D.Add(3); return B.Hash(); }
+	enum : uint8 { Nothing = 1, MapOpen, MapEnd, ListOpen, ListEnd, Byte, Short, Int, Long, Float, Double, Text, Bool, Bytes, BytesEnd, Ints, IntsEnd, Longs, LongsEnd };
+	TArray<uint8, TInlineAllocator<128>> D; explicit FPrint(uint8 Kind) { D.Add(Kind); }
+	template<typename T> FPrint& operator<<(T V) { FMemory::Memcpy(&D[D.AddUninitialized(sizeof(T))], &V, sizeof(T)); return *this; }
+	operator uint32() const { return MCItemHash_Crc32c(D.GetData(), D.Num()); }
+};
+template<typename T> uint32 One(uint8 Kind, T V) { return FPrint(Kind) << V; }
+uint32 Whole(int32 V) { return One(FPrint::Int, V); }
+uint32 Real(float V) { return One(FPrint::Float, V); }
+uint32 Tiny(int8 V) { return One(FPrint::Byte, V); }
+uint32 Truth(bool V) { return One(FPrint::Bool, (uint8)V); }
+uint32 Said(const FString& S) { FPrint P(FPrint::Text); P << (int32)S.Len(); P.D.Append((const uint8*)*S, S.Len() * sizeof(TCHAR)); return P; }
+template<typename A> uint32 Row(uint8 Open, const A& All) { FPrint P(Open); P.D.Append((const uint8*)All.GetData(), All.Num() * sizeof(All[0])); P.D.Add(Open + 1); return P; }
+
+using FList = TArray<uint32, TInlineAllocator<16>>;
+uint32 Print(const FList& L) { return Row(FPrint::ListOpen, L); }
+struct FMap // ordered by fingerprint, because both sides may hold it in another order
+{
+	TArray<uint64, TInlineAllocator<16>> E; void Add(uint32 Key, uint32 Value) { E.Add((uint64)Key << 32 | Value); } void Add(const FString& Key, uint32 Value) { Add(Said(Key), Value); }
+	operator uint32() { E.Sort(); FPrint P(FPrint::MapOpen); for (const uint64 V : E) P << (uint32)(V >> 32) << (uint32)V; P.D.Add(FPrint::MapEnd); return P; }
 };
 
-// ---- NBT -> hash ----
-static uint32 Raw(const FNbtTag& T)
+// ---- trees of data ----
+// In a tree a yes or no is a byte, in a fingerprint it is not. Which bytes are meant that way shows only in their names.
+
+enum class EAs : uint8 { Plain, Truth, Truths, Words, WordList, Hover, Click, Parts, Any };
+
+EAs Within(EAs Of, const FString& Key)
+{
+	static const auto Set = [](const TCHAR* Names) { TArray<FString> A; FString(Names).ParseIntoArrayWS(A); return TSet<FString>(A); };
+	if (Of == EAs::Words)
+	{
+		static const TSet<FString> Yes = Set(TEXT("bold italic underlined strikethrough obfuscated interpret plain hat")); if (Yes.Contains(Key)) return EAs::Truth;
+		if (Key == TEXT("extra") || Key == TEXT("with")) return EAs::WordList; if (Key == TEXT("separator") || Key == TEXT("fallback")) return EAs::Words; return Key == TEXT("click_event") ? EAs::Click : Key == TEXT("hover_event") ? EAs::Hover : EAs::Plain;
+	}
+	if (Of == EAs::Hover) return Key == TEXT("components") ? EAs::Parts : Key == TEXT("value") || Key == TEXT("name") ? EAs::Words : EAs::Plain;
+	if (Of != EAs::Any) return EAs::Plain;
+	static const TSet<FString> Yes = Set(TEXT("can_sprint interact_vibrations can_always_eat has_consume_particles directional_particles correct_for_drops can_destroy_blocks_in_creative dispensable swappable damage_on_hurt equip_on_interact can_be_sheared deals_knockback dismounts split_lines hide_tooltip ambient show_particles show_icon resolved tracked has_trail has_twinkle has_glowing_text decal"));
+	static const TSet<FString> Texts = Set(TEXT("raw filtered description value")), Lists = Set(TEXT("messages filtered_messages"));
+	return Yes.Contains(Key) ? EAs::Truth : Texts.Contains(Key) ? EAs::Words : Lists.Contains(Key) ? EAs::WordList : Key == TEXT("flags") ? EAs::Truths : Key == TEXT("components") ? EAs::Parts : Key == TEXT("entity_data") ? EAs::Plain : EAs::Any;
+}
+EAs OfPart(const FString& Name) // a component written as a tree
+{
+	static const TMap<FString, EAs> Known = { { TEXT("custom_name"), EAs::Words }, { TEXT("item_name"), EAs::Words }, { TEXT("lore"), EAs::WordList }, { TEXT("enchantment_glint_override"), EAs::Truth }, { TEXT("custom_data"), EAs::Plain }, { TEXT("bucket_entity_data"), EAs::Plain }, { TEXT("entity_data"), EAs::Plain }, { TEXT("block_entity_data"), EAs::Plain } };
+	const EAs* As = Known.Find(Name); return As ? *As : EAs::Any;
+}
+
+uint32 Tree(const FNbtTag& T, EAs As, bool& bExact)
 {
 	switch (T.Type)
 	{
-	case ENbtType::Byte: return HByte(T.B);
-	case ENbtType::Short: return HShort(T.S);
-	case ENbtType::Int: return HInt(T.I);
-	case ENbtType::Long: return HLong(T.L);
-	case ENbtType::Float: return HFloat(T.F);
-	case ENbtType::Double: return HDouble(T.D);
-	case ENbtType::String: return HStr(T.Str);
-	case ENbtType::ByteArray: { FBuf B(14); B.D.Append(T.ByteArray); B.D.Add(15); return B.Hash(); }
-	case ENbtType::IntArray: return HIntArray(T.IntArray);
-	case ENbtType::LongArray: { FBuf B(18); for (const int64 V : T.LongArray) B.LE((uint64)V, 8); B.D.Add(19); return B.Hash(); }
-	case ENbtType::List: { TArray<uint32> E; for (const TUniquePtr<FNbtTag>& P : T.List) { const FNbtTag* C = P.Get(); if (!C) continue; if (C->Type == ENbtType::Compound && C->Compound.Num() == 1) if (const FNbtTag* U = C->Find(TEXT(""))) C = U; E.Add(Raw(*C)); } return HList(E); }
-	case ENbtType::Compound: { FMap M; for (const auto& KV : T.Compound) if (KV.Value) M.Add(HStr(KV.Key), Raw(*KV.Value)); return M.Hash(); }
-	default: return FBuf(1).Hash(); // EndTag: empty
+	case ENbtType::Byte: return As == EAs::Truth ? Truth(T.B != 0) : Tiny(T.B);
+	case ENbtType::Short: return One(FPrint::Short, T.S);
+	case ENbtType::Int: return Whole(T.I);
+	case ENbtType::Long: return One(FPrint::Long, T.L);
+	case ENbtType::Float: return Real(T.F);
+	case ENbtType::Double: return One(FPrint::Double, T.D);
+	case ENbtType::String: return Said(T.Str);
+	case ENbtType::ByteArray: return Row(FPrint::Bytes, T.ByteArray);
+	case ENbtType::IntArray: return Row(FPrint::Ints, T.IntArray);
+	case ENbtType::LongArray: return Row(FPrint::Longs, T.LongArray);
+	case ENbtType::List:
+	{
+		if (As == EAs::Words) { bExact = false; As = EAs::Plain; } // a text as a list of its pieces: the game never writes it so
+		const EAs Each = As == EAs::WordList ? EAs::Words : As == EAs::Truths ? EAs::Truth : As; FList L; for (const auto& E : T.List) if (E) L.Add(Tree(*E, Each, bExact)); return Print(L);
+	}
+	case ENbtType::Compound:
+	{
+		if (As == EAs::Click) if (const FNbtTag* D = T.Find(TEXT("dialog")); D && D->Type != ENbtType::String) bExact = false; // a page written in place
+		FMap M;
+		for (const auto& E : T.Compound)
+		{
+			if (!E.Value) continue; EAs In = Within(As, E.Key);
+			if (As == EAs::Parts) { FString Name = E.Key; if (Name.StartsWith(TEXT("!"))) In = EAs::Plain; else { Name.RemoveFromStart(TEXT("minecraft:")); In = OfPart(Name); if (Name == TEXT("lock") && E.Value->Find(TEXT("predicates"))) bExact = false; } }
+			M.Add(E.Key, Tree(*E.Value, In, bExact));
+		}
+		return M;
+	}
+	default: return FPrint(FPrint::Nothing);
 	}
 }
-static bool SameFloat(float A, float B) { return FMemory::Memcmp(&A, &B, 4) == 0; }
-static bool IsBoolTag(const FNbtTag& T) { return T.Type == ENbtType::Byte; } // Codec.BOOL through NbtOps is a byte; HashOps has its own boolean
 
-struct FHasher
+// ---- how the parts of a stack are written ----
+// i: a VarInt; y: a VarInt that counts as a byte; I, f, d, b: a whole number, a point number, a long one, yes or no; u: a name; t: a text; n: a tree; s: a sound; P: a place; U: a player's number; @: nothing; T: a stack; p: a part's name; Q: parts; S: slots, some empty;
+// D<x>: a kind of the registry x and a tree. <x>: an entry of a registry, <x|v>: or a value in place. {x}: a set of entries. [a b]: one of these words by its number. *v: a list; ov: the same, one alone stands for itself; 4v: four; %kv: a map. +v|w+: a yes or no says which. $x: described below.
+// /a b(..)/: a kind and what belongs to it. !v: the server has no fingerprint for it. (name:v name?v name=x:v): a record; ?: may be missing, =x: is left out when it is x ('..': as bytes). In a record +..|..+ chooses between fields.
+const TCHAR* const Written[][2] =
 {
-	FMCReader& R; bool bOk = true, bExact = true, bKnown = true; // bKnown false: an id outside its registry
-	explicit FHasher(FMCReader& In) : R(In) {}
-
-	// -- values whose wire form is NBT written by the persistent codec: the same fields, but booleans must be told from bytes by name
-	template<typename F> uint32 NbtList(const FNbtTag& T, F Elem) { if (T.Type != ENbtType::List) return Raw(T); TArray<uint32> E; for (const TUniquePtr<FNbtTag>& P : T.List) { const FNbtTag* C = P.Get(); if (!C) continue; if (C->Type == ENbtType::Compound && C->Compound.Num() == 1) if (const FNbtTag* U = C->Find(TEXT(""))) C = U; E.Add(Elem(*C)); } return HList(E); }
-
-	uint32 Text(const FNbtTag& T)
-	{
-		if (T.Type != ENbtType::Compound) { if (T.Type == ENbtType::List) bExact = false; return Raw(T); } // a number: an argument of "with" (TranslatableContents primitive); a list form is never written by the game
-		static const TSet<FString> Bools = { TEXT("bold"), TEXT("italic"), TEXT("underlined"), TEXT("strikethrough"), TEXT("obfuscated"), TEXT("interpret"), TEXT("plain"), TEXT("hat") };
-		FMap M;
-		for (const auto& KV : T.Compound)
-		{
-			if (!KV.Value) continue; const FString& K = KV.Key; const FNbtTag& V = *KV.Value; uint32 H;
-			if (Bools.Contains(K) && IsBoolTag(V)) H = HBool(V.B != 0);
-			else if (K == TEXT("extra") || K == TEXT("with")) H = NbtList(V, [this](const FNbtTag& E) { return Text(E); });
-			else if (K == TEXT("separator") || K == TEXT("fallback")) H = Text(V);
-			else if (K == TEXT("click_event")) { const FNbtTag* Dlg = V.Find(TEXT("dialog")); if (Dlg && Dlg->Type != ENbtType::String) bExact = false; H = Raw(V); }
-			else if (K == TEXT("hover_event") && V.Type == ENbtType::Compound)
-			{
-				FMap E; for (const auto& C : V.Compound) if (C.Value) E.Add(HStr(C.Key), C.Key == TEXT("components") ? PatchNbt(*C.Value) : C.Key == TEXT("value") || C.Key == TEXT("name") ? Text(*C.Value) : Raw(*C.Value));
-				H = E.Hash();
-			}
-			else H = Raw(V);
-			M.Add(HStr(K), H);
-		}
-		return M.Hash();
-	}
-	uint32 PatchNbt(const FNbtTag& T) // DataComponentPatch.CODEC as NBT; also the exact components of a predicate
-	{
-		if (T.Type != ENbtType::Compound) return Raw(T);
-		FMap M; for (const auto& KV : T.Compound) if (KV.Value) { FString N = KV.Key; const bool bGone = N.RemoveFromStart(TEXT("!")); N.RemoveFromStart(TEXT("minecraft:")); M.Add(HStr(KV.Key), bGone ? Raw(*KV.Value) : Persistent(N, *KV.Value)); }
-		return M.Hash();
-	}
-	uint32 Persistent(const FString& Name, const FNbtTag& T) // the value of one component in its persistent form
-	{
-		if (Name == TEXT("custom_name") || Name == TEXT("item_name")) return Text(T);
-		if (Name == TEXT("lore")) return NbtList(T, [this](const FNbtTag& E) { return Text(E); });
-		if (Name == TEXT("custom_data") || Name == TEXT("bucket_entity_data") || Name == TEXT("entity_data") || Name == TEXT("block_entity_data")) return Raw(T);
-		if (Name == TEXT("enchantment_glint_override") && IsBoolTag(T)) return HBool(T.B != 0);
-		if (Name == TEXT("lock") && T.Find(TEXT("predicates"))) bExact = false;
-		return Generic(T);
-	}
-	uint32 Generic(const FNbtTag& T)
-	{
-		static const TSet<FString> Bools = { TEXT("can_sprint"), TEXT("interact_vibrations"), TEXT("can_always_eat"), TEXT("has_consume_particles"), TEXT("directional_particles"), TEXT("correct_for_drops"), TEXT("can_destroy_blocks_in_creative"),
-			TEXT("dispensable"), TEXT("swappable"), TEXT("damage_on_hurt"), TEXT("equip_on_interact"), TEXT("can_be_sheared"), TEXT("deals_knockback"), TEXT("dismounts"), TEXT("split_lines"), TEXT("hide_tooltip"), TEXT("ambient"), TEXT("show_particles"),
-			TEXT("show_icon"), TEXT("resolved"), TEXT("tracked"), TEXT("has_trail"), TEXT("has_twinkle"), TEXT("has_glowing_text"), TEXT("decal") };
-		if (T.Type == ENbtType::List) return NbtList(T, [this](const FNbtTag& E) { return Generic(E); });
-		if (T.Type != ENbtType::Compound) return Raw(T);
-		FMap M;
-		for (const auto& KV : T.Compound)
-		{
-			if (!KV.Value) continue; const FString& K = KV.Key; const FNbtTag& V = *KV.Value; uint32 H;
-			if (Bools.Contains(K) && IsBoolTag(V)) H = HBool(V.B != 0);
-			else if (K == TEXT("flags")) H = NbtList(V, [](const FNbtTag& E) { return IsBoolTag(E) ? HBool(E.B != 0) : Raw(E); }); // custom_model_data
-			else if (K == TEXT("components")) H = PatchNbt(V);
-			else if (K == TEXT("entity_data")) H = Raw(V); // bees
-			else if (K == TEXT("raw") || K == TEXT("filtered") || K == TEXT("description") || K == TEXT("value")) H = Text(V); // book pages, trim and instrument descriptions, attribute display text (strings and numbers come out the same)
-			else if (K == TEXT("messages") || K == TEXT("filtered_messages")) H = NbtList(V, [this](const FNbtTag& E) { return Text(E); });
-			else H = Generic(V);
-			M.Add(HStr(K), H);
-		}
-		return M.Hash();
-	}
-
-	// -- wire readers
-	FNbtTag Nbt() { FNbtTag T; if (R.Remaining() <= 0 || !FMCNbt_ReadTag(R, T, true)) bOk = false; return T; }
-	uint32 WireText() { return Text(Nbt()); }
-	int32 Count() { const int32 N = R.ReadVarInt(); if (N < 0 || N > R.Remaining()) { bOk = false; return 0; } return N; }
-	template<typename F> uint32 List(F Elem) { const int32 N = Count(); TArray<uint32> E; for (int32 I = 0; I < N && bOk; ++I) E.Add(Elem()); return HList(E); }
-	template<typename F> void Opt(FMap& M, const TCHAR* K, F Value) { if (R.ReadBool()) { const uint32 H = Value(); M.Add(K, H); } }
-	template<typename F> void ListDef(FMap& M, const TCHAR* K, F Elem) { const int32 N = Count(); TArray<uint32> E; for (int32 I = 0; I < N && bOk; ++I) E.Add(Elem()); if (N) M.Add(K, HList(E)); }
-	void BoolDef(FMap& M, const TCHAR* K, bool Def) { const bool V = R.ReadBool(); if (V != Def) M.Add(K, HBool(V)); }
-	void FloatDef(FMap& M, const TCHAR* K, float Def) { const float V = R.ReadFloat(); if (!SameFloat(V, Def)) M.Add(K, HFloat(V)); }
-	void IntDef(FMap& M, const TCHAR* K, int32 Def) { const int32 V = R.ReadVarInt(); if (V != Def) M.Add(K, HInt(V)); }
-
-	FString Named(const TCHAR* Reg, int32 Id)
-	{
-		auto Tab = [Id](const char* const* T, int32 N) { return Id >= 0 && Id < N ? FString(TEXT("minecraft:")) + UTF8_TO_TCHAR(T[Id]) : FString(); };
-		FString S;
-		if (!FCString::Strcmp(Reg, TEXT("item"))) { const FString& N = MCItemModels::NameOf(Id); if (!N.IsEmpty()) S = N.Contains(TEXT(":")) ? N : TEXT("minecraft:") + N; }
-		else if (!FCString::Strcmp(Reg, TEXT("sound_event"))) { const FString& N = MCBlockFx::SoundName(Id); if (!N.IsEmpty()) S = N.Contains(TEXT(":")) ? N : TEXT("minecraft:") + N; }
-		else if (!FCString::Strcmp(Reg, TEXT("entity_type"))) S = Tab(MCEntityTypes::GEntityTypeIds, UE_ARRAY_COUNT(MCEntityTypes::GEntityTypeIds));
-		else if (!FCString::Strcmp(Reg, TEXT("block"))) S = Tab(MCMenuRulesGen::GBlocks, UE_ARRAY_COUNT(MCMenuRulesGen::GBlocks));
-		else if (!FCString::Strcmp(Reg, TEXT("mob_effect"))) S = Tab(MCMenuRulesGen::GMobEffects, UE_ARRAY_COUNT(MCMenuRulesGen::GMobEffects));
-		else if (!FCString::Strcmp(Reg, TEXT("potion"))) S = Tab(MCMenuRulesGen::GPotions, UE_ARRAY_COUNT(MCMenuRulesGen::GPotions));
-		else if (!FCString::Strcmp(Reg, TEXT("attribute"))) S = Tab(MCMenuRulesGen::GAttributes, UE_ARRAY_COUNT(MCMenuRulesGen::GAttributes));
-		else if (!FCString::Strcmp(Reg, TEXT("block_entity_type"))) S = Tab(MCMenuRulesGen::GBlockEntityTypes, UE_ARRAY_COUNT(MCMenuRulesGen::GBlockEntityTypes));
-		else if (!FCString::Strcmp(Reg, TEXT("villager_type"))) S = Tab(MCMenuRulesGen::GVillagerTypes, UE_ARRAY_COUNT(MCMenuRulesGen::GVillagerTypes));
-		else { S = MCEntity_RegistryName(*(FString(TEXT("minecraft:")) + Reg), Id); if (!S.IsEmpty() && !S.Contains(TEXT(":"))) S = TEXT("minecraft:") + S; }
-		if (S.IsEmpty()) { bExact = false; bKnown &= !(Id < 0 || !FCString::Strcmp(Reg, TEXT("item")) || MCEntity_RegistryNum(*(FString(TEXT("minecraft:")) + Reg)) > 0); } // a registry the server never sends says nothing about the id
-		return S;
-	}
-	uint32 Holder(const TCHAR* Reg) { return HStr(Named(Reg, R.ReadVarInt())); }
-	template<typename F> uint32 HolderOr(const TCHAR* Reg, F Direct) { const int32 Id = R.ReadVarInt(); return Id == 0 ? Direct() : HStr(Named(Reg, Id - 1)); }
-	uint32 HolderSet(const TCHAR* Reg)
-	{
-		const int32 N = R.ReadVarInt() - 1; if (N < 0) return HStr(TEXT("#") + R.ReadUtf());
-		if (N > R.Remaining()) { bOk = false; return 0; }
-		TArray<uint32> E; for (int32 I = 0; I < N; ++I) E.Add(Holder(Reg));
-		return N == 1 ? E[0] : HList(E);
-	}
-	uint32 Ident() { return HStr(R.ReadUtf()); }
-	uint32 Sound() { return HolderOr(TEXT("sound_event"), [this] { FMap M; M.Add(TEXT("sound_id"), Ident()); Opt(M, TEXT("range"), [this] { return HFloat(R.ReadFloat()); }); return M.Hash(); }); }
-	uint32 Enum(std::initializer_list<const TCHAR*> Names) { const int32 Id = R.ReadVarInt(); return HStr(Id >= 0 && Id < (int32)Names.size() ? Names.begin()[Id] : Names.begin()[0]); } // enumCodec: out of range = the first value
-	uint32 Color() { return Enum({ TEXT("white"), TEXT("orange"), TEXT("magenta"), TEXT("light_blue"), TEXT("yellow"), TEXT("lime"), TEXT("pink"), TEXT("gray"), TEXT("light_gray"), TEXT("cyan"), TEXT("purple"), TEXT("blue"), TEXT("brown"), TEXT("green"), TEXT("red"), TEXT("black") }); }
-
-	uint32 Template()
-	{
-		FMap M; M.Add(TEXT("id"), Holder(TEXT("item"))); IntDef(M, TEXT("count"), 1); bool bEmpty = true; const uint32 P = PatchWire(bEmpty); if (!bEmpty) M.Add(TEXT("components"), P); return M.Hash();
-	}
-	uint32 PatchWire(bool& bEmpty) // DataComponentPatch.CODEC: "minecraft:name" -> value, "!minecraft:name" -> Unit; transient types are left out
-	{
-		const int32 Pos = R.ReadVarInt(); const int32 Neg = R.ReadVarInt(); bEmpty = Pos == 0 && Neg == 0; FMap M;
-		if (Pos < 0 || Neg < 0 || Pos + Neg > R.Remaining() + 1) { bOk = false; return 0; }
-		for (int32 I = 0; I < Pos && bOk; ++I) { const FString N = CompName(R.ReadVarInt()); if (!bOk) break; const bool bWas = bExact; const uint32 H = Component(N); if (IsTransient(N)) bExact = bWas; else M.Add(HStr(TEXT("minecraft:") + N), H); }
-		for (int32 I = 0; I < Neg && bOk; ++I) { const FString N = CompName(R.ReadVarInt()); if (bOk && !IsTransient(N)) M.Add(HStr(TEXT("!minecraft:") + N), FMap().Hash()); }
-		return M.Hash();
-	}
-	FString CompName(int32 Id) { if (Id < 0 || Id >= (int32)MCItemIcons::GCompTypeCount) { bOk = false; return FString(); } return UTF8_TO_TCHAR(MCItemIcons::GCompTypes[Id].Name); }
-	static bool IsTransient(const FString& N) { return N == TEXT("creative_slot_lock") || N == TEXT("map_post_processing") || N == TEXT("additional_trade_cost"); }
-
-	void EffectDetails(FMap& M) // MobEffectInstance.Details.MAP_CODEC: the amplifier is an unsigned byte, show_icon always written
-	{
-		const int32 Amp = R.ReadVarInt(); if (Amp != 0) M.Add(TEXT("amplifier"), HByte((int8)Amp)); IntDef(M, TEXT("duration"), 0); BoolDef(M, TEXT("ambient"), false); BoolDef(M, TEXT("show_particles"), true); M.Add(TEXT("show_icon"), HBool(R.ReadBool()));
-		Opt(M, TEXT("hidden_effect"), [this] { FMap H; if (R.Remaining() > 0) EffectDetails(H); else bOk = false; return H.Hash(); });
-	}
-	uint32 Effect() { FMap M; M.Add(TEXT("id"), Holder(TEXT("mob_effect"))); EffectDetails(M); return M.Hash(); }
-	uint32 ConsumeEffect()
-	{
-		FMap M; const int32 T = R.ReadVarInt(); static const TCHAR* N[5] = { TEXT("minecraft:apply_effects"), TEXT("minecraft:remove_effects"), TEXT("minecraft:clear_all_effects"), TEXT("minecraft:teleport_randomly"), TEXT("minecraft:play_sound") };
-		if (T < 0 || T > 4) { bOk = false; return 0; }
-		M.Add(TEXT("type"), HStr(N[T]));
-		if (T == 0) { M.Add(TEXT("effects"), List([this] { return Effect(); })); FloatDef(M, TEXT("probability"), 1.0f); }
-		else if (T == 1) M.Add(TEXT("effects"), HolderSet(TEXT("mob_effect")));
-		else if (T == 3) { FloatDef(M, TEXT("diameter"), 16.0f); BoolDef(M, TEXT("directional_particles"), true); }
-		else if (T == 4) M.Add(TEXT("sound"), Sound());
-		return M.Hash();
-	}
-	uint32 Explosion()
-	{
-		FMap M; M.Add(TEXT("shape"), Enum({ TEXT("small_ball"), TEXT("large_ball"), TEXT("star"), TEXT("creeper"), TEXT("burst") }));
-		ListDef(M, TEXT("colors"), [this] { return HInt(R.ReadInt()); }); ListDef(M, TEXT("fade_colors"), [this] { return HInt(R.ReadInt()); }); BoolDef(M, TEXT("has_trail"), false); BoolDef(M, TEXT("has_twinkle"), false); return M.Hash();
-	}
-	uint32 TypedData(const TCHAR* Reg) { const FString Id = Named(Reg, R.ReadVarInt()); const FNbtTag T = Nbt(); FMap M; for (const auto& KV : T.Compound) if (KV.Value && KV.Key != TEXT("id")) M.Add(HStr(KV.Key), Raw(*KV.Value)); M.Add(TEXT("id"), HStr(Id)); return M.Hash(); }
-	uint32 ResolvableInt() { return R.ReadBool() ? HInt(R.ReadInt()) : Ident(); }
-	uint32 ResolvableFloat() { return R.ReadBool() ? HFloat(R.ReadFloat()) : Ident(); }
-	uint32 Uuid() { TArray<int32> A; for (int32 I = 0; I < 4; ++I) A.Add(R.ReadInt()); return HIntArray(A); } // UUIDUtil.CODEC
-	void Properties(FMap& M) { ListDef(M, TEXT("properties"), [this] { FMap P; P.Add(TEXT("name"), Ident()); P.Add(TEXT("value"), Ident()); Opt(P, TEXT("signature"), [this] { return Ident(); }); return P.Hash(); }); } // ExtraCodecs.PROPERTY
-	template<typename F> uint32 Page(F Value) { FMap M; M.Add(TEXT("raw"), Value()); Opt(M, TEXT("filtered"), Value); return M.Hash(); }
-	uint32 Swing() { FMap M; const int32 T = R.ReadVarInt(); static const TCHAR* N[3] = { TEXT("none"), TEXT("whack"), TEXT("stab") }; const int32 I = T >= 0 && T < 3 ? T : 0; if (I != 1) M.Add(TEXT("type"), HStr(N[I])); IntDef(M, TEXT("duration"), 6); return M.Hash(); } // SwingAnimation.DEFAULT = (WHACK, 6)
-	uint32 SignText()
-	{
-		auto Four = [this] { TArray<uint32> E; for (int32 I = 0; I < 4; ++I) E.Add(WireText()); return HList(E); };
-		FMap M; M.Add(TEXT("messages"), Four()); Opt(M, TEXT("filtered_messages"), Four); M.Add(TEXT("color"), Color()); M.Add(TEXT("has_glowing_text"), HBool(R.ReadBool())); return M.Hash();
-	}
-	uint32 BlockPredicate()
-	{
-		FMap M; Opt(M, TEXT("blocks"), [this] { return HolderSet(TEXT("block")); });
-		Opt(M, TEXT("state"), [this] { const int32 N = Count(); FMap S; for (int32 I = 0; I < N && bOk; ++I) { const uint32 K = Ident(); if (R.ReadBool()) S.Add(K, Ident()); else { FMap Range; Opt(Range, TEXT("min"), [this] { return Ident(); }); Opt(Range, TEXT("max"), [this] { return Ident(); }); S.Add(K, Range.Hash()); } } return S.Hash(); });
-		Opt(M, TEXT("nbt"), [this] { bExact = false; return Raw(Nbt()); }); // Java writes the tag as text (TagParser.LENIENT_CODEC)
-		{ const int32 N = Count(); FMap C; int32 Kept = 0; for (int32 I = 0; I < N && bOk; ++I) { const FString Name = CompName(R.ReadVarInt()); if (!bOk) break; const uint32 H = Component(Name); if (!IsTransient(Name)) { C.Add(HStr(TEXT("minecraft:") + Name), H); ++Kept; } } if (N) M.Add(TEXT("components"), C.Hash()); }
-		if (const int32 N = Count()) { bExact = false; for (int32 I = 0; I < N && bOk; ++I) { R.ReadVarInt(); Nbt(); } } // DataComponentPredicate.STREAM_CODEC: predicate type + NBT
-		return M.Hash();
-	}
-
-	uint32 Component(const FString& N)
-	{
-		if (!bOk) return 0;
-		if (N == TEXT("damage") || N == TEXT("max_damage") || N == TEXT("max_stack_size") || N == TEXT("repair_cost") || N == TEXT("map_id") || N == TEXT("ominous_bottle_amplifier")) return HInt(R.ReadVarInt());
-		if (N == TEXT("enchantments") || N == TEXT("stored_enchantments")) { const int32 C = Count(); FMap M; for (int32 I = 0; I < C && bOk; ++I) { const uint32 K = Holder(TEXT("enchantment")); M.Add(K, HInt(R.ReadVarInt())); } return M.Hash(); }
-		if (N == TEXT("custom_name") || N == TEXT("item_name")) return WireText();
-		if (N == TEXT("lore")) return List([this] { return WireText(); });
-		if (N == TEXT("unbreakable") || N == TEXT("glider") || N == TEXT("waxed")) return FMap().Hash(); // Unit: an empty record
-		if (N == TEXT("creative_slot_lock")) { bExact = false; return 0; }
-		if (N == TEXT("additional_trade_cost") || N == TEXT("map_post_processing")) { R.ReadVarInt(); bExact = false; return 0; }
-		if (N == TEXT("custom_data") || N == TEXT("bucket_entity_data") || N == TEXT("intangible_projectile") || N == TEXT("dispense_behavior") || N == TEXT("map_decorations") || N == TEXT("debug_stick_state") || N == TEXT("recipes") || N == TEXT("lock") || N == TEXT("container_loot")) return Persistent(N, Nbt());
-		if (N == TEXT("item_model") || N == TEXT("tooltip_style") || N == TEXT("note_block_sound")) return Ident();
-		if (N == TEXT("enchantment_glint_override")) return HBool(R.ReadBool());
-		if (N == TEXT("minimum_attack_charge") || N == TEXT("potion_duration_scale")) return HFloat(R.ReadFloat());
-		if (N == TEXT("dyed_color")) return HInt(R.ReadInt());
-		if (N == TEXT("rarity")) return Enum({ TEXT("common"), TEXT("uncommon"), TEXT("rare"), TEXT("epic") });
-		if (N == TEXT("damage_type") || N == TEXT("block_transformer")) return Holder(*N);
-		if (N == TEXT("use_effects")) { FMap M; BoolDef(M, TEXT("can_sprint"), false); BoolDef(M, TEXT("interact_vibrations"), true); FloatDef(M, TEXT("speed_multiplier"), 0.2f); return M.Hash(); }
-		if (N == TEXT("can_place_on") || N == TEXT("can_break")) { const int32 C = Count(); TArray<uint32> E; for (int32 I = 0; I < C && bOk; ++I) E.Add(BlockPredicate()); return E.Num() == 1 ? E[0] : HList(E); } // compactListCodec
-		if (N == TEXT("attribute_modifiers")) return List([this]
-		{
-			FMap M; M.Add(TEXT("type"), Holder(TEXT("attribute"))); M.Add(TEXT("id"), Ident()); M.Add(TEXT("amount"), HDouble(R.ReadDouble())); M.Add(TEXT("operation"), Enum({ TEXT("add_value"), TEXT("add_multiplied_base"), TEXT("add_multiplied_total") }));
-			static const TCHAR* G[11] = { TEXT("any"), TEXT("mainhand"), TEXT("offhand"), TEXT("hand"), TEXT("feet"), TEXT("legs"), TEXT("chest"), TEXT("head"), TEXT("armor"), TEXT("body"), TEXT("saddle") };
-			const int32 S = R.ReadVarInt(); if (S > 0 && S < 11) M.Add(TEXT("slot"), HStr(G[S]));
-			const int32 D = R.ReadVarInt(); if (D == 1) M.Add(TEXT("display"), FMap().Add(TEXT("type"), HStr(TEXT("hidden"))).Hash()); else if (D == 2) { const uint32 V = WireText(); M.Add(TEXT("display"), FMap().Add(TEXT("type"), HStr(TEXT("override"))).Add(TEXT("value"), V).Hash()); }
-			return M.Hash();
-		});
-		if (N == TEXT("custom_model_data")) { FMap M; ListDef(M, TEXT("floats"), [this] { return HFloat(R.ReadFloat()); }); ListDef(M, TEXT("flags"), [this] { return HBool(R.ReadBool()); }); ListDef(M, TEXT("strings"), [this] { return Ident(); }); ListDef(M, TEXT("colors"), [this] { return HInt(R.ReadInt()); }); return M.Hash(); }
-		if (N == TEXT("tooltip_display")) { FMap M; BoolDef(M, TEXT("split_lines"), true); BoolDef(M, TEXT("hide_tooltip"), false); ListDef(M, TEXT("hidden_components"), [this] { return HStr(TEXT("minecraft:") + CompName(R.ReadVarInt())); }); return M.Hash(); }
-		if (N == TEXT("food")) { FMap M; M.Add(TEXT("nutrition"), HInt(R.ReadVarInt())); M.Add(TEXT("saturation"), HFloat(R.ReadFloat())); BoolDef(M, TEXT("can_always_eat"), false); return M.Hash(); }
-		if (N == TEXT("consumable"))
-		{
-			FMap M; FloatDef(M, TEXT("consume_seconds"), 1.6f); static const TCHAR* A[12] = { TEXT("none"), TEXT("eat"), TEXT("drink"), TEXT("block"), TEXT("bow"), TEXT("trident"), TEXT("crossbow"), TEXT("spyglass"), TEXT("toot_horn"), TEXT("brush"), TEXT("bundle"), TEXT("spear") };
-			int32 I = R.ReadVarInt(); if (I < 0 || I > 11) I = 0; if (I != 1) M.Add(TEXT("animation"), HStr(A[I]));
-			Opt(M, TEXT("sound"), [this] { return Sound(); }); BoolDef(M, TEXT("has_consume_particles"), true); ListDef(M, TEXT("on_consume_effects"), [this] { return ConsumeEffect(); }); return M.Hash();
-		}
-		if (N == TEXT("use_remainder") || N == TEXT("sulfur_cube_content")) return Template();
-		if (N == TEXT("use_cooldown")) { FMap M; M.Add(TEXT("seconds"), HFloat(R.ReadFloat())); Opt(M, TEXT("cooldown_group"), [this] { return Ident(); }); return M.Hash(); }
-		if (N == TEXT("damage_resistant")) { FMap M; M.Add(TEXT("types"), HolderSet(TEXT("damage_type"))); return M.Hash(); }
-		if (N == TEXT("tool"))
-		{
-			FMap M; M.Add(TEXT("rules"), List([this] { FMap E; E.Add(TEXT("blocks"), HolderSet(TEXT("block"))); Opt(E, TEXT("speed"), [this] { return HFloat(R.ReadFloat()); }); Opt(E, TEXT("correct_for_drops"), [this] { return HBool(R.ReadBool()); }); return E.Hash(); }));
-			FloatDef(M, TEXT("default_mining_speed"), 1.0f); IntDef(M, TEXT("damage_per_block"), 1); BoolDef(M, TEXT("can_destroy_blocks_in_creative"), true); return M.Hash();
-		}
-		if (N == TEXT("weapon")) { FMap M; IntDef(M, TEXT("item_damage_per_attack"), 1); FloatDef(M, TEXT("disable_blocking_for_seconds"), 0.0f); return M.Hash(); }
-		if (N == TEXT("attack_range")) { FMap M; FloatDef(M, TEXT("min_reach"), 0.0f); FloatDef(M, TEXT("max_reach"), 3.0f); FloatDef(M, TEXT("min_creative_reach"), 0.0f); FloatDef(M, TEXT("max_creative_reach"), 5.0f); FloatDef(M, TEXT("hitbox_margin"), 0.3f); FloatDef(M, TEXT("mob_factor"), 1.0f); return M.Hash(); }
-		if (N == TEXT("enchantable")) { FMap M; M.Add(TEXT("value"), HInt(R.ReadVarInt())); return M.Hash(); }
-		if (N == TEXT("equippable"))
-		{
-			FMap M; M.Add(TEXT("slot"), Enum({ TEXT("mainhand"), TEXT("feet"), TEXT("legs"), TEXT("chest"), TEXT("head"), TEXT("offhand"), TEXT("body"), TEXT("saddle") })); Opt(M, TEXT("equip_sound"), [this] { return Sound(); }); Opt(M, TEXT("asset_id"), [this] { return Ident(); });
-			Opt(M, TEXT("camera_overlay"), [this] { return Ident(); }); Opt(M, TEXT("allowed_entities"), [this] { return HolderSet(TEXT("entity_type")); }); BoolDef(M, TEXT("dispensable"), true); BoolDef(M, TEXT("swappable"), true); BoolDef(M, TEXT("damage_on_hurt"), true);
-			BoolDef(M, TEXT("equip_on_interact"), false); BoolDef(M, TEXT("can_be_sheared"), false); Opt(M, TEXT("shearing_sound"), [this] { return Sound(); }); return M.Hash();
-		}
-		if (N == TEXT("repairable")) { FMap M; M.Add(TEXT("items"), HolderSet(TEXT("item"))); return M.Hash(); }
-		if (N == TEXT("death_protection")) { FMap M; ListDef(M, TEXT("death_effects"), [this] { return ConsumeEffect(); }); return M.Hash(); }
-		if (N == TEXT("blocks_attacks"))
-		{
-			FMap M; FloatDef(M, TEXT("block_delay_seconds"), 0.0f); FloatDef(M, TEXT("disable_cooldown_scale"), 1.0f);
-			const int32 C = Count(); TArray<uint32> E; bool bDefault = C == 1;
-			for (int32 I = 0; I < C && bOk; ++I)
-			{
-				FMap D; const float Angle = R.ReadFloat(); if (!SameFloat(Angle, 90.0f)) D.Add(TEXT("horizontal_blocking_angle"), HFloat(Angle)); const bool bType = R.ReadBool(); if (bType) D.Add(TEXT("type"), HolderSet(TEXT("damage_type")));
-				const float Base = R.ReadFloat(); const float Factor = R.ReadFloat(); D.Add(TEXT("base"), HFloat(Base)); D.Add(TEXT("factor"), HFloat(Factor)); E.Add(D.Hash()); bDefault &= SameFloat(Angle, 90.0f) && !bType && SameFloat(Base, 0.0f) && SameFloat(Factor, 1.0f);
-			}
-			if (!bDefault) M.Add(TEXT("damage_reductions"), HList(E));
-			const float Th = R.ReadFloat(); const float Ba = R.ReadFloat(); const float Fa = R.ReadFloat(); if (!SameFloat(Th, 1.0f) || !SameFloat(Ba, 0.0f) || !SameFloat(Fa, 1.0f)) M.Add(TEXT("item_damage"), FMap().Add(TEXT("threshold"), HFloat(Th)).Add(TEXT("base"), HFloat(Ba)).Add(TEXT("factor"), HFloat(Fa)).Hash());
-			Opt(M, TEXT("bypassed_by"), [this] { return HolderSet(TEXT("damage_type")); }); Opt(M, TEXT("block_sound"), [this] { return Sound(); }); Opt(M, TEXT("disabled_sound"), [this] { return Sound(); }); return M.Hash();
-		}
-		if (N == TEXT("piercing_weapon")) { FMap M; BoolDef(M, TEXT("deals_knockback"), true); BoolDef(M, TEXT("dismounts"), false); Opt(M, TEXT("sound"), [this] { return Sound(); }); Opt(M, TEXT("hit_sound"), [this] { return Sound(); }); return M.Hash(); }
-		if (N == TEXT("kinetic_weapon"))
-		{
-			auto Cond = [this] { FMap C; C.Add(TEXT("max_duration_ticks"), HInt(R.ReadVarInt())); FloatDef(C, TEXT("min_speed"), 0.0f); FloatDef(C, TEXT("min_relative_speed"), 0.0f); return C.Hash(); };
-			FMap M; IntDef(M, TEXT("contact_cooldown_ticks"), 10); IntDef(M, TEXT("delay_ticks"), 0); Opt(M, TEXT("dismount_conditions"), Cond); Opt(M, TEXT("knockback_conditions"), Cond); Opt(M, TEXT("damage_conditions"), Cond);
-			FloatDef(M, TEXT("forward_movement"), 0.0f); FloatDef(M, TEXT("damage_multiplier"), 1.0f); Opt(M, TEXT("sound"), [this] { return Sound(); }); Opt(M, TEXT("hit_sound"), [this] { return Sound(); }); return M.Hash();
-		}
-		if (N == TEXT("attack_animation") || N == TEXT("interact_animation")) return Swing();
-		if (N == TEXT("villager_food")) { FMap M; M.Add(TEXT("nutrition"), HInt(R.ReadVarInt())); return M.Hash(); }
-		if (N == TEXT("charged_projectiles") || N == TEXT("bundle_contents")) return List([this] { return Template(); });
-		if (N == TEXT("potion_contents")) { FMap M; Opt(M, TEXT("potion"), [this] { return Holder(TEXT("potion")); }); Opt(M, TEXT("custom_color"), [this] { return HInt(R.ReadInt()); }); ListDef(M, TEXT("custom_effects"), [this] { return Effect(); }); Opt(M, TEXT("custom_name"), [this] { return Ident(); }); return M.Hash(); }
-		if (N == TEXT("suspicious_stew_effects")) return List([this] { FMap M; M.Add(TEXT("id"), Holder(TEXT("mob_effect"))); IntDef(M, TEXT("duration"), 160); return M.Hash(); });
-		if (N == TEXT("writable_book_content")) { FMap M; ListDef(M, TEXT("pages"), [this] { return Page([this] { return Ident(); }); }); return M.Hash(); }
-		if (N == TEXT("written_book_content")) { FMap M; M.Add(TEXT("title"), Page([this] { return Ident(); })); M.Add(TEXT("author"), Ident()); IntDef(M, TEXT("generation"), 0); ListDef(M, TEXT("pages"), [this] { return Page([this] { return WireText(); }); }); BoolDef(M, TEXT("resolved"), false); return M.Hash(); }
-		if (N == TEXT("trim") || N == TEXT("provides_trim_material"))
-		{
-			auto Material = [this] { return HolderOr(TEXT("trim_material"), [this] { FMap M; M.Add(TEXT("palette_id"), Ident()); M.Add(TEXT("description"), WireText()); return M.Hash(); }); };
-			if (N != TEXT("trim")) return Material();
-			FMap M; M.Add(TEXT("material"), Material());
-			M.Add(TEXT("pattern"), HolderOr(TEXT("trim_pattern"), [this] { FMap P; P.Add(TEXT("asset_id"), Ident()); P.Add(TEXT("description"), WireText()); P.Add(TEXT("decal"), HBool(R.ReadBool())); return P.Hash(); })); return M.Hash();
-		}
-		if (N == TEXT("entity_data")) return TypedData(TEXT("entity_type"));
-		if (N == TEXT("block_entity_data")) return TypedData(TEXT("block_entity_type"));
-		if (N == TEXT("instrument")) return HolderOr(TEXT("instrument"), [this] { FMap M; M.Add(TEXT("sound_event"), Sound()); M.Add(TEXT("use_duration"), HFloat(R.ReadFloat())); M.Add(TEXT("range"), HFloat(R.ReadFloat())); IntDef(M, TEXT("durability_damage"), 0); M.Add(TEXT("description"), WireText()); return M.Hash(); });
-		if (N == TEXT("jukebox_playable")) return HolderOr(TEXT("jukebox_song"), [this] { bExact = false; Sound(); WireText(); R.ReadFloat(); R.ReadVarInt(); return 0u; });
-		if (N == TEXT("painting/variant")) return HolderOr(TEXT("painting_variant"), [this] { bExact = false; R.ReadVarInt(); R.ReadVarInt(); R.ReadUtf(); if (R.ReadBool()) Nbt(); if (R.ReadBool()) Nbt(); return 0u; });
-		if (N == TEXT("provides_banner_patterns")) return HolderSet(TEXT("banner_pattern"));
-		if (N == TEXT("lodestone_tracker")) { FMap M; Opt(M, TEXT("target"), [this] { FMap P; P.Add(TEXT("dimension"), Ident()); TArray<int32> A; A.SetNum(3); FMCReader::UnpackBlockPos(R.ReadLong(), A[0], A[1], A[2]); P.Add(TEXT("pos"), HIntArray(A)); return P.Hash(); }); BoolDef(M, TEXT("tracked"), true); return M.Hash(); }
-		if (N == TEXT("firework_explosion")) return Explosion();
-		if (N == TEXT("fireworks")) { FMap M; const int32 F = R.ReadVarInt(); if (F) M.Add(TEXT("flight_duration"), HByte((int8)F)); ListDef(M, TEXT("explosions"), [this] { return Explosion(); }); return M.Hash(); }
-		if (N == TEXT("profile"))
-		{
-			FMap M;
-			if (R.ReadBool()) { M.Add(TEXT("id"), Uuid()); M.Add(TEXT("name"), Ident()); } else { Opt(M, TEXT("name"), [this] { return Ident(); }); Opt(M, TEXT("id"), [this] { return Uuid(); }); }
-			Properties(M); Opt(M, TEXT("texture"), [this] { return Ident(); }); Opt(M, TEXT("cape"), [this] { return Ident(); }); Opt(M, TEXT("elytra"), [this] { return Ident(); }); Opt(M, TEXT("model"), [this] { return HStr(R.ReadBool() ? TEXT("slim") : TEXT("wide")); }); return M.Hash();
-		}
-		if (N == TEXT("banner_patterns")) return List([this] { FMap M; M.Add(TEXT("pattern"), HolderOr(TEXT("banner_pattern"), [this] { FMap P; P.Add(TEXT("asset_id"), Ident()); P.Add(TEXT("translation_key"), Ident()); return P.Hash(); })); M.Add(TEXT("color"), Color()); return M.Hash(); });
-		if (N == TEXT("pot_decorations")) { FMap M; for (const TCHAR* S : { TEXT("back"), TEXT("left"), TEXT("right"), TEXT("front") }) Opt(M, S, [this] { return Template(); }); return M.Hash(); }
-		if (N == TEXT("container")) { const int32 C = Count(); TArray<uint32> E; for (int32 I = 0; I < C && bOk; ++I) if (R.ReadBool()) { FMap M; M.Add(TEXT("slot"), HInt(I)); M.Add(TEXT("item"), Template()); E.Add(M.Hash()); } return HList(E); }
-		if (N == TEXT("block_state")) { const int32 C = Count(); FMap M; for (int32 I = 0; I < C && bOk; ++I) { const uint32 K = Ident(); M.Add(K, Ident()); } return M.Hash(); }
-		if (N == TEXT("bees")) return List([this] { FMap M; M.Add(TEXT("entity_data"), TypedData(TEXT("entity_type"))); M.Add(TEXT("ticks_in_hive"), HInt(R.ReadVarInt())); M.Add(TEXT("min_ticks_in_hive"), HInt(R.ReadVarInt())); return M.Hash(); });
-		if (N == TEXT("break_sound")) return Sound();
-		if (N == TEXT("compostable")) { FMap M; M.Add(TEXT("layers"), ResolvableInt()); return M.Hash(); }
-		if (N == TEXT("cooking_fuel")) { FMap M; M.Add(TEXT("burn_time"), ResolvableInt()); M.Add(TEXT("speed_multiplier"), ResolvableFloat()); return M.Hash(); }
-		if (N == TEXT("brewing_fuel")) { FMap M; M.Add(TEXT("uses"), ResolvableInt()); M.Add(TEXT("speed_multiplier"), ResolvableFloat()); return M.Hash(); }
-		if (N == TEXT("mob_visibility")) { FMap M; M.Add(TEXT("targeting_entity_types"), HolderSet(TEXT("entity_type"))); M.Add(TEXT("visibility"), HFloat(R.ReadFloat())); return M.Hash(); }
-		if (N == TEXT("sign_text_front") || N == TEXT("sign_text_back")) return SignText();
-		if (N == TEXT("provides_pottery_pattern")) return Holder(TEXT("decorated_pot_pattern"));
-		if (N == TEXT("dye") || N == TEXT("base_color") || N.EndsWith(TEXT("/collar")) || N.EndsWith(TEXT("/color")) || N == TEXT("tropical_fish/base_color") || N == TEXT("tropical_fish/pattern_color")) return Color();
-		if (N == TEXT("villager/variant")) return Holder(TEXT("villager_type"));
-		if (N == TEXT("wolf/variant") || N == TEXT("wolf/sound_variant") || N == TEXT("pig/variant") || N == TEXT("pig/sound_variant") || N == TEXT("cow/variant") || N == TEXT("cow/sound_variant") || N == TEXT("chicken/variant") || N == TEXT("chicken/sound_variant")
-			|| N == TEXT("zombie_nautilus/variant") || N == TEXT("frog/variant") || N == TEXT("cat/variant") || N == TEXT("cat/sound_variant")) return Holder(*N.Replace(TEXT("/"), TEXT("_"))); // the registry is called like the component
-		if (N == TEXT("fox/variant")) return Enum({ TEXT("red"), TEXT("snow") });
-		if (N == TEXT("salmon/size")) return Enum({ TEXT("small"), TEXT("medium"), TEXT("large") });
-		if (N == TEXT("parrot/variant")) return Enum({ TEXT("red_blue"), TEXT("blue"), TEXT("green"), TEXT("yellow_blue"), TEXT("gray") });
-		if (N == TEXT("mooshroom/variant")) return Enum({ TEXT("red"), TEXT("brown") });
-		if (N == TEXT("horse/variant")) return Enum({ TEXT("white"), TEXT("creamy"), TEXT("chestnut"), TEXT("brown"), TEXT("black"), TEXT("gray"), TEXT("dark_brown") });
-		if (N == TEXT("llama/variant")) return Enum({ TEXT("creamy"), TEXT("white"), TEXT("brown"), TEXT("gray") });
-		if (N == TEXT("axolotl/variant")) return Enum({ TEXT("lucy"), TEXT("wild"), TEXT("gold"), TEXT("cyan"), TEXT("blue") });
-		if (N == TEXT("rabbit/variant")) { const int32 V = R.ReadVarInt(); static const TCHAR* K[7] = { TEXT("brown"), TEXT("white"), TEXT("black"), TEXT("white_splotched"), TEXT("gold"), TEXT("salt"), TEXT("evil") }; return HStr(K[V == 99 ? 6 : V >= 0 && V < 6 ? V : 0]); }
-		if (N == TEXT("tropical_fish/pattern"))
-		{
-			const int32 V = R.ReadVarInt(); const int32 Base = V & 0xFF, Index = V >> 8; static const TCHAR* K[2][6] = { { TEXT("kob"), TEXT("sunstreak"), TEXT("snooper"), TEXT("dasher"), TEXT("brinely"), TEXT("spotty") }, { TEXT("flopper"), TEXT("stripey"), TEXT("glitter"), TEXT("blockfish"), TEXT("betty"), TEXT("clayfish") } };
-			return HStr(Base >= 0 && Base < 2 && Index >= 0 && Index < 6 ? K[Base][Index] : K[0][0]);
-		}
-		bOk = false; return 0;
-	}
+	{ TEXT("damage max_damage max_stack_size repair_cost map_id ominous_bottle_amplifier"), TEXT("i") }, { TEXT("enchantments stored_enchantments"), TEXT("%<enchantment>i") }, { TEXT("block_state"), TEXT("%uu") },
+	{ TEXT("custom_name item_name"), TEXT("t") }, { TEXT("lore"), TEXT("*t") }, { TEXT("unbreakable glider waxed"), TEXT("@") }, { TEXT("creative_slot_lock"), TEXT("!@") }, { TEXT("additional_trade_cost map_post_processing"), TEXT("!i") },
+	{ TEXT("custom_data bucket_entity_data intangible_projectile dispense_behavior map_decorations debug_stick_state recipes lock container_loot"), TEXT("n") }, { TEXT("item_model tooltip_style note_block_sound"), TEXT("u") },
+	{ TEXT("enchantment_glint_override"), TEXT("b") }, { TEXT("minimum_attack_charge potion_duration_scale"), TEXT("f") }, { TEXT("dyed_color"), TEXT("I") }, { TEXT("rarity"), TEXT("[common uncommon rare epic]") }, { TEXT("break_sound"), TEXT("s") },
+	{ TEXT("use_effects"), TEXT("(can_sprint=0:b interact_vibrations=1:b speed_multiplier=0.2:f)") }, { TEXT("can_place_on can_break"), TEXT("o$block") }, { TEXT("$block"), TEXT("(blocks?{block} state?%u+u|(min?u max?u)+ nbt?!n components=:Q ~)") },
+	{ TEXT("attribute_modifiers"), TEXT("*(type:<attribute> id:u amount:d operation:[add_value add_multiplied_base add_multiplied_total] slot=any:[any mainhand offhand hand feet legs chest head armor body saddle] display='00':/default hidden override(value:t)/)") },
+	{ TEXT("custom_model_data"), TEXT("(floats=:*f flags=:*b strings=:*u colors=:*I)") }, { TEXT("tooltip_display"), TEXT("(split_lines=1:b hide_tooltip=0:b hidden_components=:*p)") }, { TEXT("food"), TEXT("(nutrition:i saturation:f can_always_eat=0:b)") },
+	{ TEXT("consumable"), TEXT("(consume_seconds=1.6:f animation=eat:[none eat drink block bow trident crossbow spyglass toot_horn brush bundle spear] sound?s has_consume_particles=1:b on_consume_effects=:*$eaten)") },
+	{ TEXT("$eaten"), TEXT("/minecraft:apply_effects(effects:*$effect probability=1:f) minecraft:remove_effects(effects:{mob_effect}) minecraft:clear_all_effects minecraft:teleport_randomly(diameter=16:f directional_particles=1:b) minecraft:play_sound(sound:s)/") },
+	{ TEXT("$effect"), TEXT("(id:<mob_effect> amplifier=0:y duration=0:i ambient=0:b show_particles=1:b show_icon:b hidden_effect?$weaker)") }, { TEXT("$weaker"), TEXT("(amplifier=0:y duration=0:i ambient=0:b show_particles=1:b show_icon:b hidden_effect?$weaker)") },
+	{ TEXT("use_remainder sulfur_cube_content"), TEXT("T") }, { TEXT("use_cooldown"), TEXT("(seconds:f cooldown_group?u)") }, { TEXT("damage_resistant"), TEXT("(types:{damage_type})") },
+	{ TEXT("tool"), TEXT("(rules:*(blocks:{block} speed?f correct_for_drops?b) default_mining_speed=1:f damage_per_block=1:i can_destroy_blocks_in_creative=1:b)") }, { TEXT("weapon"), TEXT("(item_damage_per_attack=1:i disable_blocking_for_seconds=0:f)") },
+	{ TEXT("attack_range"), TEXT("(min_reach=0:f max_reach=3:f min_creative_reach=0:f max_creative_reach=5:f hitbox_margin=0.3:f mob_factor=1:f)") }, { TEXT("enchantable"), TEXT("(value:i)") }, { TEXT("villager_food"), TEXT("(nutrition:i)") },
+	{ TEXT("equippable"), TEXT("(slot:[mainhand feet legs chest head offhand body saddle] equip_sound?s asset_id?u camera_overlay?u allowed_entities?{entity_type} dispensable=1:b swappable=1:b damage_on_hurt=1:b equip_on_interact=0:b can_be_sheared=0:b shearing_sound?s)") },
+	{ TEXT("repairable"), TEXT("(items:{item})") }, { TEXT("death_protection"), TEXT("(death_effects=:*$eaten)") },
+	{ TEXT("blocks_attacks"), TEXT("(block_delay_seconds=0:f disable_cooldown_scale=1:f damage_reductions='0142b4000000000000003f800000':*(horizontal_blocking_angle=90:f type?{damage_type} base:f factor:f) item_damage='3f800000000000003f800000':(threshold:f base:f factor:f) bypassed_by?{damage_type} block_sound?s disabled_sound?s)") },
+	{ TEXT("piercing_weapon"), TEXT("(deals_knockback=1:b dismounts=0:b sound?s hit_sound?s)") }, { TEXT("$when"), TEXT("(max_duration_ticks:i min_speed=0:f min_relative_speed=0:f)") },
+	{ TEXT("kinetic_weapon"), TEXT("(contact_cooldown_ticks=10:i delay_ticks=0:i dismount_conditions?$when knockback_conditions?$when damage_conditions?$when forward_movement=0:f damage_multiplier=1:f sound?s hit_sound?s)") },
+	{ TEXT("attack_animation interact_animation"), TEXT("(type=whack:[none whack stab] duration=6:i)") }, { TEXT("charged_projectiles bundle_contents"), TEXT("*T") }, { TEXT("potion_contents"), TEXT("(potion?<potion> custom_color?I custom_effects=:*$effect custom_name?u)") },
+	{ TEXT("suspicious_stew_effects"), TEXT("*(id:<mob_effect> duration=160:i)") }, { TEXT("writable_book_content"), TEXT("(pages=:*(raw:u filtered?u))") }, { TEXT("written_book_content"), TEXT("(title:(raw:u filtered?u) author:u generation=0:i pages=:*(raw:t filtered?t) resolved=0:b)") },
+	{ TEXT("provides_trim_material"), TEXT("<trim_material|(palette_id:u description:t)>") }, { TEXT("trim"), TEXT("(material:$provides_trim_material pattern:<trim_pattern|(asset_id:u description:t decal:b)>)") }, { TEXT("entity_data"), TEXT("D<entity_type>") }, { TEXT("block_entity_data"), TEXT("D<block_entity_type>") },
+	{ TEXT("instrument"), TEXT("<instrument|(sound_event:s use_duration:f range:f durability_damage=0:i description:t)>") }, { TEXT("jukebox_playable"), TEXT("<jukebox_song|!(a:s b:t c:f d:i)>") }, { TEXT("painting/variant"), TEXT("<painting_variant|!(a:i b:i c:u d?n e?n)>") },
+	{ TEXT("provides_banner_patterns"), TEXT("{banner_pattern}") }, { TEXT("provides_pottery_pattern"), TEXT("<decorated_pot_pattern>") }, { TEXT("lodestone_tracker"), TEXT("(target?(dimension:u pos:P) tracked=1:b)") },
+	{ TEXT("firework_explosion"), TEXT("(shape:[small_ball large_ball star creeper burst] colors=:*I fade_colors=:*I has_trail=0:b has_twinkle=0:b)") }, { TEXT("fireworks"), TEXT("(flight_duration=0:y explosions=:*$firework_explosion)") },
+	{ TEXT("profile"), TEXT("(+id:U name:u|name?u id?U+ properties=:*(name:u value:u signature?u) texture?u cape?u elytra?u model?[wide slim])") }, { TEXT("banner_patterns"), TEXT("*(pattern:<banner_pattern|(asset_id:u translation_key:u)> color:$dye)") }, { TEXT("pot_decorations"), TEXT("(back?T left?T right?T front?T)") },
+	{ TEXT("container"), TEXT("S") }, { TEXT("bees"), TEXT("*(entity_data:D<entity_type> ticks_in_hive:i min_ticks_in_hive:i)") }, { TEXT("compostable"), TEXT("(layers:+I|u+)") }, { TEXT("cooking_fuel"), TEXT("(burn_time:+I|u+ speed_multiplier:+f|u+)") }, { TEXT("brewing_fuel"), TEXT("(uses:+I|u+ speed_multiplier:+f|u+)") },
+	{ TEXT("mob_visibility"), TEXT("(targeting_entity_types:{entity_type} visibility:f)") }, { TEXT("sign_text_front sign_text_back"), TEXT("(messages:4t filtered_messages?4t color:$dye has_glowing_text:b)") },
+	{ TEXT("dye base_color sheep/color shulker/color cat/collar wolf/collar tropical_fish/base_color tropical_fish/pattern_color"), TEXT("[white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black]") },
+	{ TEXT("damage_type"), TEXT("<damage_type>") }, { TEXT("block_transformer"), TEXT("<block_transformer>") }, { TEXT("villager/variant"), TEXT("<villager_type>") }, { TEXT("fox/variant"), TEXT("[red snow]") }, { TEXT("salmon/size"), TEXT("[small medium large]") }, { TEXT("parrot/variant"), TEXT("[red_blue blue green yellow_blue gray]") },
+	{ TEXT("mooshroom/variant"), TEXT("[red brown]") }, { TEXT("horse/variant"), TEXT("[white creamy chestnut brown black gray dark_brown]") }, { TEXT("llama/variant"), TEXT("[creamy white brown gray]") }, { TEXT("axolotl/variant"), TEXT("[lucy wild gold cyan blue]") },
+	{ TEXT("rabbit/variant"), TEXT("[brown white black white_splotched gold salt|99 evil]") }, { TEXT("tropical_fish/pattern"), TEXT("[kob|256 sunstreak|512 snooper|768 dasher|1024 brinely|1280 spotty|1 flopper|257 stripey|513 glitter|769 blockfish|1025 betty|1281 clayfish]") },
 };
-} // namespace MCItemHashImpl
 
-bool MCItemHash_Component(FMCReader& R, const FString& ShortName, int32& OutHash, bool& bExact)
+const TCHAR* WrittenAs(const FString& Name)
 {
-	MCItemHashImpl::FHasher H(R); OutHash = (int32)H.Component(ShortName); bExact = H.bExact; return H.bOk;
+	static const TMap<FString, const TCHAR*> All = [] { TMap<FString, const TCHAR*> M; for (const auto& W : Written) { TArray<FString> Names; FString(W[0]).ParseIntoArrayWS(Names); for (const FString& N : Names) M.Add(N, W[1]); } return M; }();
+	if (const TCHAR* const* W = All.Find(Name)) return *W;
+	// The kinds of an animal are a registry that is called like the part, and so are its colours.
+	static TMap<FString, FString> Made; if (const FString* W = Made.Find(Name)) return **W;
+	if (Name.EndsWith(TEXT("/collar")) || Name.EndsWith(TEXT("/color"))) return *All.Find(TEXT("dye")); if (!Name.EndsWith(TEXT("variant"))) return nullptr;
+	return *Made.Add(Name, TEXT("<") + Name.Replace(TEXT("/"), TEXT("_")) + TEXT(">"));
 }
+
+bool OnlyHere(const FString& Name) { return Name == TEXT("creative_slot_lock") || Name == TEXT("map_post_processing") || Name == TEXT("additional_trade_cost"); } // never saved, so it does not count
+
+struct FTaker // reads values off the wire and takes their fingerprints
+{
+	FMCReader& R; bool bOk = true, bExact = true, bKnown = true; int32 Deep = 0; FString Part; const FMCModPart* Mod = nullptr; // Mod: a value of a mod, whose fingerprint only the mod knows; bKnown false: a number that its registry does not have
+	explicit FTaker(FMCReader& In) : R(In) {}
+
+	uint32 Bad() { bOk = false; return 0; }
+	int32 Count() { const int32 N = R.ReadVarInt(); if (N >= 0 && N <= R.Remaining()) return N; bOk = false; return 0; }
+	uint32 Tag(EAs As) { FNbtTag T; return R.Eof() || !FMCNbt_ReadTag(R, T) ? Bad() : Tree(T, As, bExact); }
+
+	FString Named(const FString& Registry, int32 Id)
+	{
+		static const TMap<FString, TArrayView<const char* const>> Own = { { TEXT("entity_type"), MakeArrayView(MCEntityTypes::GEntityTypeIds) }, { TEXT("block"), MakeArrayView(MCMenuRulesGen::GBlocks) }, { TEXT("mob_effect"), MakeArrayView(MCMenuRulesGen::GMobEffects) }, { TEXT("potion"), MakeArrayView(MCMenuRulesGen::GPotions) },
+			{ TEXT("attribute"), MakeArrayView(MCMenuRulesGen::GAttributes) }, { TEXT("block_entity_type"), MakeArrayView(MCMenuRulesGen::GBlockEntityTypes) }, { TEXT("villager_type"), MakeArrayView(MCMenuRulesGen::GVillagerTypes) } }; // these never come from the server
+		const FString Full = TEXT("minecraft:") + Registry; FString S; const auto* List = Own.Find(Registry); const bool bItem = Registry == TEXT("item");
+		if (bItem) S = MCItemModels::NameOf(Id); else if (Registry == TEXT("sound_event")) S = MCBlockFx::SoundName(Id); else if (List) { if (List->IsValidIndex(Id)) S = (*List)[Id]; } else S = MCEntity_RegistryName(*Full, Id);
+		if (S.IsEmpty()) { bExact = false; if (Id < 0 || bItem || MCEntity_RegistryNum(*Full) > 0) bKnown = false; return S; } // a registry that the server has never sent says nothing about the number
+		return S.Contains(TEXT(":")) ? S : TEXT("minecraft:") + S;
+	}
+	FString PartName(int32 Id) { if (Id >= 0 && Id < (int32)GCompTypeCount) return FString(GCompTypes[Id].Name); if (const FMCModPart* M = MCMods_Parts(TEXT("part")).Find(Id)) { Mod = M; return M->Name; } bOk = false; return FString(); }
+
+	uint32 Parts(int32 Has, int32 Lost)
+	{
+		FMap M; for (int32 I = 0; I < Has && bOk; ++I) { const FString Name = PartName(R.ReadVarInt()); const bool bWas = bExact; const uint32 H = Component(Name); if (OnlyHere(Name)) bExact = bWas; else M.Add(TEXT("minecraft:") + Name, H); }
+		for (int32 I = 0; I < Lost && bOk; ++I) if (const FString Name = PartName(R.ReadVarInt()); !OnlyHere(Name)) M.Add(TEXT("!minecraft:") + Name, FMap()); return M;
+	}
+	uint32 Stack()
+	{
+		FMap M; M.Add(TEXT("id"), Said(Named(TEXT("item"), R.ReadVarInt()))); if (const int32 N = R.ReadVarInt(); N != 1) M.Add(TEXT("count"), Whole(N));
+		const int32 Has = R.ReadVarInt(), Lost = R.ReadVarInt(); if (Has < 0 || Lost < 0 || Has + Lost > R.Remaining() + 1) return Bad(); const uint32 H = Parts(Has, Lost); if (Has || Lost) M.Add(TEXT("components"), H); return M;
+	}
+	uint32 Component(const FString& Name)
+	{
+		if (Mod) { bExact = false; const FMCModPart* M = Mod; Mod = nullptr; return M->Name == Name && MCStack_SkipShape(R, M->Shape) ? 0 : Bad(); } if (!bOk || Deep > 40) return Bad(); const TCHAR* F = WrittenAs(Name); if (!F) return Bad(); const TGuardValue<int32> Down(Deep, Deep + 1); const TGuardValue<FString> As(Part, Name); return Value(F);
+	}
+
+	// ---- by the description ----
+
+	static FString Until(const TCHAR*& F, const TCHAR* Ends) { const TCHAR* From = F; while (*F && !FCString::Strchr(Ends, *F)) ++F; return FString::ConstructFromPtrSize(From, (int32)(F - From)); }
+	static void Over(const TCHAR*& F, TCHAR End) // behind the next End that is not inside of something
+	{
+		for (int32 In = 0; *F; ++F) { if (!In && *F == End) { ++F; return; } if (FCString::Strchr(TEXT("([{<"), *F)) ++In; else if (FCString::Strchr(TEXT(")]}>"), *F)) --In; }
+	}
+	static void Pass(const TCHAR*& F) // over one value
+	{
+		while (*F && FCString::Strchr(TEXT("*o4!D"), *F)) ++F; const TCHAR C = *F++;
+		if (C == '%') { Pass(F); Pass(F); } else if (C == '(') Over(F, ')'); else if (C == '[') Over(F, ']'); else if (C == '{') Over(F, '}'); else if (C == '<') Over(F, '>'); else if (C == '+') Over(F, '+'); else if (C == '/') Over(F, '/'); else if (C == '$') while (FChar::IsAlpha(*F) || *F == '_') ++F;
+	}
+	uint32 Many(const TCHAR*& F, int32 N, bool bAlone)
+	{
+		FList L; const TCHAR* const From = F; Pass(F); for (int32 I = 0; I < N && bOk; ++I) { const TCHAR* G = From; L.Add(Value(G)); } return bAlone && L.Num() == 1 ? L[0] : Print(L);
+	}
+	uint32 Default(const FString& What, const TCHAR* F) // the fingerprint of the value that is left out
+	{
+		if (What.StartsWith(TEXT("'"))) { TArray<uint8> B; B.SetNumUninitialized((What.Len() - 2) / 2); HexToBytes(What.Mid(1, What.Len() - 2), B.GetData()); FMCReader In(B); FTaker T(In); return T.Value(F); }
+		switch (*F) { case '*': return Print(FList()); case 'Q': return FMap(); case 'f': return Real(FCString::Atof(*What)); case 'b': return Truth(What == TEXT("1")); case 'y': return Tiny((int8)FCString::Atoi(*What)); case '[': return Said(What); default: return Whole(FCString::Atoi(*What)); }
+	}
+	void Fields(const TCHAR*& F, FMap& M, TCHAR End)
+	{
+		while (*F && *F != End && bOk)
+		{
+			if (*F == ' ') { ++F; continue; }
+			if (*F == '~') { ++F; if (const int32 N = Count()) { bExact = false; for (int32 I = 0; I < N && bOk; ++I) { R.ReadVarInt(); Tag(EAs::Plain); } } continue; } // conditions about parts
+			if (*F == '+') { ++F; if (R.ReadBool()) { Fields(F, M, '|'); Over(F, '+'); } else { Over(F, '|'); Fields(F, M, '+'); if (*F) ++F; } continue; }
+			const FString Name = Until(F, TEXT(":?=")); const TCHAR How = *F++; FString Usual; if (How == '=') { Usual = Until(F, TEXT(":")); ++F; }
+			if (How == '?' && !R.ReadBool()) { Pass(F); continue; } const TCHAR* const At = F; const uint32 H = Value(F); if (How != '=' || H != Default(Usual, At)) M.Add(Name, H);
+		}
+	}
+	uint32 Value(const TCHAR*& F)
+	{
+		if (!bOk) { Pass(F); return 0; }
+		switch (*F++)
+		{
+		case 'i': return Whole(R.ReadVarInt()); case 'y': return Tiny((int8)R.ReadVarInt()); case 'I': return Whole(R.ReadInt()); case 'f': return Real(R.ReadFloat()); case 'd': return One(FPrint::Double, R.ReadDouble()); case 'b': return Truth(R.ReadBool()); case 'u': return Said(R.ReadUtf());
+		case '@': return FMap(); case 't': return Tag(EAs::Words); case 'n': return Tag(OfPart(Part)); case 'T': return Stack(); case 'p': return Said(TEXT("minecraft:") + PartName(R.ReadVarInt())); case 'Q': return Parts(Count(), 0); case '!': bExact = false; return Value(F);
+		case 'P': { const FIntVector At = R.ReadBlock(); return Row(FPrint::Ints, TArray<int32>{ At.X, At.Y, At.Z }); }
+		case 'U': { TArray<int32> A; for (int32 I = 0; I < 4; ++I) A.Add(R.ReadInt()); return Row(FPrint::Ints, A); }
+		case 's': { const int32 Id = R.ReadVarInt(); if (Id) return Said(Named(TEXT("sound_event"), Id - 1)); const TCHAR* G = TEXT("(sound_id:u range?f)"); return Value(G); }
+		case 'S': { FList L; const int32 N = Count(); for (int32 I = 0; I < N && bOk; ++I) if (R.ReadBool()) { FMap M; M.Add(TEXT("slot"), Whole(I)); M.Add(TEXT("item"), Stack()); L.Add(M); } return Print(L); }
+		case 'D': { ++F; const FString Kind = Named(Until(F, TEXT(">")), R.ReadVarInt()); ++F; FNbtTag T; if (R.Eof() || !FMCNbt_ReadTag(R, T)) return Bad(); T.Compound.Remove(TEXT("id")); FMap M; for (const auto& E : T.Compound) if (E.Value) M.Add(E.Key, Tree(*E.Value, EAs::Plain, bExact)); M.Add(TEXT("id"), Said(Kind)); return M; }
+		case '*': return Many(F, Count(), false); case 'o': return Many(F, Count(), true); case '4': return Many(F, 4, false);
+		case '%': { const int32 N = Count(); FMap M; const TCHAR* const From = F; Pass(F); Pass(F); for (int32 I = 0; I < N && bOk; ++I) { const TCHAR* G = From; const uint32 Key = Value(G); M.Add(Key, Value(G)); } return M; }
+		case '(': { FMap M; Fields(F, M, ')'); if (*F) ++F; return M; }
+		case '+': { uint32 H; if (R.ReadBool()) { H = Value(F); Over(F, '+'); } else { Over(F, '|'); H = Value(F); ++F; } return H; }
+		case '$': { const TCHAR* const From = F - 1; while (FChar::IsAlpha(*F) || *F == '_') ++F; const FString Name = FString::ConstructFromPtrSize(From, (int32)(F - From)); const TCHAR* G = WrittenAs(Name); if (!G) G = WrittenAs(Name.Mid(1)); if (!G || Deep > 40) return Bad(); const TGuardValue<int32> Down(Deep, Deep + 1); return Value(G); }
+		case '<': // an entry, or 0 and the value itself
+		{
+			const FString Registry = Until(F, TEXT("|>")); int32 Id = R.ReadVarInt(); const bool bInPlace = *F == '|'; if (bInPlace) { ++F; if (Id-- == 0) { const uint32 H = Value(F); ++F; return H; } Pass(F); } ++F; return Said(Named(Registry, Id));
+		}
+		case '{': // 0: a tag by its name, else one more than there are
+		{
+			const FString Registry = Until(F, TEXT("}")); ++F; const int32 N = R.ReadVarInt() - 1; if (N < 0) return Said(TEXT("#") + R.ReadUtf()); if (N > R.Remaining()) return Bad(); FList L; for (int32 I = 0; I < N; ++I) L.Add(Said(Named(Registry, R.ReadVarInt()))); return N == 1 ? L[0] : Print(L);
+		}
+		case '[': // counted from 0, or from the number behind a |; a number that is not there means the first
+		{
+			const int32 Want = R.ReadVarInt(); FString First, Hit; for (int32 At = 0; *F && *F != ']'; ++At) { if (*F == '|') { ++F; At = FCString::Atoi(*Until(F, TEXT(" "))); } if (*F == ' ') ++F; const FString Word = Until(F, TEXT(" |]")); if (First.IsEmpty()) First = Word; if (At == Want) Hit = Word; if (*F == ' ') ++F; } ++F; return Said(Hit.IsEmpty() ? First : Hit);
+		}
+		case '/':
+		{
+			const int32 Want = R.ReadVarInt(); if (Want < 0) return Bad(); FMap M; bool bHit = false;
+			for (int32 At = 0; *F && *F != '/'; ++At) { while (*F == ' ') ++F; const FString Word = Until(F, TEXT(" (/")); if (At == Want) { bHit = true; M.Add(TEXT("type"), Said(Word)); } if (*F == '(') { ++F; if (At == Want) { Fields(F, M, ')'); ++F; } else Over(F, ')'); } }
+			++F; return bHit ? (uint32)M : Bad();
+		}
+		}
+		return Bad();
+	}
+	uint32 Value(const TCHAR* const& F) { const TCHAR* G = F; return Value(G); }
+};
+}
+
+bool MCItemHash_Component(FMCReader& R, const FString& Name, int32& OutHash, bool& bExact) { FTaker T(R); OutHash = (int32)T.Component(Name); bExact = T.bExact; return T.bOk; }
 
 bool MCItemHash_PredicateNbt(FMCReader& R, FNbtTag& Out)
 {
-	auto Str = [](const FString& S) { TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>(); T->Type = ENbtType::String; T->Str = S; return T; };
-	auto Of = [](ENbtType K) { TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>(); T->Type = K; return T; };
-	Out = FNbtTag(); Out.Type = ENbtType::List; MCItemHashImpl::FHasher H(R); const int32 N = H.Count();
-	for (int32 I = 0; I < N && H.bOk; ++I)
+	const auto Text = [](const FString& S) { TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>(); T->Type = ENbtType::String; T->Str = S; return T; }; const auto New = [](ENbtType Kind) { TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>(); T->Type = Kind; return T; };
+	Out = FNbtTag(); Out.Type = ENbtType::List; FTaker All(R);
+	for (int32 N = All.Count(); N > 0 && All.bOk; --N)
 	{
-		FMCReader P = R; MCItemHashImpl::FHasher B(P); TUniquePtr<FNbtTag> E = Of(ENbtType::Compound); // P reads the parts wanted here, R the whole predicate
-		if (P.ReadBool())
+		FMCReader In = R; FTaker Look(In); TUniquePtr<FNbtTag> One = New(ENbtType::Compound); // In reads what is wanted here, R the whole of it
+		if (In.ReadBool())
 		{
-			const int32 C = P.ReadVarInt() - 1;
-			if (C < 0) E->Compound.Add(TEXT("blocks"), Str(TEXT("#") + P.ReadUtf()));
-			else { TUniquePtr<FNbtTag> L = Of(ENbtType::List); for (int32 K = 0; K < C && P.Remaining() > 0; ++K) L->List.Add(Str(B.Named(TEXT("block"), P.ReadVarInt()))); E->Compound.Add(TEXT("blocks"), MoveTemp(L)); }
+			if (const int32 Blocks = In.ReadVarInt() - 1; Blocks < 0) One->Compound.Add(TEXT("blocks"), Text(TEXT("#") + In.ReadUtf()));
+			else { TUniquePtr<FNbtTag> L = New(ENbtType::List); for (int32 I = 0; I < Blocks && !In.Eof(); ++I) L->List.Add(Text(Look.Named(TEXT("block"), In.ReadVarInt()))); One->Compound.Add(TEXT("blocks"), MoveTemp(L)); }
 		}
-		if (P.ReadBool())
+		if (In.ReadBool())
 		{
-			TUniquePtr<FNbtTag> S = Of(ENbtType::Compound);
-			for (int32 C = B.Count(); C > 0; --C)
+			TUniquePtr<FNbtTag> State = New(ENbtType::Compound);
+			for (int32 K = Look.Count(); K > 0; --K)
 			{
-				const FString K = P.ReadUtf(); if (P.ReadBool()) { S->Compound.Add(K, Str(P.ReadUtf())); continue; }
-				TUniquePtr<FNbtTag> Range = Of(ENbtType::Compound); if (P.ReadBool()) Range->Compound.Add(TEXT("min"), Str(P.ReadUtf())); if (P.ReadBool()) Range->Compound.Add(TEXT("max"), Str(P.ReadUtf())); S->Compound.Add(K, MoveTemp(Range));
+				const FString Name = In.ReadUtf(); if (In.ReadBool()) { State->Compound.Add(Name, Text(In.ReadUtf())); continue; }
+				TUniquePtr<FNbtTag> Range = New(ENbtType::Compound); for (const TCHAR* End : { TEXT("min"), TEXT("max") }) if (In.ReadBool()) Range->Compound.Add(End, Text(In.ReadUtf())); State->Compound.Add(Name, MoveTemp(Range));
 			}
-			E->Compound.Add(TEXT("state"), MoveTemp(S));
+			One->Compound.Add(TEXT("state"), MoveTemp(State));
 		}
-		if (P.ReadBool()) { TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>(); FMCNbt_ReadTag(P, *T, true); E->Compound.Add(TEXT("nbt"), MoveTemp(T)); }
-		H.BlockPredicate(); Out.List.Add(MoveTemp(E));
+		if (In.ReadBool()) { TUniquePtr<FNbtTag> T = MakeUnique<FNbtTag>(); FMCNbt_ReadTag(In, *T); One->Compound.Add(TEXT("nbt"), MoveTemp(T)); }
+		const TCHAR* F = WrittenAs(TEXT("$block")); All.Value(F); Out.List.Add(MoveTemp(One));
 	}
-	return H.bOk;
+	return All.bOk;
 }
 
 bool MCItemHash_Patch(const TArray<uint8>& Patch, FMCHashedPatch& Out)
 {
-	Out = FMCHashedPatch(); if (Patch.Num() == 0) return true;
-	FMCReader R(Patch.GetData(), Patch.Num()); const int32 Pos = R.ReadVarInt(); const int32 Neg = R.ReadVarInt();
-	if (Pos < 0 || Neg < 0 || Pos + Neg > Patch.Num()) return false;
-	for (int32 I = 0; I < Pos; ++I)
+	Out = FMCHashedPatch(); if (!Patch.Num()) return true; FMCReader R(Patch); const int32 Has = R.ReadVarInt(), Lost = R.ReadVarInt(); if (Has < 0 || Lost < 0 || Has + Lost > Patch.Num()) return false;
+	for (int32 I = 0; I < Has; ++I)
 	{
-		const int32 Id = R.ReadVarInt(); if (Id < 0 || Id >= (int32)MCItemIcons::GCompTypeCount) return false;
-		int32 Hash = 0; bool bExact = true; const FString Name = UTF8_TO_TCHAR(MCItemIcons::GCompTypes[Id].Name);
-		if (!MCItemHash_Component(R, Name, Hash, bExact)) { UE_LOG(LogMCUnreal, Warning, TEXT("item hash: component %s could not be read"), *Name); return false; }
-		if (bExact) Out.Added.Emplace(Id, Hash); else { Out.bExact = false; UE_LOG(LogMCUnreal, Verbose, TEXT("item hash: no exact hash for %s"), *Name); } // left out: the server sees that it is missing and sends the slot again
+		FTaker T(R); const int32 Id = R.ReadVarInt(); const FString Name = T.PartName(Id); const uint32 H = T.Component(Name); if (!T.bOk) { UE_LOG(LogMCUnreal, Warning, TEXT("item hash: component %d (%s) could not be read"), Id, *Name); return false; }
+		if (T.bExact) Out.Added.Emplace(Id, (int32)H); else Out.bExact = false; // left out: the server sees that it is missing and sends the slot again
 	}
-	for (int32 I = 0; I < Neg; ++I) Out.Removed.Add(R.ReadVarInt());
-	return true;
+	for (int32 I = 0; I < Lost; ++I) Out.Removed.Add(R.ReadVarInt()); return true;
 }
 
 void MCItemHash_WriteStack(FMCWriter& W, const FMCHudState::FSlot& S)
 {
-	if (S.Count <= 0 || S.ItemId < 0) { W.WriteBool(false); return; }
-	W.WriteBool(true); W.WriteVarInt(S.ItemId); W.WriteVarInt(S.Count);
-	FMCHashedPatch P; if (!MCItemHash_Patch(S.Ext.Patch, P)) P = FMCHashedPatch(); // unreadable: no components, the server then sends the slot again
-	W.WriteVarInt(P.Added.Num()); for (const TPair<int32, int32>& A : P.Added) { W.WriteVarInt(A.Key); W.WriteInt(A.Value); }
-	W.WriteVarInt(P.Removed.Num()); for (const int32 Id : P.Removed) W.WriteVarInt(Id);
+	const bool bAny = S.Count > 0 && S.ItemId >= 0; W.WriteBool(bAny); if (!bAny) return;
+	FMCHashedPatch P; if (!MCItemHash_Patch(S.Ext.Patch, P)) P = FMCHashedPatch(); W.WriteVarInt(S.ItemId); W.WriteVarInt(S.Count);
+	W.WriteVarInt(P.Added.Num()); for (const auto& A : P.Added) { W.WriteVarInt(A.Key); W.WriteInt(A.Value); } W.WriteVarInt(P.Removed.Num()); for (const int32 Id : P.Removed) W.WriteVarInt(Id);
 }
 
 bool MCItemHash_WriteUntrusted(FMCWriter& W, const FMCHudState::FSlot& S, FString& Why)
 {
 	if (S.Count <= 0 || S.ItemId <= 0) { W.WriteVarInt(0); return true; }
 	if (S.Count > 99 || MCItemModels::NameOf(S.ItemId).IsEmpty()) { Why = FString::Printf(TEXT("item %d with count %d"), S.ItemId, S.Count); return false; }
-	FMCWriter Out; Out.WriteVarInt(S.Count); Out.WriteVarInt(S.ItemId); const TArray<uint8>& Patch = S.Ext.Patch;
-	if (Patch.Num() == 0) { Out.WriteVarInt(0); Out.WriteVarInt(0); W.WriteBytes(Out.Data); return true; }
-	TArray<uint8> Padded = Patch; Padded.AddZeroed(64); FMCReader R(Padded.GetData(), Padded.Num()); // the zeros let a value that wants more than there is run over the end, where it is noticed
-	const int32 Pos = R.ReadVarInt(); const int32 Neg = R.ReadVarInt();
-	if (Pos < 0 || Neg < 0 || (int64)Pos + Neg > Patch.Num()) { Why = TEXT("the numbers of components"); return false; }
-	Out.WriteVarInt(Pos); Out.WriteVarInt(Neg);
-	for (int32 I = 0; I < Pos; ++I)
+	const TArray<uint8>& Patch = S.Ext.Patch; FMCWriter Out; Out.WriteVarInt(S.Count); Out.WriteVarInt(S.ItemId); TArray<uint8> Longer = Patch; Longer.AddZeroed(64); FMCReader R(Longer); // with zeros behind it, so that a value that wants more than there is runs over the end and is noticed
+	const int32 Has = R.ReadVarInt(), Lost = R.ReadVarInt(); if (Has < 0 || Lost < 0 || (int64)Has + Lost > Patch.Num()) { Why = TEXT("the numbers of components"); return false; } Out.WriteVarInt(Has); Out.WriteVarInt(Lost);
+	for (int32 I = 0; I < Has; ++I)
 	{
-		const int32 Id = R.ReadVarInt(); if (Id < 0 || Id >= (int32)MCItemIcons::GCompTypeCount) { Why = FString::Printf(TEXT("component type %d"), Id); return false; }
-		const FString Name = UTF8_TO_TCHAR(MCItemIcons::GCompTypes[Id].Name); const int32 From = R.Tell(); MCItemHashImpl::FHasher H(R); H.Component(Name); const int32 To = R.Tell();
-		if (!H.bOk || !H.bKnown || To > Patch.Num()) { Why = FString::Printf(TEXT("component %s (%s)"), *Name, !H.bOk ? TEXT("not readable") : !H.bKnown ? TEXT("id outside its registry") : TEXT("longer than the stack")); return false; }
-		Out.WriteVarInt(Id); Out.WriteVarInt(To - From); Out.WriteBytes(Patch.GetData() + From, To - From);
+		FTaker T(R); const int32 Id = R.ReadVarInt(), From = R.Tell(); const FString Name = T.PartName(Id); T.Component(Name); const int32 Size = R.Tell() - From;
+		if (!T.bOk || !T.bKnown || From + Size > Patch.Num()) { Why = FString::Printf(TEXT("component %d %s (%s)"), Id, *Name, !T.bOk ? TEXT("not readable") : !T.bKnown ? TEXT("id outside its registry") : TEXT("longer than the stack")); return false; }
+		Out.WriteVarInt(Id); Out.WriteVarInt(Size); Out.WriteBytes(Longer.GetData() + From, Size);
 	}
-	for (int32 I = 0; I < Neg; ++I) { const int32 Id = R.ReadVarInt(); if (Id < 0 || Id >= (int32)MCItemIcons::GCompTypeCount) { Why = FString::Printf(TEXT("removed component type %d"), Id); return false; } Out.WriteVarInt(Id); }
-	if (R.Tell() != Patch.Num()) { Why = FString::Printf(TEXT("components end at %d of %d bytes"), R.Tell(), Patch.Num()); return false; }
+	for (int32 I = 0; I < Lost; ++I) { const int32 Id = R.ReadVarInt(); if (Id < 0 || (Id >= (int32)GCompTypeCount && !MCMods_Parts(TEXT("part")).Contains(Id))) { Why = FString::Printf(TEXT("removed component type %d"), Id); return false; } Out.WriteVarInt(Id); }
+	if (Patch.Num() && R.Tell() != Patch.Num()) { Why = FString::Printf(TEXT("components end at %d of %d bytes"), R.Tell(), Patch.Num()); return false; }
 	W.WriteBytes(Out.Data); return true;
 }
 
+// ---- values whose fingerprints are known ----
+
 bool MCItemHash_SelfTest(FString& OutReport)
 {
-	struct FCase { const TCHAR* Name; const TCHAR* Wire; uint32 Hash; };
-	static const FCase Cases[] =
+	static const struct { const TCHAR *Name, *Bytes; uint32 Hash; } Known[] =
 	{
-		{ TEXT("damage"), TEXT("05"), 0x2672E6EFu },
-		{ TEXT("unbreakable"), TEXT(""), 0xC574B4C8u },
-		{ TEXT("custom_name"), TEXT("08000454657374"), 0x56E136B9u },
-		{ TEXT("custom_name"), TEXT("0a08000474657874000141010004626f6c640100"), 0xAD23FD73u },
-		{ TEXT("custom_name"), TEXT("0a08000474657874000009000565787472610a000000020800000001610008000474657874000162080005636f6c6f7200037265640000"), 0x4F1EC3CCu },
-		{ TEXT("food"), TEXT("043e99999a00"), 0xE046B2D1u },
-		{ TEXT("block_state"), TEXT("02036c6974047472756506666163696e67056e6f727468"), 0x3FB98894u },
-		{ TEXT("fireworks"), TEXT("0201010100ff0000000100"), 0xC484FC78u },
-		{ TEXT("lodestone_tracker"), TEXT("01136d696e6563726166743a6f766572776f726c64fffffec00000704000"), 0xC7E8684Du },
-		{ TEXT("potion_contents"), TEXT("0001ffffffff010001c8010001010000"), 0xE91F4F16u },
-		{ TEXT("container"), TEXT("0300010103000001010101000307"), 0xE2818653u },
-		{ TEXT("damage_resistant"), TEXT("00116d696e6563726166743a69735f66697265"), 0x61FFE01Cu },
-		{ TEXT("attribute_modifiers"), TEXT("01010b6d696e6563726166743a784004000000000000000800"), 0xD53A65BAu },
-		{ TEXT("custom_data"), TEXT("0a01000162010400016c00000000000000090b00016900000002000000010000000200"), 0xBBC794A2u },
-		{ TEXT("written_book_content"), TEXT("015400024d650101080001700001"), 0x430DD6F7u },
+		{ TEXT("damage"), TEXT("05"), 0x2672E6EF }, { TEXT("unbreakable"), TEXT(""), 0xC574B4C8 }, { TEXT("custom_name"), TEXT("08000454657374"), 0x56E136B9 }, { TEXT("custom_name"), TEXT("0a08000474657874000141010004626f6c640100"), 0xAD23FD73 },
+		{ TEXT("custom_name"), TEXT("0a08000474657874000009000565787472610a000000020800000001610008000474657874000162080005636f6c6f7200037265640000"), 0x4F1EC3CC }, { TEXT("food"), TEXT("043e99999a00"), 0xE046B2D1 }, { TEXT("block_state"), TEXT("02036c6974047472756506666163696e67056e6f727468"), 0x3FB98894 },
+		{ TEXT("fireworks"), TEXT("0201010100ff0000000100"), 0xC484FC78 }, { TEXT("lodestone_tracker"), TEXT("01136d696e6563726166743a6f766572776f726c64fffffec00000704000"), 0xC7E8684D }, { TEXT("potion_contents"), TEXT("0001ffffffff010001c8010001010000"), 0xE91F4F16 },
+		{ TEXT("container"), TEXT("0300010103000001010101000307"), 0xE2818653 }, { TEXT("damage_resistant"), TEXT("00116d696e6563726166743a69735f66697265"), 0x61FFE01C }, { TEXT("attribute_modifiers"), TEXT("01010b6d696e6563726166743a784004000000000000000800"), 0xD53A65BA },
+		{ TEXT("custom_data"), TEXT("0a01000162010400016c00000000000000090b00016900000002000000010000000200"), 0xBBC794A2 }, { TEXT("written_book_content"), TEXT("015400024d650101080001700001"), 0x430DD6F7 },
 	};
-	bool bAll = MCItemHash_Crc32c((const uint8*)"123456789", 9) == 0xE3069283u; OutReport = FString::Printf(TEXT("crc32c %s"), bAll ? TEXT("ok") : TEXT("WRONG")); // the published check value of CRC-32C
-	for (const FCase& C : Cases)
+	bool bAll = MCItemHash_Crc32c((const uint8*)"123456789", 9) == 0xE3069283; OutReport = bAll ? TEXT("crc32c ok") : TEXT("crc32c WRONG");
+	for (const auto& K : Known)
 	{
-		TArray<uint8> B; B.SetNumUninitialized(FCString::Strlen(C.Wire) / 2); HexToBytes(FString(C.Wire), B.GetData()); const int32 Num = B.Num(); B.Add(0); // one byte more: FMCReader needs a valid pointer for empty values
-		FMCReader R(B.GetData(), Num + 1); int32 H = 0; bool bExact = true; const bool bOk = MCItemHash_Component(R, C.Name, H, bExact) && bExact && R.Tell() == Num && (uint32)H == C.Hash;
-		bAll &= bOk; OutReport += FString::Printf(TEXT("; %s %s"), C.Name, bOk ? TEXT("ok") : *FString::Printf(TEXT("WRONG 0x%08X instead of 0x%08X, read %d of %d"), (uint32)H, C.Hash, R.Tell(), Num));
+		TArray<uint8> B; B.SetNumUninitialized(FCString::Strlen(K.Bytes) / 2); HexToBytes(FString(K.Bytes), B.GetData()); FMCReader R(B); int32 H = 0; bool bExact = true; const bool bOk = MCItemHash_Component(R, K.Name, H, bExact) && bExact && R.Eof() && (uint32)H == K.Hash; bAll &= bOk;
+		OutReport += FString::Printf(TEXT("; %s %s"), K.Name, bOk ? TEXT("ok") : *FString::Printf(TEXT("WRONG 0x%08X instead of 0x%08X, read %d of %d"), (uint32)H, K.Hash, R.Tell(), B.Num()));
 	}
+	for (const auto& W : Written) { TArray<FString> Names; FString(W[0]).ParseIntoArrayWS(Names); const TCHAR* F = W[1]; FTaker::Pass(F); if (*F) { bAll = false; OutReport += FString::Printf(TEXT("; the description of %s ends too early"), *Names[0]); } }
+	for (const FCCompType& T : GCompTypes) if (!WrittenAs(FString(T.Name))) { bAll = false; OutReport += FString::Printf(TEXT("; nothing says how %hs is written"), T.Name); }
 	return bAll;
 }
 static FAutoConsoleCommand GMCItemHashTestCmd(TEXT("mc.itemhash.test"), TEXT("Checks the item component hashes of container clicks against known values."), FConsoleCommandDelegate::CreateLambda([] { FString S; const bool b = MCItemHash_SelfTest(S); UE_LOG(LogMCUnreal, Display, TEXT("item hash test %s: %s"), b ? TEXT("PASSED") : TEXT("FAILED"), *S); }));

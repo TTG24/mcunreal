@@ -1,4 +1,5 @@
 #include "World/MCWorldManager.h"
+#include "Engine/World.h"
 #include "Misc/Compression.h"
 #include "MCUnreal.h"
 #include "MCTerrainGpu.h"
@@ -12,10 +13,10 @@
 #include "Thread/MeshJobPool.h"
 #include <atomic>
 
-bool MCFarSender() { return GMCServerPacks.ServerKey == MCOwnWorldKey() && !MCOwnServer::IsPaper(); } // our own server: it sends chunks beyond the normal distance
+bool MCFarSender() { return GMCServerPacks.ServerKey == MCOwnWorldKey(); } // our own server: it sends chunks beyond the normal distance
 int32 MCFarDistance() // chunks; 0 = nothing beyond the normal distance
 {
-	static FMCSettle Slider; const int32 Want = MCSettled((int32)GMCOptions.Get(TEXT("renderDistance")), Slider); return Want > 32 && MCGpuTerrain() && GMCMeshPoolEnabled() && MCFarSender() ? FMath::Min(Want, 128) : 0;
+	static FMCSettle Slider; const int32 Want = MCSettled((int32)GMCOptions.Get(TEXT("renderDistance")), Slider); return Want > 32 && GMCMeshPoolEnabled() && MCFarSender() ? FMath::Min(Want, 128) : 0;
 }
 
 int32 UMCWorldManager::NearRadius() const { const UMCConnection* C = MCSound_Connection(); return FMath::Max(2, C && C->JoinGameChunkRadius > 0 ? FMath::Min(MCRenderDistanceOption(), C->JoinGameChunkRadius) : MCRenderDistanceOption()); }

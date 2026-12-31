@@ -28,7 +28,7 @@ public:
 	virtual uint32 GetStateId(int32 X, int32 Y, int32 Z) const override;
 	virtual uint8 GetSkyLight(int32 X, int32 Y, int32 Z) const override;
 	virtual uint8 GetBlockLight(int32 X, int32 Y, int32 Z) const override;
-	virtual int32 GetBiomeId(int32 X, int32 Y, int32 Z) const override;
+	virtual int32 GetBiomeId(int32 X, int32 Y, int32 Z) const override; virtual const FMCChunk* ColumnAt(int32 CX, int32 CZ) const override { return Chunks.Find(ChunkKey(CX, CZ)); }
 
 	float LandReady(int32 R) const; // share of the columns up to R chunks round the player that are drawn (Render/MCEnter.cpp waits for them)
 	void AddChunk(FMCChunk&& Chunk); void ShareChunks(); virtual void Deinitialize() override;
@@ -42,7 +42,6 @@ public:
 	void RemeshAll() { for (const auto& C : Chunks) if (MeshedOnce.Contains(C.Key)) DirtyChunks.Add(C.Key); FarAgain(); } // block models, the atlas or an option baked into the meshes changed
 	void FarAgain(); // the far chunks have no blocks here any more: the server sends them once more, the old meshes stay until then
 	int32 GetMeshedChunkCount() const { return MeshedChunks; }
-	void DebugDump() const;
 
 	void TickWorld(float DeltaSeconds);
 
@@ -73,15 +72,12 @@ private:
 	TMap<int64, TObjectPtr<AMCChunkActor>> ChunkActors;
 	TMap<int64, double> FadeAt;
 	double FadeStart(int64 Key) const; // -1: faded in long ago
-	TArray<int64> RemeshQueue;
-	TSet<int64> PendingRemesh;
 	TSet<int64> PlayerChangedRemesh;
 	int32 MeshedChunks = 0;
 	int32 PlayerChunkX = 0, PlayerChunkZ = 0;
 
 	TMap<int64, int32> ChunkVersions;
 
-	void EnqueueRemesh(int64 Key);
 	FMCLightEngine Light;
 	TSet<int64> DirtyChunks; // changed since the last frame
 	void FlushDirtyChunks();
@@ -100,19 +96,14 @@ private:
 	int32 ChunkAway(int64 Key) const { return FMath::Max(FMath::Abs((int32)(Key >> 32) - PlayerChunkX), FMath::Abs((int32)(Key & 0xFFFFFFFF) - PlayerChunkZ)); } // GpuGlass holds the water and glass of all columns and draws both; with the realistic look only the glass, and GpuWater draws the water out of the same columns
 	TMap<int64, TSharedPtr<const FMCChunk>> FlushCopies; double LastCopy = 0.0; TMap<int64, double> LastMeshAt; void Touched(int64 Key) { FlushCopies.Remove(Key); } // copies for the workers, shared by all jobs until the chunk changes; when each chunk was last given to them
 	TSet<int64> Shown; int32 Healed = 0; // chunks whose normal mesh lies on the card now: the only word on whether a chunk is missing (an actor comes with the blocks already, MeshedOnce stays after a mesh was taken away)
-	TSet<int64> FadingKeys, SemiKeys; int32 CullR = -1, CullX = 0, CullZ = 0; // chunks that fade in, chunks with water or glass of their own; the walk over all chunks happens only after a step into another chunk
-	//
-	// Shared apply tail for legacy RemeshChunk and pool results: actor + SetChunkMesh + MeshedOnce.
+	int32 CullR = -1, CullX = 0, CullZ = 0; // the walk over all chunks happens only after a step into another chunk
+	// a mesh is ready: onto the card with it, and an actor for what the card cannot draw alone
 	void FinishMeshApply(int64 Key, FMCChunkMeshData&& MeshData);
-	// GP-3: per-tick game-thread ms samples (TickWorld body), p50/p99/max logged with the 5s census.
+	// how long the last frames took, for the log
 	TArray<float> GTickSamples;
 
 	TSet<int64> MeshedOnce;
-	TSet<int64> Renderable; // their mesh has something to draw (hasRenderableLayers)
+	TSet<int64> Renderable; // their mesh has something to draw
 	double StatsAccum = 0.0;
-	double P2Elapsed = 0.0;
-	int32 P2Stage = 0;      // spots teleported so far
-	int32 P2ShotStage = 0;  // spots captured so far
-	bool bP2LocalPlayerBound = false; // one-shot LocalPlayer rebind onto our controller
-	bool bP2LocalFillDone = false;
+	double Age = 0; bool bPrepared = false; void Prepare(class APlayerController* PC); void CullFar(int32 R); // Age: seconds since the start
 };

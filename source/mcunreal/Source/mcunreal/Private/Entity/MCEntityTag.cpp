@@ -30,11 +30,11 @@ struct FBearer // whoever may have a name over itself
 		if (!bLives || X.Type == TEXT("armor_stand")) return true; if (bSneaks && Far >= SneaksFrom) return false; const bool bUnseen = (X.Int(MCKey::Entity::DATA_SHARED_FLAGS_ID) & 32) != 0; const UMCConnection* C = MCSound_Connection(); const FMCPlayerTeam* Team = C ? GMCHud.Score.TeamOf(Holder) : nullptr; if (!Team) return !bUnseen && !GMCHud.bHidden && !R.Passengers.Num();
 		const FMCPlayerTeam* Mine = GMCHud.Score.TeamOf(C->GetUsername()); const bool bOwn = Mine == Team; if (bUnseen && !(bOwn && Team->bSeeFriendlyInvisibles)) return false; switch ((EShows)Team->NameTagVisibility) { case EShows::Never: return false; case EShows::OwnTeam: return !Mine || bOwn; case EShows::OtherTeams: return !Mine || !bOwn; default: return true; }
 	}
-	bool Shows() const { if (bFrame) { const FMCMetaValue* I = R.Metadata.Find(MCKey::ItemFrame::DATA_ITEM); return I && !I->Str.IsEmpty() && bAimed && !GMCHud.bHidden; } return MaySee() && (bPlayer || X.Int(MCKey::Entity::DATA_CUSTOM_NAME_VISIBLE) || (Given() && bAimed && X.Type != TEXT("armor_stand"))); }
+	bool Shows() const { if (bFrame) { const FMCMetaValue* I = R.Metadata.Find(MCKey::ItemFrame::DATA_ITEM); return I && I->Item && !I->Item->CustomName.IsEmpty() && bAimed && !GMCHud.bHidden; } return MaySee() && (bPlayer || X.Int(MCKey::Entity::DATA_CUSTOM_NAME_VISIBLE) || (Given() && bAimed && X.Type != TEXT("armor_stand"))); }
 	bool Name(FMCRichText& Out) const // false: unknown, nothing is shown then
 	{
-		if (bFrame) { Out = MCRichText_FromLegacy(R.Metadata.Find(MCKey::ItemFrame::DATA_ITEM)->Str, FMCTextRun()); return true; } if (bPlayer && !Tab) return false; const FMCMetaValue* Drop = X.Type == TEXT("item") ? R.Metadata.Find(MCKey::ItemEntity::DATA_ITEM) : nullptr;
-		Out = GMCHud.Score.NameWithTeam(Holder, bPlayer ? MCPlainText(Tab->Name) : Given() ? *Given() : MCPlainText(Drop && Drop->ItemId > 0 ? MCLang_ItemName(Drop->ItemId) : MCLang(*(TEXT("entity.minecraft.") + X.Type)))); return true;
+		if (bFrame) { Out = MCRichText_FromLegacy(R.Metadata.Find(MCKey::ItemFrame::DATA_ITEM)->Item->CustomName, FMCTextRun()); return true; } if (bPlayer && !Tab) return false; const FMCMetaValue* Drop = X.Type == TEXT("item") ? R.Metadata.Find(MCKey::ItemEntity::DATA_ITEM) : nullptr;
+		Out = GMCHud.Score.NameWithTeam(Holder, bPlayer ? MCPlainText(Tab->Name) : Given() ? *Given() : MCPlainText(Drop && Drop->Stack() ? MCLang_ItemName(Drop->Item->ItemId) : MCLang(*(TEXT("entity.minecraft.") + X.Type)))); return true;
 	}
 	bool Below(FMCRichText& Out) const // what a mannequin is said to be, or the score that the server shows under names
 	{

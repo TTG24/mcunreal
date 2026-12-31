@@ -22,7 +22,8 @@
 #include "Render/MCPlainView.h"
 #include "ProceduralMeshComponent.h"
 #include "Render/MCAtlasLayout.h"
-#include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
+#include "Gui/MCPanorama.h"
 #include "Render/MCLook.h"
 #include "Render/MCOutline.h"
 #include "Render/MCPostEffects.h"
@@ -35,7 +36,6 @@
 #include "ShaderCompiler.h"
 #endif
 #include "UObject/UObjectIterator.h"
-UMaterialInterface* MCSpecial_CrackMaterial(); // World/MCSpecialBlocks.cpp
 
 namespace
 {
@@ -71,7 +71,7 @@ namespace
 		if (GPrepMats.Num()) return; UTexture2D* Atlas = MCLoadBlockAtlas(); const auto Add = [Atlas](bool bT, bool bTwo, bool bFade, bool bThrough = false, bool bGlow = false) { if (UMaterialInterface* M = MCMakeWorldMaterial(TEXT("MC_Prepare"), Atlas, bT, bTwo, bFade, false, bThrough, bGlow)) GPrepMats.Add(M); };
 		Add(false, true, false); Add(false, false, true); for (const bool bFade : { false, true }) for (const bool bTwo : { false, true }) Add(true, bTwo, bFade); // mobs, items, chests; see-through and fading ones, particles, rain
 		Add(true, true, true, true); Add(true, true, true, false, true); Add(false, true, false, true); Add(true, true, false, false, true); // names through walls, glowing eyes, bolts
-		MCSky_Prepare(); for (UMaterialInterface* M : { MCBlockFx::PortalMaterial(false), MCBlockFx::PortalMaterial(true), AMCChunkActor::GetDestroyMaterial() }) if (M) GPrepMats.Add(M);
+		MCSky_Prepare(); for (UMaterialInterface* M : { MCBlockFx::PortalMaterial(false), MCBlockFx::PortalMaterial(true), MCBlockCracks() }) if (M) GPrepMats.Add(M);
 	}
 	FMCModelMesh PrepQuad(int32 i) // small ones beside each other
 	{
@@ -95,7 +95,7 @@ namespace
 		PrepActor(W); if (AActor* A = GPrepActor.Get()) if (auto* C = A->FindComponentByClass<UProceduralMeshComponent>()) { MCOutline_Set(C, true, 0xFFFFFF); MCOutline_Frame(PC); }
 		if (MCGpuModels::On()) { for (int32 i = 0; i < GPrepMats.Num(); ++i) { const FMCModelMesh M = PrepQuad(i); MCGpuModels::Mesh(M, GPrepMats[i], FVector(700, 0, 0), i & 1, true); } MCGpuModels::Submit(W); }
 	}
-	void PrepEnd(APlayerController* PC) { if (GPrepShown) PrepShow(PC, false); if (MCGpuModels::On() && PC->GetWorld()) MCGpuModels::Submit(PC->GetWorld()); if (GPrepForced) PrepLook(-1); }
+	void PrepEnd(APlayerController* PC) { if (GPrepShown) { PrepShow(PC, false); if (MCGpuModels::On() && PC->GetWorld()) MCGpuModels::Submit(PC->GetWorld()); } if (GPrepForced) PrepLook(-1); } // only what it has shown itself: rain, which is handed over before, went out of sight with it (until 2026-12-29)
 }
 
 #if WITH_EDITOR
@@ -104,7 +104,7 @@ static void PrepBake()
 {
 	static bool bDone = false; if (bDone) return; bDone = true; UTexture2D* Atlas = MCLoadBlockAtlas(); int32 Wrong = 0;
 	for (int32 i = 0; i < 32; ++i) if ((i & 24) != 24) MCMakeWorldMaterial(TEXT("MC_Bake"), Atlas, (i & 1) != 0, (i & 2) != 0, (i & 4) != 0, false, (i & 8) != 0, (i & 16) != 0); // through walls and glowing at once does not exist
-	for (int32 k = 0; k < 3; ++k) MCTerrainMaterial(k); MCBlockFx::GuiPortalMaterial(); MCPostEffects::GetSpectatorMaterial(); MCSpecial_CrackMaterial();
+	for (const int32 K : { 0, 1 }) MCTerrainMaterial(K); MCBlockFx::GuiPortalMaterial(); MCPanorama_Material(); MCPostEffects::GetSpectatorMaterial(); MCBlockCracks();
 	const int32 n = MCMat::Kept(&Wrong); UE_LOG(LogMCUnreal, Display, TEXT("BAKED: %d materials saved, %d wrong"), n, Wrong); FPlatformMisc::RequestExit(false);
 }
 #endif

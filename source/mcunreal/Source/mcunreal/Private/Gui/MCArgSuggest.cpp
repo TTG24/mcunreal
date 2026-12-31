@@ -1,4 +1,6 @@
 #include "Gui/MCArgSuggest.h"
+#include "Net/MCMods.h"
+#include "World/MCItemModels.h"
 #include "Entity/MCBabyDims.h"
 #include "Entity/MCEntityPick.h"
 #include "Entity/MCEntityStore.h"
@@ -24,7 +26,7 @@ using FNames = TArray<FString>; struct FOut { FNames Items; int32 Off = 0; }; //
 
 const TCHAR* const Space = TEXT("minecraft:"); const FNames Modes = { TEXT("survival"), TEXT("creative"), TEXT("adventure"), TEXT("spectator") }, Orders = { TEXT("nearest"), TEXT("furthest"), TEXT("random"), TEXT("arbitrary") }, Selectors = { TEXT("@p"), TEXT("@a"), TEXT("@r"), TEXT("@s"), TEXT("@e"), TEXT("@n") };
 template <class F> FNames Named(int32 N, F Name) { FNames R; for (int32 I = 0; I < N; ++I) R.Add(FString(Space) + UTF8_TO_TCHAR(Name(I))); return R; }
-const FNames& Items() { static const FNames N = Named(MCItemIcons::GItemCount, [](int32 I) { return MCItemIcons::GItemNames[I]; }); return N; }
+const FNames& Items() { static const FNames N = [] { FNames R; for (int32 I = 0; I < MCItem_Count(); ++I) { const FString& Name = MCItemModels::NameOf(I); R.Add(Name.Contains(TEXT(":")) ? Name : Space + Name); } return R; }(); return N; }
 const FNames& Components() { static const FNames N = Named(MCItemIcons::GCompTypeCount, [](int32 I) { return MCItemIcons::GCompTypes[I].Name; }); return N; }
 const FNames& Entities() { static const FNames N = Named(MCEntityTypes::GEntityTypeIdCount, [](int32 I) { return MCEntityTypes::GEntityTypeIds[I]; }); return N; }
 using FProps = TArray<TPair<FString, FNames>>; const TMap<FString, FProps>& Blocks() // each with its properties and what they can be

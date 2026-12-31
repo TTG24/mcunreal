@@ -10,4 +10,4 @@ void MCQuickPlay_JoinOver();
 
 enum class EMCQuickPlayType : uint8 { Singleplayer, Multiplayer, Realms };
 void MCQuickPlayLog_SetWorldData(EMCQuickPlayType Type, const FString& Id, const FString& Name); // when a join starts
-void MCQuickPlayLog_Login(int32 GameMode); // QuickPlayLog.log, at the login into the world; only writes with -quickPlayPath
+void MCQuickPlayLog_Login(int32 GameMode);

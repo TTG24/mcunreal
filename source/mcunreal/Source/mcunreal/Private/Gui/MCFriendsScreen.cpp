@@ -1,298 +1,199 @@
-// MCFriendsScreen.cpp, see MCFriendsScreen.h for the abbreviations.
 #include "Gui/MCFriendsScreen.h"
-#include "Gui/MCChat.h"          // GMCBootState
-#include "Gui/MCGameScreens.h"   // in a world the overlay is a screen of FMCGameScreens
-#include "Gui/MCGuiDraw.h"       // MCGui_Split, MCGui_Width
-#include "Gui/MCHud.h"           // GMCHud.Toasts
-#include "Gui/MCReportScreens.h" // GMCReportUi over the player options
-#include "Gui/MCTabList.h"       // MCText_CompareLoose
-#include "Gui/MCTooltip.h"       // MCLang
+#include "Gui/MCChat.h"
+#include "Gui/MCGameScreens.h"
+#include "Gui/MCGuiDraw.h"
+#include "Gui/MCHud.h"
+#include "Gui/MCReportScreens.h"
+#include "Gui/MCTabList.h"
+#include "Gui/MCTooltip.h"
 #include "Gui/MCWidgets.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "Misc/Paths.h"
 #include "Net/MCAccount.h"
 #include "Net/MCConnection.h"
 #include "Net/MCFriendsService.h"
 #include "Player/MCOptions.h"
 #include "Sound/MCSoundManager.h"
-#include "HAL/IConsoleManager.h"
-#include "HAL/PlatformApplicationMisc.h"
-#include "Misc/Paths.h"
 
-static constexpr int32 GMCFrGray = 0xAAAAAA; // ChatFormatting.GRAY
-
-static FString MCFr_LocalName() // user.getName(): the account, else the name this session plays under
+namespace
 {
-	if (MCAccount().IsValid()) return MCAccount().Name; if (GMCGameScreens.Conn) return GMCGameScreens.Conn->GetUsername();
-	const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.username")); const FString N = V ? V->GetString().TrimStartAndEnd() : FString(); return N.IsEmpty() ? FString(TEXT("Player")) : N;
+constexpr int32 Wide = 220, Pad = 6, Inner = Wide - 2 * Pad, RowHigh = 29, FaceSize = 26, Btn = 20, Gray = 0xAAAAAA, White = -1, DimWhite = (int32)0xFF808080, Line = 9; enum : int32 { VkTab = 9, VkEnter = 13, VkEsc = 27, VkPaste = 118 };
+
+FString With(const TCHAR* Key, const FString& A) { return MCLang(Key).Replace(TEXT("%s"), *A, ESearchCase::CaseSensitive); }
+FMCRichText In(FMCRichText T, int32 Color) { for (FMCTextRun& R : T) { R.bHasColor = true; R.Color = Color; } return T; } FMCRichText Dim(const TCHAR* Key) { return In(MCPlainText(MCLang(Key)), Gray); }
+TArray<FMCRichText> Lines(const FMCRichText& T) { TArray<FMCRichText> L; MCGui_Split(T, Inner - 8, L); return L; } int32 HighOf(const FMCRichText& T) { TArray<FMCRichText> L; MCGui_Split(T, Inner, L); return L.Num() * Line + 8; }
+FMCRichText NobodyYet() { return MCFe_WithLink(TEXT("gui.friends.empty_state"), TEXT("gui.friends.empty_state.link"), Gray, Gray); }
+
+FString MyName() { if (MCAccount().IsValid()) return MCAccount().Name; if (GMCGameScreens.Conn) return GMCGameScreens.Conn->GetUsername(); const IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.username")); const FString N = V ? V->GetString().TrimStartAndEnd() : FString(); return N.IsEmpty() ? FString(TEXT("Player")) : N; }
+FGuid MyId() { return MCAccount().IsValid() ? MCAccount().Id : GMCGameScreens.Conn ? GMCGameScreens.Conn->GetProfileId() : FGuid(); }
+EMCPresence WhereIs(const FGuid& Id) { const auto* P = GMCSocial.Presence().FindByPredicate([&Id](const FMCPresenceDto& D) { return D.Id == Id; }); return P ? P->Status : EMCPresence::Offline; }
+FMCRichText State(EMCPresence P, EMCFriendVisibility V) { FString T = MCLang(*(TEXT("gui.friends.presence.status.") + FString(MCPresence_Name(P)).ToLower())); if (V != EMCFriendVisibility::Normal) T = With(V == EMCFriendVisibility::Muted ? TEXT("gui.player_options.status.muted") : TEXT("gui.player_options.status.blocked"), T); return In(MCPlainText(T), P == EMCPresence::Offline ? 0xA0A0A0 : 0x00FF00); }
+const TCHAR* Trouble(EMCFriendListState S)
+{
+	switch (S) { case EMCFriendListState::UpgradeNeeded: return TEXT("gui.friends.error.upgrade_needed"); case EMCFriendListState::ConnectionIssue: return TEXT("gui.friends.error.connection_issue"); case EMCFriendListState::TemporaryUnavailable: return TEXT("gui.friends.error.temporary_unavailable"); case EMCFriendListState::UserMayLackActiveProfile: return TEXT("gui.friends.error.user_may_lack_active_profile"); case EMCFriendListState::Unauthorized: return TEXT("gui.friends.error.unauthorized"); default: return TEXT("gui.friends.error.generic"); }
 }
-static FGuid MCFr_LocalId() { return MCAccount().IsValid() ? MCAccount().Id : GMCGameScreens.Conn ? GMCGameScreens.Conn->GetProfileId() : FGuid(); }                      // user.getProfileId()
-static FString MCFr_Arg(const TCHAR* Key, const FString& A) { return MCLang(Key).Replace(TEXT("%s"), *A, ESearchCase::CaseSensitive); }
-static TArray<FMCRichText> MCFr_Split(const FMCRichText& T) { TArray<FMCRichText> L; MCGui_Split(T, 208 - 8, L); return L; } // FocusableTextWidget: maxWidth 208, padding 4 on both sides
-static int32 MCFr_TextH(const FMCRichText& T) { TArray<FMCRichText> L; MCGui_Split(T, 208, L); return L.Num() * 9 + 8; }      // its updateHeight splits at the widget's width
-static FMCRichText MCFr_Gray(const TCHAR* Key) { FMCRichText R = MCPlainText(MCLang(Key)); for (FMCTextRun& N : R) { N.bHasColor = true; N.Color = GMCFrGray; } return R; }
-static FMCRichText MCFr_EmptyState() { return MCFe_WithLink(TEXT("gui.friends.empty_state"), TEXT("gui.friends.empty_state.link"), GMCFrGray, GMCFrGray); } // FT:26-29
-static EMCPresence MCFr_PresenceOf(const FGuid& Id) { for (const FMCPresenceDto& P : GMCSocial.Presence()) if (P.Id == Id) return P.Status; return EMCPresence::Offline; }
-static FMCRichText MCFr_Status(EMCPresence P, EMCFriendVisibility V)
-{
-	FString S = MCLang(*(TEXT("gui.friends.presence.status.") + FString(MCPresence_Name(P)).ToLower())); if (V != EMCFriendVisibility::Normal) S = MCFr_Arg(V == EMCFriendVisibility::Muted ? TEXT("gui.player_options.status.muted") : TEXT("gui.player_options.status.blocked"), S);
-	FMCRichText R = MCPlainText(S); for (FMCTextRun& N : R) { N.bHasColor = true; N.Color = (P == EMCPresence::Offline ? -6250336 : -16711936) & 0xFFFFFF; } return R;
+void Frame(FMCGuiList& L, int32 X, int32 Y, int32 W, int32 H, int32 C) { L.Fill(X, Y, X + W, Y + 1, C); L.Fill(X, Y + H - 1, X + W, Y + H, C); L.Fill(X, Y + 1, X + 1, Y + H - 1, C); L.Fill(X + W - 1, Y + 1, X + W, Y + H - 1, C); }
+void Face(FMCGuiList& L, const FGuid& Id, int32 X, int32 Y) { L.Fill(X, Y, X + FaceSize, Y + FaceSize, (int32)0xFF000000); for (const TCHAR* Skin : { TEXT("head:"), TEXT("hat:") }) L.Texture(Skin + Id.ToString(), X + 1, Y + 1, Skin[1] == 'e' ? 8 : 40, 8, 24, 24, 64, 64); }
+void Empty(FMCEditBox& B) { B.Value.Reset(); B.Cursor = B.Highlight = B.DisplayPos = 0; }
 }
 
 // ---- opening ----
-void FMCFriendsScreen::Open()
+
+void FMCFriendsScreen::Open() // whoever has the list switched off is asked first
 {
-	GMCSocial.Start();
-	if (GMCBootState == EMCBootState::Playing && GMCGameScreens.Kind != FMCGameScreens::EKind::Friends) GMCGameScreens.Open(FMCGameScreens::EKind::Friends); // in a world the game screens draw it, over the pause screen or nothing
-	bOpen = true; Options.bOpen = Link.bOpen = Confirm.bOpen = false;
-	if (GMCSocial.IsFriendListEnabled()) { Init(); return; } // confirmFriendsListEnabled: enabled -> onEnabled.run()
-	Confirm.Open([this](bool bAccepted)
+	GMCSocial.Start(); if (GMCBootState == EMCBootState::Playing && GMCGameScreens.Kind != FMCGameScreens::EKind::Friends) GMCGameScreens.Open(FMCGameScreens::EKind::Friends); Leave(); bOpen = true; if (GMCSocial.IsFriendListEnabled()) { Begin(); return; }
+	Confirm.Open([this](bool bYes)
 	{
-		if (!bAccepted) { Confirm.bOpen = false; if (OnClose) OnClose(); else bOpen = false; return; } // setScreen(lastScreen)
-		if (Confirm.bBusy) return; Confirm.bBusy = true;
-		GMCSocial.UpdateSettings(true, true, [this](EMCFriendsResult R)
-		{
-			Confirm.bBusy = false; if (R != EMCFriendsResult::Success) return; // the toast has said why; the question stays
-			GMCSocial.SetFriendListEnabled(true); GMCSocial.SetAllowFriendRequests(true); if (!bOpen || !Confirm.bOpen) return; Confirm.bOpen = false; Init();
-		});
+		if (!bYes) { Confirm.bOpen = false; Quit(); return; } if (Confirm.bBusy) return; Confirm.bBusy = true;
+		GMCSocial.UpdateSettings(true, true, [this](EMCFriendsResult R) { Confirm.bBusy = false; if (R != EMCFriendsResult::Success) return; GMCSocial.SetFriendListEnabled(true); GMCSocial.SetAllowFriendRequests(true); if (bOpen && Confirm.bOpen) { Confirm.bOpen = false; Begin(); } }); // when it fails a message says why, and the question stays
 	});
 }
-
-void FMCFriendsScreen::Init()
+void FMCFriendsScreen::Begin()
 {
-	Page = PAGE_FRIENDS; SortBy = 0; bSearchBar = false; Filter[0].Reset(); Filter[1].Reset(); Scroll[0] = Scroll[1] = 0; FocusCode = -1; bKeyboard = false; Hits.Reset(); Requests = 0; Rows[0].Reset(); Rows[1].Reset();
-	const TFunction<int32(const FString&)> Width = [](const FString& S) { return MCGui_Width(MCPlainText(S)); };
-	AddBox = FMCEditBox(); AddBox.W = 160; AddBox.H = 20; AddBox.Hint = MCLang(TEXT("gui.friends.enter_nickname")); AddBox.Width = Width; // width - 48 (AFW:42)
-	SearchBox = FMCEditBox(); SearchBox.W = 208; SearchBox.H = 20; SearchBox.Hint = MCLang(TEXT("gui.friends.pending.search")); SearchBox.Width = Width; // PT:62-64
-	Add = EAdd::EmptyInput; Refresh();
+	for (FTab& T : Tabs) T = FTab(); Now = Friends; bByName = bSearches = bKeys = false; Asked = 0; Asks = EAsk::Empty; Parts.Reset(); Stand(NoPart); const auto Box = [](FMCEditBox& B, int32 W, const TCHAR* Hint) { B = FMCEditBox(); B.W = W; B.H = Btn; B.Hint = MCLang(Hint); B.Width = [](const FString& T) { return MCGui_Width(MCPlainText(T)); }; }; Box(Name, 160, TEXT("gui.friends.enter_nickname")); Box(Search, Inner, TEXT("gui.friends.pending.search")); Fill();
 }
 
-void FMCFriendsScreen::Refresh()
+// ---- what the lists hold ----
+
+void FMCFriendsScreen::Say(ETab T, const FMCRichText& Words) { Tabs[T].Shows = EShows::Words; Tabs[T].Words = Words; Tabs[T].Rows.Reset(); }
+void FMCFriendsScreen::Fill()
 {
-	SeenVersion = GMCSocial.ListVersion; SeenAction = GMCSocial.ActionCount; const EMCFriendListState S = GMCSocial.State();
-	const auto Say = [this](int32 T, const FMCRichText& R) { View[T] = EView::Text; Text[T] = R; Rows[T].Reset(); };
-	if (S == EMCFriendListState::Loading) { View[0] = View[1] = EView::Loading; Rows[0].Reset(); Rows[1].Reset(); Add = EAdd::Sending; AddBox.bFocused = false; }
-	else if (S != EMCFriendListState::Success)
+	SeenList = GMCSocial.ListVersion; SeenDone = GMCSocial.ActionCount; const EMCFriendListState S = GMCSocial.State(); const bool bLoads = S == EMCFriendListState::Loading; for (FTab& T : Tabs) T.Rows.Reset();
+	if (S != EMCFriendListState::Success) { for (const ETab T : { Friends, Requests }) if (bLoads) Tabs[T].Shows = EShows::Dots; else Say(T, Dim(Trouble(S))); Asks = bLoads ? EAsk::Sending : EAsk::Off; Name.bFocused = false; Scroll(Tabs[Now].Down); return; }
+
+	const FMCFriendData& D = GMCSocial.Data(); const auto Rows = [this](const TArray<FMCFriendDto>& From, ETab T, FRow::EKind Kind) { TArray<FRow> R; for (const FMCFriendDto& P : From) if (P.Name.ToLower().Contains(Tabs[T].Filter, ESearchCase::CaseSensitive)) { FRow& N = R.AddDefaulted_GetRef(); N.Kind = Kind; N.Id = P.Id; N.Name = P.Name; } return R; }; FTab &F = Tabs[Friends], &Q = Tabs[Requests];
+	NameChanged(); F.Rows = Rows(D.Friends, Friends, FRow::Friend); TMap<FGuid, EMCPresence> Where; if (!bByName) for (const FRow& R : F.Rows) Where.Add(R.Id, WhereIs(R.Id)); F.Rows.StableSort([&](const FRow& A, const FRow& B) { if (!bByName) if (const EMCPresence Pa = Where[A.Id], Pb = Where[B.Id]; Pa != Pb) return Pa < Pb; return MCText_CompareLoose(A.Name, B.Name) < 0; }); // who is there comes first
+	if (!D.Friends.Num()) F.Shows = EShows::Nobody; else if (!F.Rows.Num()) Say(Friends, Dim(TEXT("gui.friends.search.no_results")));
+	else { F.Shows = EShows::List; if (F.Filter.IsEmpty()) { const FMCRichText T = MCFe_WithLink(TEXT("gui.friends.manage_account_footer"), TEXT("gui.friends.empty_state.link"), Gray, Gray); FRow& Foot = F.Rows.AddDefaulted_GetRef(); Foot.Kind = FRow::Foot; Foot.Words = Lines(T); Foot.High = Pad + HighOf(T); } }
+
+	constexpr int32 Many = 15; Asked = D.Incoming.Num(); const int32 All = Asked + D.Outgoing.Num(); const bool bMay = GMCSocial.IsAllowFriendRequests(); if (!bMay || All < Many) { if (bSearches) { bSearches = Search.bFocused = false; Q.Filter.Reset(); Empty(Search); } } else bSearches = true;
+	if (!bMay || !All) Say(Requests, Dim(bMay ? TEXT("gui.friends.pending.empty") : TEXT("gui.friends.pending.disabled")));
+	else
 	{
-		const TCHAR* Key = S == EMCFriendListState::UpgradeNeeded ? TEXT("gui.friends.error.upgrade_needed") : S == EMCFriendListState::ConnectionIssue ? TEXT("gui.friends.error.connection_issue")
-			: S == EMCFriendListState::TemporaryUnavailable ? TEXT("gui.friends.error.temporary_unavailable") : S == EMCFriendListState::UserMayLackActiveProfile ? TEXT("gui.friends.error.user_may_lack_active_profile")
-			: S == EMCFriendListState::Unauthorized ? TEXT("gui.friends.error.unauthorized") : TEXT("gui.friends.error.generic");
-		Say(0, MCFr_Gray(Key)); Say(1, MCFr_Gray(Key)); Add = EAdd::Disabled; AddBox.bFocused = false;
+		const auto Group = [&](const TArray<FMCFriendDto>& L, FRow::EKind Kind, const TCHAR* Key) { const TArray<FRow> R = Rows(L, Requests, Kind); if (!R.Num()) return; FMCRichText T = MCPlainText(MCLang(Key)); for (FMCTextRun& N : T) N.bBold = N.bUnderlined = true; FRow& Title = Q.Rows.AddDefaulted_GetRef(); Title.Kind = FRow::Title; Title.Words = Lines(T); Title.High = HighOf(T); Q.Rows.Append(R); };
+		Group(D.Incoming, FRow::Incoming, TEXT("gui.friends.pending.received")); Group(D.Outgoing, FRow::Outgoing, TEXT("gui.friends.pending.sent")); if (Q.Rows.Num()) Q.Shows = EShows::List; else Say(Requests, Dim(TEXT("gui.friends.pending.search.no_results")));
 	}
-	else // populateLists
-	{
-		const FMCFriendData& D = GMCSocial.Data(); Rows[0].Reset(); Rows[1].Reset();
-		const auto Matches = [this](int32 T, const FString& N) { return N.ToLower().Contains(Filter[T], ESearchCase::CaseSensitive); };
-		if (!D.Friends.Num()) View[0] = EView::Empty;
-		else
-		{
-			for (const FMCFriendDto& F : D.Friends) if (Matches(0, F.Name)) { FRow R; R.Id = F.Id; R.Name = F.Name; Rows[0].Add(R); }
-			const bool bPresence = SortBy == 0; Rows[0].StableSort([&](const FRow& A, const FRow& B) { if (bPresence) { const EMCPresence PA = MCFr_PresenceOf(A.Id), PB = MCFr_PresenceOf(B.Id); if (PA != PB) return PA < PB; } return MCText_CompareLoose(A.Name, B.Name) < 0; }); // FLO:33-34
-			if (!Rows[0].Num()) Say(0, MCFr_Gray(TEXT("gui.friends.search.no_results")));
-			else
-			{
-				View[0] = EView::List; if (Filter[0].IsEmpty()) { FRow R; R.Kind = FRow::Footer; const FMCRichText T = MCFe_WithLink(TEXT("gui.friends.manage_account_footer"), TEXT("gui.friends.empty_state.link"), GMCFrGray, GMCFrGray); R.Lines = MCFr_Split(T); R.H = 6 + MCFr_TextH(T); Rows[0].Add(R); } // paddingTop 6 (AFT:104-106)
-			}
-		}
-		Add = AddBox.Value.TrimStartAndEnd().IsEmpty() ? EAdd::EmptyInput : EAdd::Ready;
-		Requests = D.Incoming.Num(); const auto HideSearch = [this] { if (bSearchBar) { bSearchBar = false; Filter[1].Reset(); SearchBox.Value.Reset(); SearchBox.Cursor = SearchBox.Highlight = SearchBox.DisplayPos = 0; SearchBox.bFocused = false; } };
-		if (!GMCSocial.IsAllowFriendRequests()) { Say(1, MCFr_Gray(TEXT("gui.friends.pending.disabled"))); HideSearch(); }
-		else if (!D.Incoming.Num() && !D.Outgoing.Num()) { Say(1, MCFr_Gray(TEXT("gui.friends.pending.empty"))); HideSearch(); }
-		else
-		{
-			if (D.Incoming.Num() + D.Outgoing.Num() < 15) HideSearch(); else bSearchBar = true; // SEARCH_BAR_REQUEST_THRESHOLD (PT:88-93)
-			const auto Group = [&](const TArray<FMCFriendDto>& L, FRow::EKind K, const TCHAR* Key)
-			{
-				TArray<FRow> G; for (const FMCFriendDto& F : L) if (Matches(1, F.Name)) { FRow R; R.Kind = K; R.Id = F.Id; R.Name = F.Name; G.Add(R); } if (!G.Num()) return;
-				FRow H; H.Kind = FRow::Header; FMCRichText T = MCPlainText(MCLang(Key)); for (FMCTextRun& N : T) N.bBold = N.bUnderlined = true; H.Lines = MCFr_Split(T); H.H = MCFr_TextH(T); Rows[1].Add(H); Rows[1].Append(G);
-			};
-			Group(D.Incoming, FRow::Incoming, TEXT("gui.friends.pending.received")); Group(D.Outgoing, FRow::Outgoing, TEXT("gui.friends.pending.sent"));
-			if (Rows[1].Num()) View[1] = EView::List; else Say(1, MCFr_Gray(TEXT("gui.friends.pending.search.no_results")));
-		}
-	}
-	SetScroll(Scroll[Page]); // refreshScrollAmount
+	Scroll(Tabs[Now].Down);
 }
-
-void FMCFriendsScreen::SetFilter(int32 Tab, const FString& Value) { const FString V = Value.TrimStartAndEnd(); if (!Filter[Tab].Equals(V, ESearchCase::IgnoreCase)) { Filter[Tab] = V.ToLower(); Refresh(); } }
-void FMCFriendsScreen::AddChanged() { Add = AddBox.Value.TrimStartAndEnd().IsEmpty() ? EAdd::EmptyInput : EAdd::Ready; SetFilter(0, AddBox.Value); }
-
+void FMCFriendsScreen::SetFilter(int32 T, const FString& Text) { const FString V = Text.TrimStartAndEnd().ToLower(); if (V == Tabs[T].Filter) return; Tabs[T].Filter = V; Fill(); }
+void FMCFriendsScreen::NameChanged() { Asks = Name.Value.TrimStartAndEnd().IsEmpty() ? EAsk::Empty : EAsk::Ready; }
 void FMCFriendsScreen::SendRequest()
 {
-	const FString Name = AddBox.Value.TrimStartAndEnd(); if (Name.IsEmpty()) { Add = EAdd::EmptyInput; return; }
-	const FMCFriendData& D = GMCSocial.Data(); const auto Has = [&](const TArray<FMCFriendDto>& L) { return L.ContainsByPredicate([&](const FMCFriendDto& F) { return F.Name.Equals(Name, ESearchCase::IgnoreCase); }); };
-	const FString Why = MCFr_LocalName().Equals(Name, ESearchCase::IgnoreCase) ? MCLang(TEXT("gui.friends.validation.cannot_add_self")) : Has(D.Friends) ? MCFr_Arg(TEXT("gui.friends.validation.already_friend"), Name) // getInvalidInputReason (AFW:88-101)
-		: Has(D.Outgoing) ? MCFr_Arg(TEXT("gui.friends.validation.already_outgoing"), Name) : Has(D.Incoming) ? MCFr_Arg(TEXT("gui.friends.validation.already_incoming"), Name) : FString();
-	if (!Why.IsEmpty()) { GMCHud.Toasts.AddSystemToast(MCToastId::FriendSystemNotification, MCPlainText(Why), FMCRichText(), -1.0); Add = EAdd::Ready; return; }
-	Add = EAdd::Sending; AddBox.bFocused = false;
-	GMCSocial.SendRequest(Name, [this](EMCFriendsResult) { AddBox.Value.Reset(); AddBox.Cursor = AddBox.Highlight = AddBox.DisplayPos = 0; AddChanged(); Refresh(); });
+	const FString Who = Name.Value.TrimStartAndEnd(); if (Who.IsEmpty()) { Asks = EAsk::Empty; return; } const FMCFriendData& D = GMCSocial.Data(); const auto In_ = [&Who](const TArray<FMCFriendDto>& L) { return L.ContainsByPredicate([&](const FMCFriendDto& P) { return P.Name == Who; }); }; // names are the same in capitals and small letters
+	const TCHAR* Why = MyName() == Who ? TEXT("gui.friends.validation.cannot_add_self") : In_(D.Friends) ? TEXT("gui.friends.validation.already_friend") : In_(D.Outgoing) ? TEXT("gui.friends.validation.already_outgoing") : In_(D.Incoming) ? TEXT("gui.friends.validation.already_incoming") : nullptr;
+	if (Why) { GMCHud.Toasts.AddSystemToast(MCToastId::FriendSystemNotification, MCPlainText(With(Why, Who)), FMCRichText(), -1.0); Asks = EAsk::Ready; return; } Asks = EAsk::Sending; Name.bFocused = false; GMCSocial.SendRequest(Who, [this](EMCFriendsResult) { Empty(Name); NameChanged(); Tabs[Friends].Filter.Reset(); Fill(); });
+}
+void FMCFriendsScreen::Answer(int32 Row, EPart With_) // the others wait until this one is through
+{
+	if (!Tabs[Now].Rows.IsValidIndex(Row)) return; const FGuid Who = Tabs[Now].Rows[Row].Id; for (FRow& R : Tabs[Now].Rows) R.bOff = true; Tabs[Now].Rows[Row].Waits = With_; GMCSocial.Perform(Who, With_ == Accept ? EMCFriendAction::AcceptIncoming : With_ == Reject ? EMCFriendAction::DeclineIncoming : EMCFriendAction::RevokeOutgoing); if (SeenList == GMCSocial.ListVersion) SeenDone = GMCSocial.ActionCount;
 }
 
-int32 FMCFriendsScreen::ContentHeight() const
+// ---- where everything lies ----
+
+int32 FMCFriendsScreen::Content() const { const FTab& T = Tabs[Now]; switch (T.Shows) { case EShows::Dots: return 28; case EShows::Words: return HighOf(T.Words); case EShows::Nobody: return 56 + HighOf(NobodyYet()); default: break; } int32 H = 0; for (const FRow& R : T.Rows) H += R.High; return H; }
+FMCFriendsScreen::FPart& FMCFriendsScreen::Add(EPart Id, int32 X, int32 Y, int32 W, int32 H, int32 Row) { FPart& P = Parts.AddDefaulted_GetRef(); P.Id = Id; P.Row = Row; P.X = X; P.Y = Y; P.W = W; P.H = H; return P; }
+void FMCFriendsScreen::Lay()
 {
-	const EView V = View[Page]; if (V == EView::Loading) return 28; if (V == EView::Text) return MCFr_TextH(Text[Page]); if (V == EView::Empty) return 48 + 8 + MCFr_TextH(MCFr_EmptyState()); // LoadingDotsWidget 2 + 9 + 6 + 9 + 2; FT.showEmpty
-	int32 H = 0; for (const FRow& R : Rows[Page]) H += R.H; return H;
+	const int32 X = Left(), Y = Top(); Parts.Reset(); Add(TabFriends, X, 19, Wide / 2, Btn); Add(TabRequests, X + Wide / 2, 19, Wide / 2, Btn); const auto Icon = [this](EPart Id, int32 At, int32 Down, const TCHAR* Sprite, const FString& Tip) -> FPart& { FPart& P = Add(Id, At, Down, Btn, Btn); P.Icon = Sprite; P.Tip = Tip; return P; };
+	if (Now == Friends)
+	{
+		static const TCHAR* const Icons[] = { TEXT("friends/presence_none"), TEXT("friends/presence_limited"), TEXT("friends/presence_all") }; static const TCHAR* const Names[] = { TEXT("none"), TEXT("limited"), TEXT("all") }; const int32 How = FMath::Clamp((int32)GMCOptions.Get(TEXT("sharePresence")), 0, 2); const FString Key = FString(TEXT("options.sharePresence.")) + Names[How];
+		Add(OwnName, X + Pad + 31, Y + 8, MCGui_Width(MCPlainText(MyName())), Line).Tip = TEXT("chat.copy"); Icon(Share, X + 194, Y + 7, Icons[How], MCLang(*(Key + TEXT(".name"))) + TEXT("\n") + MCLang(*(Key + TEXT(".description")))); Icon(Sort, X + Pad, Y + 38, bByName ? TEXT("friends/sort_alphabetical") : TEXT("friends/sort_presence"), bByName ? TEXT("gui.friends.sort.alphabetical") : TEXT("gui.friends.sort.presence"));
+		Name.bEditable = Asks == EAsk::Empty || Asks == EAsk::Ready; Name.X = X + 30; Name.Y = Y + 38; Add(NameBox, Name.X, Name.Y, Name.W, Btn).bWorks = Name.bEditable; FPart& P = Icon(Ask, X + 194, Y + 38, TEXT("friends/send_request"), Asks == EAsk::Sending ? TEXT("gui.loading") : TEXT("gui.friends.send_request")); P.IconSize = 15; P.bLoads = Asks == EAsk::Sending; P.bWorks = Asks == EAsk::Ready && GMCSocial.State() == EMCFriendListState::Success;
+	}
+	else if (bSearches) { Search.X = X + Pad; Search.Y = Y + 5; Add(SearchBox, Search.X, Search.Y, Search.W, Btn); }
+	Scroll(Tabs[Now].Down); const FTab& T = Tabs[Now]; int32 At = ListTop() - (int32)T.Down; if (T.Shows == EShows::Nobody) Add(WebLink, X + Pad, At + FMath::Max(ListHigh() - Content(), 0) / 2 + 56, Inner, HighOf(NobodyYet())); if (T.Shows == EShows::List) for (int32 I = 0; I < T.Rows.Num(); ++I) { LayRow(I, At); At += T.Rows[I].High; }
+}
+void FMCFriendsScreen::LayRow(int32 I, int32 Y)
+{
+	const FRow& R = Tabs[Now].Rows[I]; const int32 X = Left() + Pad, By = Y + (RowHigh - Btn) / 2; const auto Button = [&](EPart Id, int32 At, const TCHAR* Icon, const TCHAR* Lit, int32 Size, const TCHAR* Tip) { FPart& P = Add(Id, X + At, By, Btn, Btn, I); P.Icon = Icon; P.Lit = Lit; P.IconSize = Size; P.bLoads = R.Waits == Id; P.bWorks = !R.bOff; P.Tip = P.bLoads ? TEXT("gui.loading") : Tip; };
+	switch (R.Kind)
+	{
+	case FRow::Friend: Add(Profile, X + 1, Y + 2, 24, 24, I).Tip = TEXT("gui.friends.player_options"); break; case FRow::Foot: Add(WebLink, X, Y + Pad, Inner, R.High - Pad, I); break; case FRow::Outgoing: Button(Cancel, Inner - 20, TEXT("friends/cancel"), nullptr, 12, TEXT("gui.friends.cancel_request")); break;
+	case FRow::Incoming: Button(Accept, Inner - 44, TEXT("friends/accept"), TEXT("friends/accept_highlighted"), 18, TEXT("gui.friends.accept.tooltip")); Button(Reject, Inner - 20, TEXT("friends/reject"), TEXT("friends/reject_highlighted"), 18, TEXT("gui.friends.decline.tooltip")); break; default: break;
+	}
 }
 
 // ---- drawing ----
-void FMCFriendsScreen::Draw(FMCGuiList& L, int32 ScreenW, int32 ScreenH, int32 Mx, int32 My, double NowMs)
+
+void FMCFriendsScreen::Draw(FMCGuiList& L, int32 ScreenW, int32 ScreenH, int32 Mx, int32 My, double Ms)
 {
-	GuiW = ScreenW; GuiH = ScreenH;
-	if (Confirm.bOpen) { Confirm.Draw(L, GuiW, GuiH, Mx, My, NowMs); return; } if (Link.bOpen) { Link.Draw(L, GuiW, GuiH, Mx, My, NowMs); return; }
-	if (SeenVersion != GMCSocial.ListVersion) Refresh();
-	else if (SeenAction != GMCSocial.ActionCount) { SeenAction = GMCSocial.ActionCount; for (int32 T = 0; T < 2; ++T) for (FRow& R : Rows[T]) if (R.Kind != FRow::Friend) R.bDisabled = true; } // startFriendAction (FOS:365-368)
-	if (Options.bOpen) { Options.Draw(L, GuiW, GuiH, Mx, My, NowMs); return; }
+	GuiW = ScreenW; GuiH = ScreenH; if (Confirm.bOpen) { Confirm.Draw(L, GuiW, GuiH, Mx, My, Ms); return; } if (Link.bOpen) { Link.Draw(L, GuiW, GuiH, Mx, My, Ms); return; } if (SeenList != GMCSocial.ListVersion) Fill(); else if (SeenDone != GMCSocial.ActionCount) { SeenDone = GMCSocial.ActionCount; for (FTab& T : Tabs) for (FRow& R : T.Rows) R.bOff |= R.Kind != FRow::Friend; } if (Options.bOpen) { Options.Draw(L, GuiW, GuiH, Mx, My, Ms); return; }
+	Lay(); const int32 X = Left(), Y = Top(), Mid = X + Wide / 2; FTab& T = Tabs[Now]; const int32 From = ListTop(), To = From + ListHigh(); const bool bInList = My >= From && My < To; const auto Stands = [&](const FPart& P) { return P.Id == On && WhoOf(P) == OnWho; }; const auto Lit = [&](const FPart& P) { return bKeys ? Stands(P) : P.In(Mx, My); };
+	const auto Icon = [&](const FPart& P) { FMCSpriteButton B; B.Set(91630 + P.Id, P.X, P.Y, Btn, P.Icon, P.Lit, P.IconSize, P.IconSize, nullptr); B.B.bActive = P.bWorks; B.bLoading = P.bLoads; B.B.bKeyboard = bKeys; B.B.bFocused = bKeys && Stands(P); B.Draw(L, Mx, My, Ms); };
 
-	const int32 CX = ContentX(), TY = TabY(), TH = TabH(); Hits.Reset(); TArray<FMCButton> Tips; // the tooltips draw over everything
-	const auto Hit = [&](int32 Code, int32 X, int32 Y, int32 W, int32 H, bool bActive, int32 Row = -1) { FHit N; N.Code = Code; N.Row = Row; N.X = X; N.Y = Y; N.W = W; N.H = H; N.bActive = bActive; Hits.Add(N); };
-	const auto Focused = [&](int32 Code, const FGuid& Id = FGuid()) { return FocusCode == Code && FocusId == Id; };
-	const auto Over = [&](int32 Code, int32 X, int32 Y, int32 W, int32 H, const FGuid& Id = FGuid()) { return bKeyboard ? Focused(Code, Id) : Mx >= X && My >= Y && Mx < X + W && My < Y + H; }; // isHighlighted
-	const auto Tip = [&](int32 Id, int32 X, int32 Y, int32 W, int32 H, const FString& Key, bool bFocus) { FMCButton B; B.Id = 91640 + Id; B.X = X; B.Y = Y; B.W = W; B.H = H; B.TooltipKey = Key; B.bKeyboard = bKeyboard; B.bFocused = bKeyboard && bFocus; Tips.Add(B); };
-	const auto Outline = [&](int32 X, int32 Y, int32 W, int32 H, int32 C) { L.Fill(X, Y, X + W, Y + 1, C); L.Fill(X, Y + H - 1, X + W, Y + H, C); L.Fill(X, Y + 1, X + 1, Y + H - 1, C); L.Fill(X + W - 1, Y + 1, X + W, Y + H - 1, C); };
+	L.Sprite(TEXT("friends/background"), X - 8, Y - 8, Wide + 16, High() + 17); if (Head()) L.Sprite(TEXT("friends/background_light"), X, Y, Wide, Now == Friends ? 33 : Head() - 2); L.Centered(MCPlainText(MCLang(TEXT("gui.friends.title"))), GuiW / 2, 6, White);
+	if (Now == Friends)
+	{
+		const int32 NameX = X + Pad + 31; Face(L, MyId(), X + Pad, Y + 4); L.String(MCPlainText(MyName()), NameX, Y + 8, White); L.String(State(GMCSocial.PublicPresence(), EMCFriendVisibility::Normal), NameX, Y + 19, White); L.Sprite(TEXT("friends/list_separator_top"), X, Y + 33, Wide, 2); Name.Draw(L, Ms);
+	}
+	else if (bSearches) { Search.Draw(L, Ms); L.Sprite(TEXT("friends/list_separator_top"), X, Y + 30, Wide, 2); }
+	for (const FPart& P : Parts) if (P.Row < 0) switch (P.Id)
+	{
+	case TabFriends: case TabRequests:
+	{
+		const bool bThis = P.Id == TabFriends + Now, bLit = Lit(P); const FMCRichText Words = MCPlainText(P.Id == TabFriends ? MCLang(TEXT("gui.friends.tab_friends")) : With(TEXT("gui.friends.requests_count"), FString::FromInt(Asked))); L.Sprite(bThis ? bLit ? TEXT("friends/tab_focused") : TEXT("friends/tab_selected") : bLit ? TEXT("friends/tab_highlighted") : TEXT("friends/tab"), P.X, P.Y, P.W, P.H);
+		if (bThis) { const int32 W = FMath::Min(L.WidthOf(Words), P.W - 4), Ux = P.X + (P.W - W) / 2; L.Fill(Ux, P.Y + 18, Ux + W, P.Y + 19, White); } MCScrollingLabel(L, Words, P.X + P.W / 2, P.X + 1, P.X + P.W - 1, P.Y + !bThis, P.Y + P.H, Ms); break;
+	}
+	case OwnName: if (Lit(P)) L.Fill(P.X, P.Y + P.H, P.X + P.W, P.Y + P.H + 1, White); break; default: if (P.Icon) Icon(P); break;
+	}
 
-	L.Sprite(TEXT("friends/background"), CX - 8, TY - 8, 220 + 16, TH + 16 + 1);                                                       // FOS:166-173
-	if (Page == PAGE_FRIENDS) L.Sprite(TEXT("friends/background_light"), CX, TY, 220, 33); else if (bSearchBar) L.Sprite(TEXT("friends/background_light"), CX, TY, 220, HeaderH() - 2); // FT:154-164; PT:131-144
-	L.Centered(MCPlainText(MCLang(TEXT("gui.friends.title"))), GuiW / 2, (21 - 9) / 2, -1);
-	for (int32 T = 0; T < 2; ++T) // FOTB:27-57
+	L.Clip(X, From, X + Wide, To); int32 At = From - (int32)T.Down; if (T.Shows != EShows::List) At += FMath::Max(ListHigh() - Content(), 0) / 2;
+	if (T.Shows == EShows::Dots) { static const TCHAR* const Dots[] = { TEXT("O o o"), TEXT("o O o"), TEXT("o o O"), TEXT("o O o") }; L.Centered(MCPlainText(MCLang(Now == Friends ? TEXT("gui.friends.loading_friends") : TEXT("gui.friends.loading_requests"))), Mid, At + 2, White); L.Centered(MCPlainText(Dots[(int64)(Ms / 300) % 4]), Mid, At + 17, DimWhite); }
+	else if (T.Shows == EShows::Words) MCFe_Centered(L, Lines(T.Words), Mid, At + 4, White); else if (T.Shows == EShows::Nobody) { L.Sprite(TEXT("friends/illustrations_00"), Mid - 64, At, 128, 48); MCFe_Centered(L, Lines(NobodyYet()), Mid, At + 60, White); }
+	else for (const FRow& R : T.Rows)
 	{
-		const int32 X = CX + T * 110, Y = 19; const bool bSel = Page == T, bHi = Over(E_TAB0 + T, X, Y, 110, 20);
-		L.Sprite(bSel ? (bHi ? TEXT("friends/tab_focused") : TEXT("friends/tab_selected")) : (bHi ? TEXT("friends/tab_highlighted") : TEXT("friends/tab")), X, Y, 110, 20);
-		const FMCRichText Label = MCPlainText(T == 0 ? MCLang(TEXT("gui.friends.tab_friends")) : MCFr_Arg(TEXT("gui.friends.requests_count"), FString::FromInt(Requests)));
-		if (bSel) { const int32 UW = FMath::Min(L.WidthOf(Label), 110 - 4), UL = X + (110 - UW) / 2; L.Fill(UL, Y + 18, UL + UW, Y + 19, -1); }
-		MCScrollingLabel(L, Label, X + 55, X + 1, X + 109, Y + (bSel ? 0 : 1), Y + 20, NowMs); Hit(E_TAB0 + T, X, Y, 110, 20, true);
+		const int32 Ry = At, Rx = X + Pad, Nx = Rx + 31; At += R.High; if (Ry >= To || At <= From) continue; if (R.Kind >= FRow::Title) { MCFe_Centered(L, R.Words, Mid, Ry + (R.Kind == FRow::Foot ? Pad : 0) + 4, White); continue; }
+		const bool bFriend = R.Kind == FRow::Friend; const int32 Ny = Ry + (RowHigh - (bFriend ? 20 : 9)) / 2 + 1; Face(L, R.Id, Rx, Ry + 1); L.String(MCPlainText(R.Name), Nx, Ny, White); if (!bFriend) continue;
+		const bool bStands = On == Profile && OnWho == R.Id, bOver = !bKeys && bInList && Mx >= Rx && Mx < Rx + Inner && My >= Ry && My < Ry + RowHigh; if (bOver || (bKeys && bStands)) { const bool bOnFace = bKeys || (Mx >= Rx + 1 && Mx < Rx + 25 && My >= Ry + 2 && My < Ry + 26); L.Fill(Rx + 1, Ry + 2, Rx + 25, Ry + 26, (int32)0xA0909090); L.Sprite(bOnFace ? TEXT("friends/profile_highlighted") : TEXT("friends/profile"), Rx + 1, Ry + 2, 24, 24); }
+		const FMCRichText S = State(WhereIs(R.Id), GMCSocial.Visibility(R.Id)); const int32 Room = Inner - 33; if (L.WidthOf(S) <= Room) L.String(S, Nx, Ny + 11, White); else MCScrollingLabel(L, S, Nx + Room / 2, Nx, Nx + Room, Ny + 11, Ny + 20, Ms); if (bStands || bOver) Frame(L, Rx - 1, Ry, 209, 28, bStands ? White : DimWhite);
 	}
-	const auto Icon = [&](FMCSpriteButton& S, int32 Code, bool bActive, bool bLoading, const FGuid& Id = FGuid(), int32 Row = -1)
-	{
-		S.B.bActive = bActive; S.bLoading = bLoading; S.B.bKeyboard = bKeyboard; S.B.bFocused = bKeyboard && Focused(Code, Id); S.Draw(L, Mx, My, NowMs); Hit(Code, S.B.X, S.B.Y, S.B.W, S.B.H, bActive && !bLoading, Row);
-	};
-	const auto Face = [&](const FGuid& Id, int32 X, int32 Y) { L.Fill(X, Y, X + 26, Y + 26, -16777216); L.Texture(TEXT("head:") + Id.ToString(), X + 1, Y + 1, 8, 8, 24, 24, 64, 64); L.Texture(TEXT("hat:") + Id.ToString(), X + 1, Y + 1, 40, 8, 24, 24, 64, 64); };
-	if (Page == PAGE_FRIENDS)
-	{
-		const FMCRichText Name = MCPlainText(MCFr_LocalName()); const int32 FX = CX + 6, FY = TY + 4, NX = FX + 31, NY = FY + 4, NW = L.WidthOf(Name); // PPW: face, 5 of padding, name 1 below the top of the centred block
-		Face(MCFr_LocalId(), FX, FY); L.String(Name, NX, NY, -1); if (Over(E_NAME, NX, NY, NW, 9)) L.Fill(NX, NY + 9, NX + NW, NY + 10, -1); Hit(E_NAME, NX, NY, NW, 9, true); Tip(0, NX, NY, NW, 9, TEXT("chat.copy"), Focused(E_NAME));
-		L.String(MCFr_Status(GMCSocial.PublicPresence(), EMCFriendVisibility::Normal), NX, NY + 11, -1); // applyOwnPresence each tick (FOS:140-145)
-		static const TCHAR* Shares[3] = { TEXT("none"), TEXT("limited"), TEXT("all") }; const TCHAR* Share = Shares[FMath::Clamp((int32)GMCOptions.Get(TEXT("sharePresence")), 0, 2)]; const FString ShareSprite = FString(TEXT("friends/presence_")) + Share, ShareKey = FString(TEXT("options.sharePresence.")) + Share;
-		FMCSpriteButton Presence; Presence.Set(91631, CX + 194, FY + 3, 20, *ShareSprite, nullptr, 16, 16, nullptr); Icon(Presence, E_PRESENCE, true, false); // EqualSpacingLayout: the button at the right end
-		Tip(1, CX + 194, FY + 3, 20, 20, MCLang(*(ShareKey + TEXT(".name"))) + TEXT("\n") + MCLang(*(ShareKey + TEXT(".description"))), Focused(E_PRESENCE));
-		L.Sprite(TEXT("friends/list_separator_top"), CX, FY + 29, 220, 2); const int32 RY = TY + 38; // FT:66-69
-		FMCSpriteButton Sort; Sort.Set(91632, CX + 6, RY, 20, SortBy == 0 ? TEXT("friends/sort_presence") : TEXT("friends/sort_alphabetical"), nullptr, 16, 16, nullptr); Icon(Sort, E_SORT, true, false);
-		Tip(2, CX + 6, RY, 20, 20, SortBy == 0 ? TEXT("gui.friends.sort.presence") : TEXT("gui.friends.sort.alphabetical"), Focused(E_SORT));
-		const bool bEdit = Add == EAdd::EmptyInput || Add == EAdd::Ready; AddBox.bEditable = bEdit; AddBox.X = CX + 30; AddBox.Y = RY; AddBox.Draw(L, NowMs); Hit(E_EDIT, AddBox.X, RY, AddBox.W, 20, bEdit);
-		FMCSpriteButton Send; Send.Set(91633, CX + 194, RY, 20, TEXT("friends/send_request"), nullptr, 15, 15, nullptr); Icon(Send, E_ADD, Add == EAdd::Ready && GMCSocial.State() == EMCFriendListState::Success, Add == EAdd::Sending);
-		Tip(3, CX + 194, RY, 20, 20, Add == EAdd::Sending ? TEXT("gui.loading") : TEXT("gui.friends.send_request"), Focused(E_ADD));
-	}
-	else if (bSearchBar) { SearchBox.X = CX + 6; SearchBox.Y = TY + 5; SearchBox.Draw(L, NowMs); Hit(E_SEARCH, SearchBox.X, SearchBox.Y, SearchBox.W, 20, true); L.Sprite(TEXT("friends/list_separator_top"), CX, TY + 30, 220, 2); }
+	for (const FPart& P : Parts) if (P.Row >= 0 && P.Icon && P.Y < To && P.Y + P.H > From) Icon(P); L.Unclip();
 
-	SetScroll(Scroll[Page]); const int32 Top = ListTop(), LH = ListH(), CH = ContentHeight(), Mid = CX + 110; const bool bInList = My >= Top && My < Top + LH;
-	L.Clip(CX, Top, CX + 220, Top + LH); int32 Y = Top - (int32)Scroll[Page]; if (View[Page] != EView::List && CH < LH) Y += (int32)(0.5f * (LH - CH)); // alignVerticallyMiddle
-	if (View[Page] == EView::Loading)
-	{
-		static const TCHAR* Frames[4] = { TEXT("O o o"), TEXT("o O o"), TEXT("o o O"), TEXT("o O o") };
-		L.Centered(MCPlainText(MCLang(Page == PAGE_FRIENDS ? TEXT("gui.friends.loading_friends") : TEXT("gui.friends.loading_requests"))), Mid, Y + 2, -1); L.Centered(MCPlainText(Frames[(int64)(NowMs / 300.0) % 4]), Mid, Y + 28 - 9 - 2, -8355712);
-	}
-	else if (View[Page] == EView::Text) MCFe_Centered(L, MCFr_Split(Text[Page]), Mid, Y + 4, -1);
-	else if (View[Page] == EView::Empty) { L.Sprite(TEXT("friends/illustrations_00"), Mid - 64, Y, 128, 48); const FMCRichText T = MCFr_EmptyState(); MCFe_Centered(L, MCFr_Split(T), Mid, Y + 56 + 4, -1); Hit(E_LINK, CX + 6, Y + 56, 208, MCFr_TextH(T), true); }
-	else for (int32 i = 0; i < Rows[Page].Num(); ++i)
-	{
-		const FRow& R = Rows[Page][i]; const int32 X = CX + 6, RY = Y; Y += R.H; const bool bVisible = RY < Top + LH && RY + R.H > Top;
-		if (R.Kind == FRow::Header || R.Kind == FRow::Footer) { const int32 TextY = RY + (R.Kind == FRow::Footer ? 6 : 0) + 4; if (bVisible) MCFe_Centered(L, R.Lines, Mid, TextY, -1); if (R.Kind == FRow::Footer) Hit(E_LINK, X, TextY - 4, 208, R.H - 6, true, i); continue; }
-		const bool bHover = !bKeyboard && bInList && Mx >= X && Mx < X + 208 && My >= RY && My < RY + 29; const int32 FY = RY + (29 - 26) / 2, NX = X + 31, InfoH = R.Kind == FRow::Friend ? 20 : 9, NY = RY + (29 - InfoH) / 2 + 1; // AFE:131-143
-		if (R.Kind == FRow::Friend) Hit(E_PROFILE, X + 1, FY + 1, 24, 24, true, i);
-		if (bVisible) { Face(R.Id, X, FY); L.String(MCPlainText(R.Name), NX, NY, -1); }
-		if (R.Kind == FRow::Friend)
-		{
-			if (!bVisible) continue; const bool bFocus = FocusCode == E_PROFILE && FocusId == R.Id;
-			if (bHover || (bKeyboard && bFocus)) { L.Fill(X + 1, FY + 1, X + 25, FY + 25, -1601138544); L.Sprite(bKeyboard || (Mx >= X + 1 && Mx < X + 25 && My >= FY + 1 && My < FY + 25) ? TEXT("friends/profile_highlighted") : TEXT("friends/profile"), X + 1, FY + 1, 24, 24); Tip(10 + i, X + 1, FY + 1, 24, 24, TEXT("gui.friends.player_options"), bFocus); } // FE:115-124
-			const FMCRichText S = MCFr_Status(MCFr_PresenceOf(R.Id), GMCSocial.Visibility(R.Id)); const int32 SW = L.WidthOf(S), Max = X + 208 - NX - 2; if (SW <= Max) L.String(S, NX, NY + 11, -1); else MCScrollingLabel(L, S, NX + Max / 2, NX, NX + Max, NY + 11, NY + 20, NowMs); // FE:126-130
-			if (bFocus) Outline(X - 1, RY, 209, 28, -1); else if (bHover) Outline(X - 1, RY, 209, 28, -8355712);
-			continue;
-		}
-		const bool bUse = !R.bDisabled; const int32 BY = RY + (29 - 20) / 2;
-		const auto RowIcon = [&](int32 Code, int32 BX, const TCHAR* Sprite, const TCHAR* Hi, int32 Size, const TCHAR* TipKey, bool bLoading) { FMCSpriteButton S; S.Set(91634, BX, BY, 20, Sprite, Hi, Size, Size, nullptr); if (!bVisible) { Hit(Code, BX, BY, 20, 20, bUse && !bLoading, i); return; } Icon(S, Code, bUse, bLoading, R.Id, i); if (bInList || bKeyboard) Tip(1000 + i * 2 + (Code == E_ACCEPT), BX, BY, 20, 20, bLoading ? TEXT("gui.loading") : TipKey, Focused(Code, R.Id)); };
-		if (R.Kind == FRow::Incoming) { RowIcon(E_ACCEPT, X + 208 - 44, TEXT("friends/accept"), TEXT("friends/accept_highlighted"), 18, TEXT("gui.friends.accept.tooltip"), R.Loading == 1); RowIcon(E_REJECT, X + 208 - 20, TEXT("friends/reject"), TEXT("friends/reject_highlighted"), 18, TEXT("gui.friends.decline.tooltip"), R.Loading == 2); } // IE:91-105
-		else RowIcon(E_CANCEL, X + 208 - 20, TEXT("friends/cancel"), nullptr, 12, TEXT("gui.friends.cancel_request"), R.Loading == 1); // OE:58-65
-	}
-	L.Unclip();
-	if (const int32 Max = MaxScroll(); Max > 0)
-	{
-		const int32 BarH = FMath::Clamp((int32)((float)(LH * LH) / (float)CH), 32, FMath::Max(LH - 8, 32)), BarY = FMath::Max(Top, (int32)Scroll[Page] * (LH - BarH) / Max + Top);
-		if (!CoversBackground()) FMCBoxInput::Bar(&Scroll[Page], Scroll[Page], CX + 214, Top, LH, Max, BarH);
-		L.Sprite(TEXT("widget/scroller_background"), CX + 214, Top, 6, LH); L.Sprite(TEXT("widget/scroller"), CX + 214, BarY, 6, BarH);
-	}
-	for (const FMCButton& B : Tips) MCWidgetTooltip(L, B, Mx, My, NowMs, GuiW, GuiH);
+	if (const int32 Far = Most(); Far > 0) { const int32 LH = ListHigh(), Bar = FMath::Clamp(LH * LH / Content(), 32, FMath::Max(LH - 8, 32)); if (!CoversBackground()) FMCBoxInput::Bar(&Tabs[Now].Down, T.Down, X + 214, From, LH, Far, Bar); L.Sprite(TEXT("widget/scroller_background"), X + 214, From, 6, LH); L.Sprite(TEXT("widget/scroller"), X + 214, From + (int32)T.Down * (LH - Bar) / Far, 6, Bar); }
+	for (const FPart& P : Parts) if (!P.Tip.IsEmpty() && (P.Row < 0 || (P.Y < To && P.Y + P.H > From && (bInList || bKeys)))) { FMCButton B; B.Id = 91640 + P.Id + P.Row * 16; B.X = P.X; B.Y = P.Y; B.W = P.W; B.H = P.H; B.TooltipKey = P.Tip; B.bKeyboard = bKeys; B.bFocused = bKeys && Stands(P); MCWidgetTooltip(L, B, Mx, My, Ms, GuiW, GuiH); } // over everything
 }
 
-// ---- input ----
-void FMCFriendsScreen::SetPage(int32 P) { if (P == Page) return; Page = P; AddBox.bFocused = SearchBox.bFocused = false; } // TabManager; each tab keeps its own scroll area
-void FMCFriendsScreen::Focus(int32 Code, const FGuid& Id) { FocusCode = Code; FocusId = Id; AddBox.bFocused = Code == E_EDIT; SearchBox.bFocused = Code == E_SEARCH; }
-void FMCFriendsScreen::ScrollTo(const FHit& H) { if (H.Row < 0) return; const int32 Top = ListTop(); if (H.Y < Top) SetScroll(Scroll[Page] - (Top - H.Y) - 4); else if (H.Y + H.H > Top + ListH()) SetScroll(Scroll[Page] + (H.Y + H.H - Top - ListH()) + 4); }
+// ---- mouse and keys ----
 
-void FMCFriendsScreen::Press(const FHit& H)
+void FMCFriendsScreen::Stand(EPart Id, const FGuid& Who) { On = Id; OnWho = Who; Name.bFocused = Id == NameBox; Search.bFocused = Id == SearchBox; }
+void FMCFriendsScreen::Show(const FPart& P) { if (P.Row < 0) return; const int32 From = ListTop(), To = From + ListHigh(); if (P.Y < From) Scroll(Tabs[Now].Down - (From - P.Y) - 4); else if (P.Y + P.H > To) Scroll(Tabs[Now].Down + (P.Y + P.H - To) + 4); }
+void FMCFriendsScreen::Press(FPart P)
 {
-	FRow* R = Rows[Page].IsValidIndex(H.Row) ? &Rows[Page][H.Row] : nullptr; const FGuid Id = R ? R->Id : FGuid();
-	const auto Act = [&](EMCFriendAction A, int32 Which) { const FGuid Player = Id; for (FRow& O : Rows[Page]) O.bDisabled = true; R->Loading = Which; GMCSocial.Perform(Player, A); if (SeenVersion == GMCSocial.ListVersion) SeenAction = GMCSocial.ActionCount; }; // switchToLoadingAfterPress, then startFriendAction greys the rest
-	switch (H.Code)
+	switch (P.Id)
 	{
-	case E_TAB0: case E_TAB1: SetPage(H.Code - E_TAB0); break;
-	case E_NAME: FPlatformApplicationMisc::ClipboardCopy(*MCFr_LocalName()); break;
-	case E_PRESENCE: GMCOptions.Set(TEXT("sharePresence"), ((int32)GMCOptions.Get(TEXT("sharePresence")) + 1) % 3); GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt")); break;
-	case E_SORT: SortBy = 1 - SortBy; Refresh(); break;
-	case E_ADD: SendRequest(); break;
-	case E_PROFILE: if (R) Options.Open(R->Id, R->Name); break; // openPlayerOptions (FOS:257-303)
-	case E_ACCEPT: if (R) Act(EMCFriendAction::AcceptIncoming, 1); break;
-	case E_REJECT: if (R) Act(EMCFriendAction::DeclineIncoming, 2); break;
-	case E_CANCEL: if (R) Act(EMCFriendAction::RevokeOutgoing, 1); break;
-	case E_LINK: Link.Open(MCLinks::PrivacySettings, true); break;
-	default: break;
+	case TabFriends: case TabRequests: if (Now != P.Id - TabFriends) { Now = P.Id - TabFriends; Name.bFocused = Search.bFocused = false; } break; case OwnName: FPlatformApplicationMisc::ClipboardCopy(*MyName()); break; case Sort: bByName = !bByName; Fill(); break; case Ask: SendRequest(); break; case WebLink: Link.Open(MCLinks::PrivacySettings, true); break;
+	case Share: GMCOptions.Set(TEXT("sharePresence"), ((int32)GMCOptions.Get(TEXT("sharePresence")) + 1) % 3); GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt")); break; case Profile: if (Tabs[Now].Rows.IsValidIndex(P.Row)) Options.Open(Tabs[Now].Rows[P.Row].Id, Tabs[Now].Rows[P.Row].Name); break; case Accept: case Reject: case Cancel: Answer(P.Row, P.Id); break; default: break;
 	}
 }
-
-bool FMCFriendsScreen::Click(double DMx, double DMy, int32 Button)
+bool FMCFriendsScreen::Click(double Dx, double Dy, int32 Button)
 {
-	const int32 Mx = (int32)DMx, My = (int32)DMy; if (Button != 0) return false;
-	if (Confirm.bOpen) return Confirm.Click(Mx, My); if (Link.bOpen) return Link.Click(Mx, My); if (Options.bOpen) return Options.Click(Mx, My);
-	bKeyboard = false; const int32 Top = ListTop(), LH = ListH();
-	for (const FHit& H : TArray<FHit>(Hits))
+	const int32 Mx = (int32)Dx, My = (int32)Dy; if (Button) return false; if (Confirm.bOpen) return Confirm.Click(Mx, My); if (Link.bOpen) return Link.Click(Mx, My); if (Options.bOpen) return Options.Click(Mx, My); bKeys = false; const int32 From = ListTop(), To = From + ListHigh(); const bool bInList = My >= From && My < To;
+	const FPart* Hit = Parts.FindByPredicate([&](const FPart& P) { return P.bWorks && !P.bLoads && P.In(Mx, My) && ((P.Row < 0 && P.Id != WebLink) || bInList); });
+	if (Hit)
 	{
-		const bool bRow = H.Row >= 0 || H.Code == E_LINK; if (!H.bActive || Mx < H.X || My < H.Y || Mx >= H.X + H.W || My >= H.Y + H.H || (bRow && (My < Top || My >= Top + LH))) continue;
-		const FGuid Id = Rows[Page].IsValidIndex(H.Row) ? Rows[Page][H.Row].Id : FGuid();
-		if (H.Code == E_EDIT || H.Code == E_SEARCH) { Focus(H.Code, FGuid()); FMCEditBox& B = H.Code == E_EDIT ? AddBox : SearchBox; B.bCanChangeValue = true; B.Click(DMx, false); return true; }
-		if (H.Code == E_LINK) // the text widget takes the focus; only the link does something
-		{
-			Focus(-1, FGuid()); const bool bEmpty = H.Row < 0; const TArray<FMCRichText> T = bEmpty ? MCFr_Split(MCFr_EmptyState()) : Rows[Page][H.Row].Lines;
-			if (MCFe_LinkAt(T, ContentX() + 110, H.Y + 4, Mx, My)) { MCSoundManager::PlayUi(); Press(H); } return true;
-		}
-		Focus(H.Code, Id); MCSoundManager::PlayUi(); Press(H); return true;
+		const FPart P = *Hit; if (P.Id == NameBox || P.Id == SearchBox) { Stand(P.Id); FMCEditBox& B = P.Id == NameBox ? Name : Search; B.bCanChangeValue = true; B.Click(Dx, false); return true; }
+		if (P.Id == WebLink) { Stand(NoPart); if (!MCFe_LinkAt(P.Row < 0 ? Lines(NobodyYet()) : Tabs[Now].Rows[P.Row].Words, Left() + Wide / 2, P.Y + 4, Mx, My)) return true; } else Stand(P.Id, WhoOf(P)); MCSoundManager::PlayUi(); Press(P); return true; // only the link itself in the text does something
 	}
-	if (My >= Top && My < Top + LH) for (const FHit& H : Hits) if (H.Code == E_PROFILE && Mx >= H.X - 1 && Mx < H.X + 207 && My >= H.Y - 2 && My < H.Y + 27) { Focus(E_PROFILE, Rows[Page][H.Row].Id); return true; }
-	Focus(-1, FGuid()); const int32 X0 = ContentX() - 8, Y0 = TabY() - 8;
-	if (Mx < X0 || My < Y0 || Mx >= X0 + 236 || My >= Y0 + TabH() + 16) { if (OnClose) OnClose(); else bOpen = false; return true; } // FOS:196-201
-	return false;
+	if (bInList) for (const FPart& P : Parts) if (P.Id == Profile && Mx >= P.X - 1 && Mx < P.X - 1 + Inner && My >= P.Y - 2 && My < P.Y + 27) { Stand(Profile, WhoOf(P)); return true; }
+	Stand(NoPart); const int32 X = Left() - 8, Y = Top() - 8; if (Mx >= X && Mx < X + Wide + 16 && My >= Y && My < Y + High() + 16) return false; Quit(); return true; // beside the page
 }
-
 void FMCFriendsScreen::Drag(double Mx, double My, double DY) { if (Reporting()) GMCReportUi.Drag(Mx, My, DY); }
 void FMCFriendsScreen::Release() { if (Reporting()) GMCReportUi.Release(); }
-void FMCFriendsScreen::Wheel(double ScrollY) { if (Reporting()) GMCReportUi.Wheel(ScrollY); else if (!CoversBackground() && MaxScroll() > 0 && MCGui_MouseIn(ContentX(), ListTop(), ContentX() + 220, ListTop() + ListH())) SetScroll(Scroll[Page] - ScrollY * 10.0); }
+void FMCFriendsScreen::Wheel(double By) { if (Reporting()) GMCReportUi.Wheel(By); else if (!CoversBackground() && Most() && MCGui_MouseIn(Left(), ListTop(), Left() + Wide, ListTop() + ListHigh())) Scroll(Tabs[Now].Down - By * 10); }
+void FMCFriendsScreen::Char(TCHAR C) { if (Reporting()) GMCReportUi.Char(C); if (CoversBackground()) return; if (FMCEditBox* B = Typed()) { B->Char(C); if (B == &Name) NameChanged(); SetFilter(B == &Name ? Friends : Requests, B->Value); } }
 
 bool FMCFriendsScreen::Key(int32 Vk, bool bShift, bool bCtrl)
 {
-	if (Confirm.bOpen) return Confirm.Key(Vk, bShift); if (Link.bOpen) return Link.Key(Vk, bShift); if (Options.bOpen) return Options.Key(Vk, bShift, bCtrl);
-	if (bCtrl && Vk >= 48 && Vk <= 57) { SetPage(FMath::Clamp(((Vk - 48 - 1) % 10 + 10) % 10, 0, 1)); return true; }
-	if (bCtrl && Vk == 9) { SetPage(1 - Page); return true; }
-	if (Vk == 27 || Vk == 41 || Vk == 1) { if (OnClose) OnClose(); else bOpen = false; return true; }
-	if (FMCEditBox* B = FocusedBox(); B && Vk != 9)
+	if (Confirm.bOpen) return Confirm.Key(Vk, bShift); if (Link.bOpen) return Link.Key(Vk, bShift); if (Options.bOpen) return Options.Typed(Vk, bShift, bCtrl); enum { Right = 1073741903, Left_, Down_, Up_ }; const bool bEnter = Vk == VkEnter || Vk == 40 || Vk == 88; const auto GoTo = [this](int32 T) { FPart P; P.Id = (EPart)(TabFriends + T); Press(P); return true; };
+	if (bCtrl && Vk == VkTab) return GoTo(1 - Now); if (bCtrl && Vk >= '0' && Vk <= '9') return GoTo(Vk == '1' ? Friends : Requests); if (Vk == VkEsc || Vk == 41 || Vk == 1) { Quit(); return true; }
+	if (FMCEditBox* B = Typed(); B && Vk != VkTab && Vk != Down_ && Vk != Up_)
 	{
-		if ((Vk == 13 || Vk == 40 || Vk == 88) && B == &AddBox) { if (Add == EAdd::Ready && GMCSocial.State() == EMCFriendListState::Success) { MCSoundManager::PlayUi(); SendRequest(); } return true; } // AFW:44-55
-		if (Vk == 1073741905 || Vk == 1073741906) {} // up and down leave the box
-		else
-		{
-			FString Clip; if (Vk == 118) FPlatformApplicationMisc::ClipboardPaste(Clip); const FString Had = Clip; B->Key(Vk == 40 ? 13 : Vk, bShift, bCtrl, Clip); if (Vk != 118 && Clip != Had) FPlatformApplicationMisc::ClipboardCopy(*Clip);
-			if (B == &AddBox) AddChanged(); else SetFilter(1, SearchBox.Value); return true;
-		}
+		if (bEnter && B == &Name) { if (Asks == EAsk::Ready && GMCSocial.State() == EMCFriendListState::Success) { MCSoundManager::PlayUi(); SendRequest(); } return true; } FString Clip; if (Vk == VkPaste) FPlatformApplicationMisc::ClipboardPaste(Clip); const FString Had = Clip; B->Key(bEnter ? VkEnter : Vk, bShift, bCtrl, Clip); if (Vk != VkPaste && Clip != Had) FPlatformApplicationMisc::ClipboardCopy(*Clip);
+		if (B == &Name) NameChanged(); SetFilter(B == &Name ? Friends : Requests, B->Value); return true;
 	}
-	FMCFocusNav Nav; Nav.ScreenW = GuiW; Nav.ScreenH = GuiH; for (int32 i = 0; i < Hits.Num(); ++i) { const FHit& H = Hits[i]; const FGuid Id = Rows[Page].IsValidIndex(H.Row) ? Rows[Page][H.Row].Id : FGuid(); if (H.Code == FocusCode && Id == FocusId) Nav.Focused = i; Nav.Items.Add({ H.X, H.Y, H.W, H.H, H.bActive, i }); }
-	bKeyboard = true;
-	if (Vk == 13 || Vk == 40 || Vk == 44 || Vk == 88) { const int32 i = Nav.PressSelection(); if (Hits.IsValidIndex(i)) { MCSoundManager::PlayUi(); Press(FHit(Hits[i])); } return true; }
-	if (Vk == 9) Nav.Tab(!bShift); else if (Vk >= 1073741903 && Vk <= 1073741906) Nav.Arrow(3 - (Vk - 1073741903)); else return false;
-	if (!Hits.IsValidIndex(Nav.Focused)) { Focus(-1, FGuid()); return true; }
-	const FHit H = Hits[Nav.Focused]; Focus(H.Code, Rows[Page].IsValidIndex(H.Row) ? Rows[Page][H.Row].Id : FGuid()); ScrollTo(H); return true;
+	FMCFocusNav Nav; Nav.ScreenW = GuiW; Nav.ScreenH = GuiH; for (int32 I = 0; I < Parts.Num(); ++I) { const FPart& P = Parts[I]; if (P.Id == On && WhoOf(P) == OnWho) Nav.Focused = I; Nav.Items.Add({ P.X, P.Y, P.W, P.H, P.bWorks && !P.bLoads, I }); } bKeys = true;
+	if (bEnter || Vk == 44) { if (const int32 I = Nav.PressSelection(); Parts.IsValidIndex(I)) { MCSoundManager::PlayUi(); Press(Parts[I]); } return true; } if (Vk == VkTab) Nav.Tab(!bShift); else if (Vk >= Right && Vk <= Up_) Nav.Arrow(3 - (Vk - Right)); else return false;
+	if (!Parts.IsValidIndex(Nav.Focused)) { Stand(NoPart); return true; } const FPart P = Parts[Nav.Focused]; Stand(P.Id, WhoOf(P)); Show(P); return true;
 }
-
-void FMCFriendsScreen::Char(TCHAR C) { if (Reporting()) GMCReportUi.Char(C); if (CoversBackground()) return; if (FMCEditBox* B = FocusedBox()) { B->Char(C); if (B == &AddBox) AddChanged(); else SetFilter(1, SearchBox.Value); } }

@@ -64,7 +64,7 @@ namespace
 		Swap(GHeap[A], GHeap[B]); GIndexByKey.Add(GHeap[A].Key, A); GIndexByKey.Add(GHeap[B].Key, B);
 	}
 
-	// Nearest-first max-heap: root = smallest DistSq.
+	// Nearest-first max-heap
 	void SiftUp(int32 i)
 	{
 		while (i > 0)
@@ -167,8 +167,6 @@ namespace
 	};
 }
 
-static TAutoConsoleVariable<int32> CVarGpuTerrain(TEXT("mc.render.gputerrain"), 1, TEXT("1: the solid blocks lie in the memory of the graphics card and are drawn by one component (module MCTerrainGpu); set at the start"));
-bool MCGpuTerrain() { static const bool b = CVarGpuTerrain.GetValueOnAnyThread() != 0; return b; }
 // Four vertices a quad, taken from the triangles: lava and water have back faces that use the same vertices in the other order.
 static TArray<int32> QuadsOf(const TArray<int32>& T)
 {
@@ -178,13 +176,13 @@ static TArray<int32> QuadsOf(const TArray<int32>& T)
 // again whenever the eye moved, eight chunks a picture; while flying most never had their turn, and the water stood in front of the ice. Far ones had one list for water and one for glass, in no order.
 void MCMesh_Clear(FMCChunkMeshData& M, int32 CX, int32 CZ)
 {
-	if (!MCGpuTerrain() || M.GpuClear || (!M.LiquidVerts.Num() && !M.SemiVerts.Num())) return; const FMCAtlasLayout& A = MCAtlas(); const TArray<int32> W = QuadsOf(M.LiquidTris), G = QuadsOf(M.SemiTris);
+	if (M.GpuClear || (!M.LiquidVerts.Num() && !M.SemiVerts.Num())) return; const FMCAtlasLayout& A = MCAtlas(); const TArray<int32> W = QuadsOf(M.LiquidTris), G = QuadsOf(M.SemiTris);
 	M.GpuClear = MCTerrainGpu_PackClear(CX, CZ, W.Num() + G.Num(), W.Num(), [&](int32 i) { const FMCVertex& V = i < W.Num() ? M.LiquidVerts[W[i]] : M.SemiVerts[G[i - W.Num()]]; return FMCGpuSourceVertex{ V.Pos, V.UV, V.Color, V.BlockLight, V.SkyLight, MCLook_Hue(V.Pos, V.BlockLight) }; }, A.W, A.H);
 	M.LiquidVerts.Empty(); M.LiquidTris.Empty(); M.SemiVerts.Empty(); M.SemiTris.Empty();
 }
 void MCMesh_ForGpu(FMCChunkMeshData& M, int32 CX, int32 CZ) // any thread
 {
-	if (!MCGpuTerrain() || M.Gpu) return; const FMCAtlasLayout& A = MCAtlas();
+	if (M.Gpu) return; const FMCAtlasLayout& A = MCAtlas();
 	const TArray<int32> Q = QuadsOf(M.SolidTris);
 	M.Gpu = MCTerrainGpu_Pack(CX, CZ, Q.Num(), [&M, &Q](int32 i) { const FMCVertex& V = M.SolidVerts[Q[i]]; return FMCGpuSourceVertex{ V.Pos, V.UV, V.Color, V.BlockLight, V.SkyLight, MCLook_Hue(V.Pos, V.BlockLight) }; }, A.W, A.H); M.SolidVerts.Empty(); M.SolidTris.Empty();
 }
@@ -243,7 +241,7 @@ void GMCMeshJobPoolInit()
 	if (bInited || bOver) return;
 	bInited = true; static bool bAsked = false; if (!bAsked) { bAsked = true; FCoreDelegates::OnEnginePreExit.AddLambda([] { GMCMeshJobPoolShutdown(); bOver = true; }); } // while the engine still stands
 	bStop = false; // a Shutdown->Init cycle (cvar toggled off/on) must leave workers running
-	GWake = FPlatformProcess::GetSynchEventFromPool(/*bManualReset=*/true);
+	GWake = FPlatformProcess::GetSynchEventFromPool(true);
 	if (GWanted == 0) SetWanted(0);
 	AddThreads();
 	UE_LOG(LogMCUnreal, Log, TEXT("MESHJOB pool init: %d worker threads on %s"), GWanted.Load(), *GMCMeshJobPoolProcessor());

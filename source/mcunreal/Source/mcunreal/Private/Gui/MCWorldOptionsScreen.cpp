@@ -21,7 +21,7 @@ bool FMCWorldOptionsScreen::May(EPart P) const // can it be pressed
 {
 	switch (P)
 	{
-	case Mode: case OwnMode: return Now.bCommands && !bOneLife; case Commands: return !bOneLife || Level >= 4; case Difficulty: case Lock: return (bOwn || Level >= 2) && !Was.bLocked; case Rules: return bOwn ? Was.bCommands && !bOneLife : Level >= 2; case Port: return Now.bShared; case Guests: return Now.bShared && Now.bCommands && !MCOwnServer::IsPaper(); case Forced: return Now.bShared && !Now.bGuests && !bOneLife; case Apply: return Changed(); default: return true;
+	case Mode: case OwnMode: return Now.bCommands && !bOneLife; case Commands: return !bOneLife || Level >= 4; case Difficulty: case Lock: return (bOwn || Level >= 2) && !Was.bLocked; case Rules: return bOwn ? Was.bCommands && !bOneLife : Level >= 2; case Port: return Now.bShared; case Guests: return Now.bShared && Now.bCommands; case Forced: return Now.bShared && !Now.bGuests && !bOneLife; case Apply: return Changed(); default: return true;
 	}
 }
 bool FMCWorldOptionsScreen::Changed() const

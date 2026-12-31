@@ -30,7 +30,7 @@ struct FMCHud
 	FMCBossBars Boss; FMCTitles Titles; FMCScoreboard Score; FMCTabList Tab; FMCWorldBorder Border; FMCWaypoints Ways; FMCItemCooldowns Cooldowns; FMCToasts Toasts; FMCChat Chat; FMCSubtitles Subs;
 	FMCBookScreen Book; FMCSignScreen Sign; FMCAdvancements Advancements; FMCAdvancementScreen AdvScreen; bool bAdvOpen = false;
 
-	bool bHidden = false, bTab = false, bHardcore = false, bOnline = false, bReducedDebug = false, bPaused = false, bKeepChat = false; // Tab: the player list is held; Online: heads and pings are known; KeepChat: over the next Reset
+	bool bHidden = false, bTab = false, bHardcore = false, bOnline = false, bReducedDebug = false, bPaused = false, bKeepChat = false; // Tab: the player list is held; Online: heads and pings are known; over the next Reset
 	double MouseX = -1, MouseY = -1; int32 TargetEid = -1; bool bLivingTarget = false;                                                   // the mouse in GUI pixels; what the crosshair is on
 
 	// the player, as far as the screen shows them

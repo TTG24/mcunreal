@@ -15,7 +15,7 @@ THIRD_PARTY_INCLUDES_END
 
 namespace
 {
-	const uint8 X25519Head[12] = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00 }; // SubjectPublicKeyInfo of an X25519 key
+	const uint8 X25519Head[12] = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00 };
 	void Utf(TArray<uint8>& O, const FString& S) { const FTCHARToUTF8 U(*S); O.Append((const uint8*)U.Get(), U.Length()); }
 	template <typename T> void Big(TArray<uint8>& O, T V) { for (int32 i = (int32)sizeof(T) - 1; i >= 0; --i) O.Add((uint8)((uint64)V >> (i * 8))); }
 	TArray<uint8> Mac(const TArray<uint8>& Key, const TArray<uint8>& Data) { TArray<uint8> R; R.SetNumZeroed(32); unsigned N = 32; HMAC(EVP_sha256(), Key.GetData(), Key.Num(), Data.GetData(), Data.Num(), R.GetData(), &N); return R; }
@@ -39,15 +39,15 @@ bool FMCSessionCrypto::Exchange(const FString& ClientName, int32 Protocol, int64
 	if (Own && Peer && EVP_PKEY_get_raw_public_key(Own, Raw, &N) > 0) if (EVP_PKEY_CTX* C = EVP_PKEY_CTX_new(Own, nullptr)) { size_t L = 32; bOk = EVP_PKEY_derive_init(C) > 0 && EVP_PKEY_derive_set_peer(C, Peer) > 0 && EVP_PKEY_derive(C, Secret.GetData(), &L) > 0 && L == 32; EVP_PKEY_CTX_free(C); }
 	if (Own) EVP_PKEY_free(Own); if (Peer) EVP_PKEY_free(Peer); if (!bOk) return false; OwnDer.Append(X25519Head, 12); OwnDer.Append(Raw, 32);
 
-	// HKDF extract: salt = the packet's salt + SessionKeyExchange.SALT
+
 	TArray<uint8> SaltBytes; Big(SaltBytes, Salt); Big<int64>(SaltBytes, 3195254534265565831LL); Big<int64>(SaltBytes, 8302438179253405948LL); Big<int64>(SaltBytes, 6794457759077931664LL); const TArray<uint8> Prk = Mac(SaltBytes, Secret);
 	const FString Auth = TEXT("a=") + ServerName + TEXT(";b=") + ClientName, Conn = Auth + FString::Printf(TEXT(";protocol=%d"), Protocol); // a = the server
 	KeyIn = Expand(Prk, TEXT("a_to_b;") + Conn, 16); KeyOut = Expand(Prk, TEXT("b_to_a;") + Conn, 16); const TArray<uint8> AuthKey = Expand(Prk, TEXT("authenticate;") + Auth, 32), IntegrityKey = Expand(Prk, TEXT("verify;") + Auth, 32); FMemory::Memzero(Secret.GetData(), Secret.Num());
 
-	TArray<uint8> D; D.Append(ServerKeyDer); D.Add(43); D.Append(OwnDer); const TArray<uint8> A = Mac(AuthKey, D); // computeKeysAuthenticationDigest: 25 bytes in base 32 (hex alphabet)
+	TArray<uint8> D; D.Append(ServerKeyDer); D.Add(43); D.Append(OwnDer); const TArray<uint8> A = Mac(AuthKey, D); // 25 bytes in base 32 (hex alphabet)
 	uint32 Acc = 0; int32 Bits = 0; for (int32 i = 0; i < 25; ++i) { Acc = (Acc << 8) | A[i]; Bits += 8; while (Bits >= 5) { Bits -= 5; Digest.AppendChar(TEXT("0123456789ABCDEFGHIJKLMNOPQRSTUV")[(Acc >> Bits) & 31]); } }
-	D.Reset(); Big<int32>(D, Protocol); D.Add(43); Big(D, Salt); D.Add(43); D.Add(bAuth ? 1 : 2); D.Add(43); Utf(D, ServerName); D.Add(43); D.Append(ServerKeyDer); D.Add(43); Utf(D, ClientName); D.Add(43); D.Append(OwnDer); Signature = Mac(IntegrityKey, D); // computeIntegrityDigest
-	int32 Hash = 1; for (const uint8 B : Signature) Hash = (int32)((uint32)Hash * 31u + (uint32)(int32)(int8)B); FMCDice R(Hash); auto Bytes = [&R](int32 N) { TArray<uint8> B; while (B.Num() < N) { int32 V = R.Bits(32); for (int32 K = 0; K < 4 && B.Num() < N; ++K, V >>= 8) B.Add((uint8)V); } return B; }; IvIn = Bytes(16); IvOut = Bytes(16); // IVGenerator.generatePair: server to client first
+	D.Reset(); Big<int32>(D, Protocol); D.Add(43); Big(D, Salt); D.Add(43); D.Add(bAuth ? 1 : 2); D.Add(43); Utf(D, ServerName); D.Add(43); D.Append(ServerKeyDer); D.Add(43); Utf(D, ClientName); D.Add(43); D.Append(OwnDer); Signature = Mac(IntegrityKey, D);
+	int32 Hash = 1; for (const uint8 B : Signature) Hash = (int32)((uint32)Hash * 31u + (uint32)(int32)(int8)B); FMCDice R(Hash); auto Bytes = [&R](int32 N) { TArray<uint8> B; while (B.Num() < N) { int32 V = R.Bits(32); for (int32 K = 0; K < 4 && B.Num() < N; ++K, V >>= 8) B.Add((uint8)V); } return B; }; IvIn = Bytes(16); IvOut = Bytes(16); // server to client first
 	return true;
 }
 
@@ -62,7 +62,7 @@ bool MCCrypto_VerifyRsa(const TArray<uint8>& PublicDer, const TArray<uint8>& Dat
 	const bool b = EVP_DigestVerifyInit(C, nullptr, bSha256 ? EVP_sha256() : EVP_sha1(), nullptr, K) > 0 && EVP_DigestVerify(C, Signature.GetData(), Signature.Num(), Data.GetData(), Data.Num()) == 1; EVP_MD_CTX_free(C); EVP_PKEY_free(K); return b;
 }
 
-bool MCCrypto_SignSha256Rsa(const FString& PrivatePem, const TArray<uint8>& Data, TArray<uint8>& Out) // the pem text holds a PKCS8 key whatever its header says (SigningCryptoUtils)
+bool MCCrypto_SignSha256Rsa(const FString& PrivatePem, const TArray<uint8>& Data, TArray<uint8>& Out) // the pem text holds a PKCS8 key whatever its header says
 {
 	FString B; bool bIn = false; TArray<FString> L; PrivatePem.ParseIntoArrayLines(L); for (const FString& S : L) { if (S.StartsWith(TEXT("-----"))) { bIn = !bIn; continue; } if (bIn) B += S.TrimStartAndEnd(); }
 	TArray<uint8> Der; if (!FBase64::Decode(B, Der)) return false; const uint8* P = Der.GetData(); EVP_PKEY* K = d2i_AutoPrivateKey(nullptr, &P, Der.Num()); FMemory::Memzero(Der.GetData(), Der.Num()); if (!K) return false;

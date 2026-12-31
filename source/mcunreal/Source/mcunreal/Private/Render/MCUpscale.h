@@ -2,7 +2,7 @@
 #pragma once
 #include "CoreMinimal.h"
 
-void MCUpscale_Options();       // after MCLook_Options: that sets r.ScreenPercentage, this chooses the upscaler for it
+void MCUpscale_Options();       // after MCLook_Options
 bool MCUpscale_HasDLSS();       // NVIDIA's: the plugin is there and the card can do it
 bool MCUpscale_HasRebuild();    // and Ray Reconstruction
 bool MCUpscale_HasXeSS();       // the plugin is there and the graphics card can do it

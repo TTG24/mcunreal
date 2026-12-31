@@ -45,7 +45,7 @@ void InFoldedArms(const FWear& W) { if (!W.Holds()) return; FMCPose P = W.At("ar
 void Witch(const FWear& W) { if (!W.S.isHoldingPotion) { InFoldedArms(W); return; } if (!W.Holds()) return; FMCPose P = W.At("head/nose"); P.Translate(0.0625, 0.25, 0); P.Deg(ZP, 180); P.Deg(XP, 140); P.Deg(ZP, 10); P.Deg(XP, 180); W.Item(P); } // the potion at her nose
 void Fox(const FWear& W)
 {
-	if (!W.Holds()) return; const mcm::ModelPart* H = W.C.Body->root->getChild("head"); const bool bCub = W.S.isBaby, bSleeps = W.S.isSleeping; FMCPose P = W.C.Pose; P.Translate(H->x / 16.0, H->y / 16.0, H->z / 16.0); if (bCub) P.Scale(0.75, 0.75, 0.75);
+	if (!W.Holds()) return; const mcm::ModelPart* H = W.C.Body->root->Child("head"); const bool bCub = W.S.isBaby, bSleeps = W.S.isSleeping; FMCPose P = W.C.Pose; P.Translate(H->x / 16.0, H->y / 16.0, H->z / 16.0); if (bCub) P.Scale(0.75, 0.75, 0.75);
 	P.Rot(ZP, W.S.headRollAngle); P.Deg(YP, W.S.yRot); P.Deg(XP, W.S.xRot); if (bSleeps) P.Translate(bCub ? 0.4 : 0.46, 0.26, bCub ? 0.15 : 0.22); else P.Translate(0.06, bCub ? 0.26 : 0.27, -0.5); P.Deg(XP, 90); if (bSleeps) P.Deg(ZP, 90); W.Item(P);
 }
 void Panda(const FWear& W) { if (!W.Holds() || !W.S.isSitting || W.S.isScared) return; const float Chew = W.S.isEating ? FMath::Sin(W.S.ageInTicks * 0.6f) : 0; FMCPose P = W.C.Pose; P.Translate(0.1, 1.4 - 0.09 * Chew, W.S.isEating ? -0.8 - 0.2 * Chew : -0.6); W.Item(P); }
@@ -60,10 +60,10 @@ void SnowGolem(const FWear& W)
 	const FMCMetaValue* V = W.R.Metadata.Find(MCKey::SnowGolem::DATA_PUMPKIN_ID); if ((V && !(V->IntVal & 16)) || W.S.isInvisible) return; // it has the pumpkin until it is told otherwise
 	FMCPose P = W.At("head"); P.Translate(0, -0.34375, 0); P.Deg(YP, 180); P.Scale(0.625, -0.625, -0.625); W.Block(P, Standing(TEXT("carved_pumpkin")), W.C.Overlay);
 }
-void Mooshroom(const FWear& W)
+void Mooshroom(const FWear& W) // two on its back, one on its head
 {
-	if (W.S.isBaby || W.S.isInvisible) return; const uint32 Cap = Standing(W.S.variant ? TEXT("brown_mushroom") : TEXT("red_mushroom")); auto Grow = [&](FMCPose P, float Turn) { P.Deg(YP, Turn); P.Scale(-1, -1, 1); W.Block(P, Cap, W.C.Overlay); };
-	FMCPose Back = W.C.Pose; Back.Translate(0.2, -0.35, 0.5); Grow(Back, -48); Back.Deg(YP, 42); Back.Translate(0.1, 0, -0.6); Grow(Back, -48); FMCPose Head = W.At("head"); Head.Translate(0, -0.7, -0.2); Grow(Head, -78);
+	struct FPatch { bool bHead; FVector At; float Turn; }; static const FPatch Patches[] = { { false, { 0.2, -0.35, 0.5 }, -48 }, { false, { -0.12716, -0.35, -0.01280 }, -6 }, { true, { 0, -0.7, -0.2 }, -78 } }; if (W.S.isBaby || W.S.isInvisible) return;
+	const uint32 Kind = Standing(W.S.variant ? TEXT("brown_mushroom") : TEXT("red_mushroom")); for (const FPatch& M : Patches) { FMCPose P = M.bHead ? W.At("head") : W.C.Pose; P.Translate(M.At.X, M.At.Y, M.At.Z); P.Deg(YP, M.Turn); P.Scale(-1, -1, 1); W.Block(P, Kind, W.C.Overlay); }
 }
 void SulfurCube(const FWear& W) // shows what it has swallowed
 {

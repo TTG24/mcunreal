@@ -7,7 +7,7 @@ class FMCReader; struct FNbtTag;
 
 struct FMCSkin { FString Body, Cape, Elytra; bool bSlim = false; }; // PlayerSkin; picture names below Textures: "mob/player/slim/alex", "mob/skins/<hash>", "pk/<namespace>/<path>"; Cape and Elytra may be empty
 
-struct FMCProfile // ResolvableProfile
+struct FMCProfile
 {
 	FString Name; FGuid Id; bool bName = false, bId = false, bFull = false; FString Textures, Signature; // the "textures" property
 	FString Body, Cape, Elytra; int32 Model = -1;                                                       // PlayerSkin.Patch, model 0 wide, 1 slim

@@ -8,7 +8,7 @@ void Stuck(const FMCGearCtx& C, int32 Count, bool bOnSkin, const char* Kind, con
 	mcm::Model* M = Count > 0 ? C.Model(Kind, Layer) : nullptr; if (!M) return; mcm::RenderState Rest{}; M->Animate(Rest); static const char* Limbs[] = { "head", "body", "left_arm", "right_arm", "left_leg", "right_leg" }; FRandomStream Dice(C.S.id * 31 + (bOnSkin ? 7 : 0));
 	while (Count-- > 0)
 	{
-		const mcm::ModelPart* Limb = C.Body->root->getChild(Limbs[Dice.RandHelper(6)]); if (!Limb->Def || Limb->Def->Faces.empty()) continue; FBox3d Box(ForceInit); for (const auto& Face : Limb->Def->Faces) for (const auto& V : Face.V) Box += FVector(V.x, V.y, V.z);
+		const mcm::ModelPart* Limb = C.Body->root->Child(Limbs[Dice.RandHelper(6)]); if (!Limb->Def || Limb->Def->Faces.empty()) continue; FBox3d Box(ForceInit); for (const auto& Face : Limb->Def->Faces) for (const auto& V : Face.V) Box += FVector(V.x, V.y, V.z);
 		FVector At(Dice.FRand(), Dice.FRand(), Dice.FRand()); if (bOnSkin) { double& Axis = At[Dice.RandHelper(3)]; Axis = Axis > 0.5 ? 1 : 0.5; } const FVector P = Box.Min + At * Box.GetSize(), In = FVector(1) - At * 2; // points to the middle
 		FMCPose Pose = C.Pose; Pose.Into(*Limb); Pose.Translate(P.X / 16, P.Y / 16, P.Z / 16); Pose.Rot(YP, FMath::Atan2(In.X, In.Z) - UE_DOUBLE_HALF_PI); Pose.Rot(ZP, FMath::Atan2(In.Y, FVector2D(In.X, In.Z).Size())); MCVis_Part(*M->root, Pose, Skin, false, C.Light, Out, FColor::White, 255, 0.0015);
 	}

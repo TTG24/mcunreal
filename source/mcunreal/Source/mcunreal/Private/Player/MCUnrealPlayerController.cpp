@@ -1,8 +1,10 @@
 #include "MCUnrealPlayerController.h"
+#include "Net/MCShadow.h"
 #include "MCMem.h"
 #include "Render/MCEnter.h"
 extern int32 GMCCameraFog;
 #include "RHIGlobals.h"
+#include "Net/MCMods.h"
 #include "Net/MCProtocol.h"
 #include "Render/MCLook.h"
 #include "Render/MCPrepareShaders.h"
@@ -11,6 +13,7 @@ extern int32 GMCCameraFog;
 #include "Components/InputComponent.h"
 #include "Engine/Engine.h"
 #include "Entity/MCGpuModels.h"
+#include "Entity/MCModShapes.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/NavigationConfig.h"
@@ -44,6 +47,7 @@ extern int32 GMCCameraFog;
 #include "World/MCEnvironment.h"
 #include "World/MCBorderWall.h"
 #include "Render/MCChunkActor.h"
+#include "Render/MCWorldMaterial.h"
 #include "Render/MCSkyRenderer.h"
 #include "Render/MCOutline.h"
 #include "Render/MCPostEffects.h"
@@ -75,7 +79,6 @@ extern int32 GMCCameraFog;
 #include "HAL/PlatformApplicationMisc.h"
 #include "Gui/MCIme.h" // MCIme_TypedChar
 #include "UnrealEngine.h" // FSystemResolution
-#include "Net/MCServerSleep.h"
 #include "Net/MCOwnServer.h"
 #include "Player/MCRegionalNotices.h"
 #include "Net/MCLanShare.h"
@@ -237,7 +240,7 @@ static void MCWaitForOwner(TWeakObjectPtr<AMCUnrealPlayerController> WeakSelf)
 
 static TWeakObjectPtr<AMCUnrealPlayerController> GMCConnectPC;
 
-// The address of the last ConnectToMinecraftServer call, for the joinedFirstServer toast gate (TickMcGame):
+
 // a world of the own bundled server (127.0.0.1:25600, MCMainMenu.cpp:1619) counts as single player.
 static FString GMCConnectHost;
 static int32 GMCConnectPort = 0;
@@ -416,7 +419,7 @@ static bool MCWindowIconified()
 	{
 		DWORD Pid = 0;
 		GetWindowThreadProcessId(W, &Pid);
-		if (Pid == GetCurrentProcessId() && IsWindowVisible(W) && IsIconic(W)) { *(bool*)Param = true; return 0; } // IsIconic = Win32 name (winuser.h); UE's HideWindowsPlatformTypes undefines TRUE/FALSE, so plain 0/1 for the BOOL returns
+		if (Pid == GetCurrentProcessId() && IsWindowVisible(W) && IsIconic(W)) { *(bool*)Param = true; return 0; } // IsIconic = Win32 name (winuser.h)
 		return 1;
 	}, (LPARAM)&bIcon);
 	return bIcon;
@@ -448,7 +451,7 @@ static void MCUpdateWindowTitle(bool bConnected)
 	if (bConnected)
 	{
 		Title += TEXT(" - ");
-		const bool bOwn = GMCConnectHost == TEXT("127.0.0.1") && GMCConnectPort == MCOwnWorldPort(); // singleplayerServer != null
+		const bool bOwn = GMCConnectHost == TEXT("127.0.0.1") && GMCConnectPort == MCOwnWorldPort();
 		Title += MCLang(bOwn && !GMCLanShare.bIsOpen ? TEXT("title.singleplayer") : !bOwn && MCRealms_InRealm() ? TEXT("title.multiplayer.realms") : !bOwn && !GMCMenuJoinedLan ? TEXT("title.multiplayer.other") : TEXT("title.multiplayer.lan"));
 	}
 	static FString MCLastWindowTitle;
@@ -462,39 +465,33 @@ static bool MCWindowFocused()
 	if (!GEngine || !GEngine->GameViewport) return true;
 	TSharedPtr<SWindow> Win = GEngine->GameViewport->GetWindow();
 	if (!Win || !Win->GetNativeWindow()) return true; // no window (offscreen) — nothing to lose focus from
-	const HWND HWnd = (HWND)Win->GetNativeWindow()->GetOSWindowHandle(); // SWindow.h:587, GenericWindow.h:188 (FWindowsWindow returns the HWnd, WindowsWindow.h:133)
+	const HWND HWnd = (HWND)Win->GetNativeWindow()->GetOSWindowHandle();
 	return !HWnd || GetForegroundWindow() == HWnd;
 }
 #else
 static bool MCWindowFocused() { return true; }
 #endif
-static void MCPauseCancelUsingItem(UMCConnection* Conn)
+
+// ---- the own world stands still while the player reads something ----
+
+void MCInput_LetGo(UMCConnection* Conn) // whatever is being eaten, drawn or raised is put down
 {
-	if (!Conn || !Conn->IsInPlay() || !GMCHand.bUsing) return;
-	GMCHand.StopUse();
-	Conn->SendPlayerAction(7, 0, 0, 0, MC264::DIR_DOWN, 0);
+	enum { LetGo = 7 }; if (Conn && Conn->IsInPlay() && GMCHand.bUsing) { GMCHand.StopUse(); Conn->SendPlayerAction(LetGo, 0, 0, 0, MCWire::Down, 0); }
 }
-bool GMCPauseSilent = false; // FMCGameScreens::Draw shows its title
-static void MCPauseIfInactive()
+bool GMCPauseSilent = false; // without a page
+static bool PageStopsTime()
 {
-	static const bool bMcPauseGate = !FParse::Param(FCommandLine::Get(), TEXT("mcnoinput")) && !FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
-	if (!bMcPauseGate) return;
-	static double MCLastActiveTime = 0.0;
-	const double NowMs = FPlatformTime::Seconds() * 1000;
-	if (!MCWindowFocused() && GMCOptions.Get(TEXT("pauseOnLostFocus")) != 0.0)
-	{
-		if (NowMs - MCLastActiveTime > 500.0)
-		{
-			if (GMCBootState == EMCBootState::Playing && GMCGameScreens.Kind == FMCGameScreens::EKind::None && !GMCPauseSilent && !GMCChatOpen && !GMCDeathOpen && GMCScr.Kind == MC_SCR_CLOSED && !GMCHud.Book.bOpen && !GMCHud.Sign.bOpen && !GMCHud.bAdvOpen) // any open screen stays the only one: the chat is one too. Together with the menu it took all its clicks (seen by the user on 2026-12-26)
-				GMCGameScreens.Open(FMCGameScreens::EKind::Pause);
-			if (const AMCUnrealPlayerController* PC = GMCConnectPC.Get()) MCPauseCancelUsingItem(PC->Connection);
-		}
-	}
-	else MCLastActiveTime = NowMs;
+	using EPage = FMCGameScreens::EKind; if (GMCPauseSilent || GMCHud.bAdvOpen || (GMCHud.Book.bOpen && !GMCHud.Book.OnLectern())) return true; const EPage K = GMCGameScreens.Kind; if (K == EPage::Dialog) return GMCGameScreens.Dialog.Data.bPause; if (K == EPage::Win) return GMCGameScreens.Win.IsPauseScreen();
+	return K != EPage::None && K != EPage::InBed && K != EPage::Waiting && K != EPage::LevelLoading && K != EPage::Connect;
+}
+static void MCPauseIfInactive() // half a second without the window in front opens the pause menu, unless another page is open: together with one it took all its clicks (seen by the user on 2026-12-26)
+{
+	static const bool bReal = !FParse::Param(FCommandLine::Get(), TEXT("mcnoinput")) && !FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")); static double Seen = 0; if (!bReal) return; const double Now = FPlatformTime::Seconds(); if (MCWindowFocused() || GMCOptions.Get(TEXT("pauseOnLostFocus")) == 0) { Seen = Now; return; } if (Now - Seen <= 0.5) return;
+	AMCUnrealPlayerController* const PC = GMCConnectPC.Get(); if (!PC) return; if (GMCBootState == EMCBootState::Playing && !PC->McScreenAny() && !GMCChatOpen && !GMCDeathOpen && GMCScr.Kind == MC_SCR_CLOSED) GMCGameScreens.Open(FMCGameScreens::EKind::Pause); MCInput_LetGo(PC->Connection);
 }
 
 bool GMCTgSneakDown = false, GMCTgSneakReleasedByScreen = false, GMCTgSprintDown = false, GMCTgSprintReleasedByScreen = false;
-void MCMCReleaseAllToggleKeys();
+extern uint32 GMCClicksSeen; void MCMCReleaseAllToggleKeys();
 void MCMCResetToggleKeys();
 
 void AMCUnrealPlayerController::OnPossess(APawn* InPawn)
@@ -517,7 +514,7 @@ void AMCUnrealPlayerController::BeginPlay()
 	GMCOptions.Load(FPaths::ProjectSavedDir() / TEXT("options.txt"));
 	if (IConsoleVariable* AA = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod"))) if (!MCLook_On()) AA->Set(0, ECVF_SetByCode); // the Java client draws without antialiasing. Not with the realistic look: started with it, the game had no smoothing, no upscaler and no DLSS until the preset was changed once (2026-12-27)
 	MCApplyMcOptions();
-	{ static bool bOnce = false; if (!bOnce) { bOnce = true; if (GMCOptions.Get(TEXT("highContrast")) > 0.0) MCPacks_Want(TEXT("high_contrast"), true); MCLang_Select(GMCOptions.Strings.FindRef(TEXT("lang"))); if (MCPacks_Selected().Num() || MCLang_Code() != TEXT("en_us")) MCPacks_LoadNow(); } } // LanguageManager + the first resource load
+	{ static bool bOnce = false; if (!bOnce) { bOnce = true; if (GMCOptions.Get(TEXT("highContrast")) > 0.0) MCPacks_Want(TEXT("high_contrast"), true); MCLang_Select(GMCOptions.Strings.FindRef(TEXT("lang"))); if (MCPacks_Selected().Num() || MCMods_Jars().Num() || MCLang_Code() != TEXT("en_us")) MCPacks_LoadNow(); } }
 
 	// One MC connection per game — the engine may spawn extra controllers; only the first connects.
 	static TWeakObjectPtr<AMCUnrealPlayerController> GConnectedPC;
@@ -538,11 +535,11 @@ void AMCUnrealPlayerController::BeginPlay()
 	if (WorldManager)
 	{
 		TWeakObjectPtr<UMCWorldManager> WeakWM(WorldManager); WorldManager->ShareChunks();
-		Connection->OnChunkReceived = FMCOnChunkReceived::CreateLambda([WeakWM](FMCChunk&& Chunk)
+		Connection->OnChunkReceived = FMCOnChunk::CreateLambda([WeakWM](FMCChunk&& Chunk)
 		{
 			if (UMCWorldManager* WM = WeakWM.Get()) WM->AddChunk(MoveTemp(Chunk));
 		});
-		Connection->OnFarChunk = FMCOnFarChunk::CreateLambda([WeakWM](FMCChunk&& Chunk) { if (UMCWorldManager* WM = WeakWM.Get()) WM->AddFarChunk(MoveTemp(Chunk)); });
+		Connection->OnFarChunk = FMCOnChunk::CreateLambda([WeakWM](FMCChunk&& Chunk) { if (UMCWorldManager* WM = WeakWM.Get()) WM->AddFarChunk(MoveTemp(Chunk)); });
 		Connection->OnLevelDropped = FMCOnLevelDropped::CreateLambda([WeakWM] { if (UMCWorldManager* WM = WeakWM.Get()) WM->FarReset(); });
 		Connection->OnChunkForgotten = FMCOnChunkForgotten::CreateLambda([WeakWM](int32 CX, int32 CZ)
 		{
@@ -599,7 +596,7 @@ void AMCUnrealPlayerController::BeginPlay()
 	});
 	Connection->OnEntityHeadRot = FMCOnEntityHeadRot::CreateLambda([WeakSelfEnt](int32 Eid, float TargetHeadYaw)
 	{
-		// Store already lerping (LerpHeadTo, steps=3); TickEntities pushes HeadYaw to the actor.
+		// Store already lerping TickEntities pushes HeadYaw to the actor.
 	});
 
 	TWeakObjectPtr<AMCUnrealPlayerController> WeakSelfHud(this);
@@ -660,77 +657,22 @@ void AMCUnrealPlayerController::BeginPlay()
 static bool GMCPaused = false;
 bool MCGamePaused() { return GMCPaused; }
 
-static void MCUPC_PortalClosesScreens(UMCConnection* C)
+static void PortalCloses(UMCConnection* C) // nobody can read while a portal takes them; the bed and the poem stay
 {
-	if (GMCScr.Kind != MC_SCR_CLOSED) MCScreen_Close(true, C); // closeContainer
-	GMCHud.Book.Close();
-
-	if (GMCHud.Sign.bOpen) GMCHud.Sign.Close();
-	GMCGameScreens.bAdvFromPause = false; GMCHud.CloseAdvancements();
-	using EKind = FMCGameScreens::EKind; const EKind K = GMCGameScreens.Kind;
-	if (K == EKind::None || K == EKind::Win || K == EKind::InBed) return;
-	if (K == EKind::Options) { GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt")); MCApplyMcOptions(); }
-	GMCGameScreens.Close();
-}
-
-static bool MCPausingScreen()
-{
-	if (GMCPauseSilent) return true;
-	if (GMCHud.bAdvOpen || (GMCHud.Book.bOpen && !GMCHud.Book.OnLectern())) return true; // the sign screen does not pause
-	switch (GMCGameScreens.Kind)
-	{
-	case FMCGameScreens::EKind::None: case FMCGameScreens::EKind::InBed: case FMCGameScreens::EKind::Waiting: case FMCGameScreens::EKind::LevelLoading: case FMCGameScreens::EKind::Connect: return false;
-	case FMCGameScreens::EKind::Dialog: return GMCGameScreens.Dialog.Data.bPause;
-	case FMCGameScreens::EKind::Win: return GMCGameScreens.Win.IsPauseScreen();
-	default: return true;
-	}
+	using EKind = FMCGameScreens::EKind; FMCGameScreens& G = GMCGameScreens; if (GMCScr.Kind != MC_SCR_CLOSED) MCScreen_Close(true, C); GMCHud.Book.Close(); if (GMCHud.Sign.bOpen) GMCHud.Sign.Close(); G.bAdvFromPause = false; GMCHud.CloseAdvancements();
+	if (G.Kind == EKind::Options) { GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt")); MCApplyMcOptions(); } if (G.Kind != EKind::Win && G.Kind != EKind::InBed) G.Close();
 }
 
 static bool MCUpdatePause(bool bInPlay)
 {
-	static bool bFrozeServer = false; static std::atomic<bool> bWanted{ false }, bBusy{ false }, bTick{ false };
-	const bool bOwn = bInPlay && GMCServerPacks.ServerKey == MCOwnWorldKey(); // hasSingleplayerServer
-	if (!MCOwnServer::IsPaper())
-	{
-		const bool bPause = bOwn && !GMCLanShare.bIsOpen && MCPausingScreen();
-		{ // the way into an own world: nothing may hurt whoever is not there yet. While the land is still coming in the world only stands still (a paused server sends no chunks), during the fall it is paused
-			static bool bStill = false; const bool bAlone = bOwn && !GMCLanShare.bIsOpen; if (!bOwn) bStill = false; const bool bWait = bAlone && MCEnter_Waits(); if (bWait && !bStill && GMC264TickRateManager.RunsNormally() && MCOwnServer::Say(TEXT("tick freeze"))) bStill = true; else if (!bWait && bStill && MCOwnServer::Say(TEXT("tick unfreeze"))) bStill = false;
-			MCOwnServer::Frame(bOwn, bPause || (bAlone && MCEnter_Falls()));
-		}
-		 if (bPause == GMCPaused) return bPause;
-		GMCPaused = bPause; FMCSoundEngine::Get().SetPaused(bPause); UE_LOG(LogMCUnreal, Log, TEXT("PAUSE %s"), bPause ? TEXT("on") : TEXT("off")); return bPause;
+	const bool bOwn = bInPlay && GMCServerPacks.ServerKey == MCOwnWorldKey();
+	const bool bPause = bOwn && !GMCLanShare.bIsOpen && PageStopsTime();
+	{ // the way into an own world: nothing may hurt whoever is not there yet. While the land is still coming in the world only stands still (a paused server sends no chunks), during the fall it is paused
+		static bool bStill = false; const bool bAlone = bOwn && !GMCLanShare.bIsOpen; if (!bOwn) bStill = false; const bool bWait = bAlone && MCEnter_Waits(); if (bWait && !bStill && GMCPace.RunsNormally() && MCOwnServer::Say(TEXT("tick freeze"))) bStill = true; else if (!bWait && bStill && MCOwnServer::Say(TEXT("tick unfreeze"))) bStill = false;
+		MCOwnServer::Frame(bOwn, bPause || (bAlone && MCEnter_Falls()));
 	}
-	const FString Marker = FPaths::ProjectSavedDir() / TEXT("own_world_paused");
-	auto Send = [Marker](bool bPause, bool bWithTick) // the console call waits for its answer: never on the game thread; the last wish wins
-	{
-		bWanted = bPause; bTick = bWithTick; if (!bPause) MCServerSleep::Want(false); if (bBusy.exchange(true)) return;
-		Async(EAsyncExecution::Thread, [Port = MCOwnWorldPort() + 1, Marker]
-		{
-			for (;;)
-			{
-				const bool bNow = bWanted; FString Answer;
-				if (bTick)
-				{
-					if (bNow) FFileHelper::SaveStringToFile(TEXT("1"), *Marker);
-					Answer = MCLocalConsole(Port, "test", bNow ? "tick freeze" : "tick unfreeze");
-					if (!bNow) IFileManager::Get().Delete(*Marker, false, true, true);
-				}
-				if (bNow) { Answer += MCLocalConsole(Port, "test", "save-all"); if (bWanted) MCServerSleep::Want(true); if (!bWanted) MCServerSleep::Want(false); } // "Saving and pausing game..."
-				UE_LOG(LogMCUnreal, Log, TEXT("PAUSE %s: %s"), bNow ? TEXT("on") : TEXT("off"), *Answer);
-				bBusy = false; if (bWanted == bNow || bBusy.exchange(true)) return;
-			}
-		});
-	};
-	static bool bWasOwn = false; // the program ended while paused last time: the server program may still stand still
-	if (bOwn && !bWasOwn && IFileManager::Get().FileExists(*Marker)) Send(false, true);
-	bWasOwn = bOwn;
-
-	const bool bNow = bOwn && !GMCLanShare.bIsOpen && MCPausingScreen();
-	if (bNow == GMCPaused) return bNow;
-	GMCPaused = bNow; FMCSoundEngine::Get().SetPaused(bNow);
-	if (bNow) { bFrozeServer = !GMC264TickRateManager.bFrozen; Send(true, bFrozeServer); }
-	else { Send(false, bFrozeServer); bFrozeServer = false; }
-	return bNow;
+	 if (bPause == GMCPaused) return bPause;
+	GMCPaused = bPause; FMCSoundEngine::Get().SetPaused(bPause); UE_LOG(LogMCUnreal, Log, TEXT("PAUSE %s"), bPause ? TEXT("on") : TEXT("off")); return bPause;
 }
 
 float GMCTickPartial = 0.0f;
@@ -750,6 +692,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 	MCPauseIfInactive();
 	MCRebuildKeyBindings();
 	}
+	if (MCShadow_Wanted()) { static bool bAsked = false; if (!bAsked) { bAsked = true; MCShadow_Start(); } MCShadow_Tick(*this, Connection); }
 	if (Connection)
 	{
 		FMCZone Z(TEXT("scheduledPacketProcessing")); Connection->TickConnection();
@@ -757,7 +700,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 	// 20Hz MC game tick: movement sim + position packets + block interaction FSM.
 	if (Connection && Connection->IsInPlay())
 	{
-		const bool bPaused = MCUpdatePause(true); MCServerSleep::Frame([this] { Connection->SendPausePing(); });
+		const bool bPaused = MCUpdatePause(true);
 		if (bPaused)
 		{
 			MenuSoundAccum = FMath::Min(MenuSoundAccum + DeltaSeconds, 0.2);
@@ -769,11 +712,11 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		{
 			McTickAccum -= 0.05; FMCZone Zt(TEXT("tick"));
 			{ FMCZone Z(TEXT("level")); TickMcGame(); }
-			// With its own clock in the HUD widget hurtTime went down in the middle between two partial ticks: hurtTime - partialTicks jumped back and forth 20 times a second, and the picture shook instead of tilting.
+
 			if (GMCBootState == EMCBootState::Playing) { FMCZone Z(TEXT("gui")); GMCHud.bPaused = false; GMCHud.Tick(*Connection, GetWorld()->GetSubsystem<UMCWorldManager>()); }
 			{ FMCZone Z(TEXT("sound")); MCSoundManager::Tick(Connection, true); }
 			MCEntityTrails::OwnTick(*Connection);
-			if (GMC264TickRateManager.RunsNormally())
+			if (GMCPace.RunsNormally())
 			{
 				{ FMCZone Z(TEXT("animateTick")); MCAmbientParticles::Tick(*Connection, GetWorld()->GetSubsystem<UMCWorldManager>()); }
 				{ FMCZone Z(TEXT("particles")); MCParticles::Tick(GetWorld(), Connection); }
@@ -784,18 +727,18 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		FMCZone Zf(TEXT("frame"));
 		{ FMCZone Z(TEXT("update")); UpdateMcView(); }
 		const float PtLive = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0);
-		const float Pt = GMC264TickRateManager.RunsNormally() ? PtLive : 1.0f; FMCEnvironment::Get().PartialTick = Pt;
+		const float Pt = GMCPace.RunsNormally() ? PtLive : 1.0f; FMCEnvironment::Get().PartialTick = Pt;
 		if (const UMCWorldManager* Hw = GetWorld()->GetSubsystem<UMCWorldManager>()) { FMCZone Z(TEXT("hidden")); MCHidden::Frame(*Connection, *Hw, MCView_CullFrustum(this).Eye); }
 		{ FMCZone Z(TEXT("entities")); for (auto& E : EntityActors) if (E.Value && !MCEnter_Empty()) { MCGpuModels::Who((uint64)(uint32)E.Key + 1); const FMCEntityRecord* Fz = Connection->EntityStore.Find(E.Key); E.Value->DrawFrame(Fz && Connection->EntityStore.IsEntityFrozen(*Fz) ? 1.0f : PtLive); }
 		MCGpuModels::Who(0); MCOutline_Frame(this); }
-		{ FMCZone Z(TEXT("blockEntities")); AMCChunkActor::DrawAllSpecials(GetWorld(), Pt); }
+		{ FMCZone Z(TEXT("blockEntities")); AMCChunkActor::DrawAllSpecials(GetWorld(), Pt); MCModShapes::DrawBlocks(GetWorld()); }
 		FMCZone Zp(TEXT("extract"));
 		{ FMCZone Z(TEXT("MCBlockFxDraw")); MCBlockFx::Draw(GetWorld(), Pt); } { FMCZone Z(TEXT("MCChunkBorders_Draw")); MCChunkBorders_Draw(GetWorld()); } { FMCZone Z(TEXT("MCDebugOverlays_Draw")); MCDebugOverlays_Draw(GetWorld()); } { FMCZone Z(TEXT("MCParticlesDraw")); MCParticles::Draw(GetWorld(), Pt); } { FMCZone Z(TEXT("MCBorderWall_Update")); MCBorderWall_Update(GetWorld(), Pt); }
 		MCPlain_Tick(GetWorld()); { FMCZone Z(TEXT("glint")); MCItemModels::TickGlint(); } MCGpuModels::Submit(GetWorld()); // mobs, items, particles: all handed over
 	}
 	else // the menu has music too
 	{
-		MCUpdatePause(false); MCServerSleep::Frame([] {});
+		MCUpdatePause(false);
 		MenuSoundAccum = FMath::Min(MenuSoundAccum + DeltaSeconds, 0.2);
 		for (; MenuSoundAccum >= 0.05; MenuSoundAccum -= 0.05) MCSoundManager::Tick(Connection, false);
 	}
@@ -872,7 +815,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		if (bWasInPlay && !bNowInPlay && GMCBootState == EMCBootState::Playing && !GMCGameScreens.bDisconnected)
 		{
 			GMCGameScreens.bDisconnected = true;
-			GMCGameScreens.Disconnect.Title = MCPlainText(MCLang(TEXT("disconnect.lost"))); // DS:23 title component
+			GMCGameScreens.Disconnect.Title = MCPlainText(MCLang(TEXT("disconnect.lost")));
 			GMCGameScreens.Disconnect.bBackToServerList = !(GMCServerPacks.ServerKey == MCOwnWorldKey());
 			GMCGameScreens.Disconnect.BackKey = GMCGameScreens.Disconnect.bBackToServerList ? TEXT("gui.toMenu") : TEXT("gui.toTitle");
 			if (!GMCGameScreens.Disconnect.bBackToServerList) MCOwnCrash_Watch(GMCGameScreens.Disconnect, true); // its server may have crashed
@@ -903,7 +846,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		// unhandled keys (F3, E...) fall through to the BindKey handlers below.
 		static bool bLastEditing = false;
 		// The pages of the title take it as well: without it a real key never reached them, only the ones of the tests. Not while a button is down: every press gives the focus to the
-		// viewport, and taking it away again lets the engine release the button in the middle of a drag (UGameViewportClient::LostFocus).
+		// viewport, and taking it away again lets the engine release the button in the middle of a drag
 		const bool bLeafKeys = bEditing || MCMenu_WantsKeys();
 		// In the chat only the left button drags anything. Whoever runs with a mouse button held (the user sprints with button 5) and opens the chat must be able to type at once.
 		const bool bButtonDown = bEditing ? FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::LeftMouseButton) : FSlateApplication::Get().GetPressedMouseButtons().Num() > 0;
@@ -922,11 +865,11 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 			}
 		}
 
-		// Joining timeout: no JoinGame within 20s -> back to the menu with a status line.
+		// Joining timeout
 		static double JoiningSince = -1.0;
 		if (GMCBootState == EMCBootState::Joining)
 		{
-			if (JoiningSince < 0.0 || GMCMenuCodeOfConductOpen || GMCServerPacks.Packs.ContainsByPredicate([](const FMCGMCServerPack& K) { return K.bDownloading; }) || (GMCGameScreens.Kind != FMCGameScreens::EKind::Connect && GMCGameScreens.Kind != FMCGameScreens::EKind::None)) JoiningSince = FPlatformTime::Seconds();
+			if (JoiningSince < 0.0 || MCShadow_Waits() || GMCMenuCodeOfConductOpen || GMCServerPacks.Fetching() || (GMCGameScreens.Kind != FMCGameScreens::EKind::Connect && GMCGameScreens.Kind != FMCGameScreens::EKind::None)) JoiningSince = FPlatformTime::Seconds();
 			else if (FPlatformTime::Seconds() - JoiningSince > 30.0 && !(Connection && Connection->IsInPlay()))
 			{
 				if (Connection) Connection->Disconnect(TEXT("join timed out"));
@@ -999,7 +942,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		if (Now - LastDump > 5.0)
 		{
 			LastDump = Now;
-			WM->DebugDump(); MCCrashNotes::Set(TEXT("place"), FString::Printf(TEXT("%.1f %.1f %.1f in %s"), McX, McY, McZ, *FMCEnvironment::Get().DimensionType())); MCCrashNotes::Set(TEXT("world"), FString::Printf(TEXT("%d chunk actors, %d entities, screen %d"), WM->GetChunkActors().Num(), EntityActors.Num(), (int32)GMCScr.Kind));
+			MCCrashNotes::Set(TEXT("place"), FString::Printf(TEXT("%.1f %.1f %.1f in %s"), McX, McY, McZ, *FMCEnvironment::Get().DimensionType())); MCCrashNotes::Set(TEXT("world"), FString::Printf(TEXT("%d chunk actors, %d entities, screen %d"), WM->GetChunkActors().Num(), EntityActors.Num(), (int32)GMCScr.Kind));
 			if (const APawn* P = GetPawn())
 				UE_LOG(LogMCUnreal, Log, TEXT("Pawn loc=%s rot=%s cam=%s"),
 					*P->GetActorLocation().ToString(), *P->GetActorRotation().ToString(),
@@ -1180,187 +1123,6 @@ void AMCUnrealPlayerController::MCRebuildKeyBindings()
 	}
 }
 
-void AMCUnrealPlayerController::MCInvToggleInventory()
-{
-	if (!Connection || !Connection->IsInPlay()) return;
-	if (McScreenAny()) return;
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative ? GMCScr.Creative.CapturesInput() : GMCScr.Kind != MC_SCR_CLOSED && GMCScr.Book.bOpen && GMCScr.Book.SearchBox.bFocused) return;
-	if (GMCScr.Kind == MC_SCR_ANVIL && GMCScr.AnvilBox.bFocused) return;
-	if (GMCScr.Kind != MC_SCR_CLOSED) MCScreen_Close(true, Connection);
-	else MCScreen_OpenInventory(); // riding a horse sends OPEN_INVENTORY there
-}
-
-void AMCUnrealPlayerController::MCInvCloseKey()
-{
-	if (MCChatTakesInput()) { MCMenu_CloseChat(); return; }
-	if (MCMenu_WantsKeys()) { MCMenu_TestKey(EKeys::Escape); return; } // the menu has it, wherever the keyboard is
-	if (GMCPauseSilent) { GMCPauseSilent = false; return; }
-	if (GMCHud.Book.bOpen) { GMCHud.Book.Close(); return; } if (GMCHud.Sign.bOpen) { GMCHud.Sign.Close(); return; } if (GMCHud.bAdvOpen) { GMCHud.CloseAdvancements(); return; }
-	if (GMCGameScreens.bDisconnected && GMCGameScreens.Disconnect.ReconfigSince >= 0) return;
-	if (MCEnter_Leaving()) return; // the way out only gets quicker
-	if (GMCGameScreens.bDisconnected && GMCGameScreens.Disconnect.bLeaving) return;
-	if (GMCGameScreens.bDisconnected) { GMCGameScreens.bDisconnected = false; GMCBootState = EMCBootState::Menu; if (GMCGameScreens.Disconnect.bBackToServerList) GMCMenuScreen = EMCMenuScreen::ServerList; return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Options)
-	{
-		if (GMCGameScreens.Options.Page == FMCOptionsScreens::EPage::KeyBinds && GMCGameScreens.KeyBinds.SelectedKey >= 0) GMCGameScreens.KeyBinds.KeyPressed(EKeys::Escape);
-		else if (!GMCGameScreens.Options.Back())
-		{
-			GMCGameScreens.Open(FMCGameScreens::EKind::Pause);
-			GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt"));
-			MCApplyMcOptions();
-		}
-		return;
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Pause) { GMCGameScreens.Close(); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::InBed) { GMCGameScreens.InBed.KeyEscape(); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Stats) { GMCGameScreens.Close(); GMCGameScreens.Open(FMCGameScreens::EKind::Pause); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Social) { GMCGameScreens.Social.Escape(); return; } // SIS.onClose -> setScreen(backgroundScreen) (SIS:240-242)
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::EnvAttributes) { GMCGameScreens.Key(EKeys::Escape, false, false); return; } // closes to the screen it was opened over (DEAOSS:59-61)
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::DebugOptions) { GMCGameScreens.Close(); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::WorldOptions) { GMCGameScreens.Key(EKeys::Escape, false, false); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::BlockForm) { if (!GMCGameScreens.Form->Escape()) GMCGameScreens.Close(); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Dialog)
-	{ GMCGameScreens.Dialog.Key(41, false, false); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Waiting) { GMCGameScreens.Waiting.Key(41); return; } // WFR escape only when active (WFR:66-74)
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Win) { GMCGameScreens.FinishWin(); return; } // no shouldCloseOnEsc override -> default true (WS:122-124 onClose -> respawn)
-	if (GMCScr.Kind != MC_SCR_CLOSED && MCScreen_BookEscape()) return; // the recipe book takes this Escape
-	if (Connection && GMCScr.Kind != MC_SCR_CLOSED) { MCScreen_Close(true, Connection); return; }
-	if (GMCDeathOpen) return;
-	const bool bMcCanPause = GMCServerPacks.ServerKey == MCOwnWorldKey() && !GMCLanShare.bIsOpen;
-	if (GMCBootState == EMCBootState::Playing)
-	{
-		GMCPauseSilent = bMcCanPause && McKeyDown(MCDModifierKey(), TEXT("f3"));
-		if (!GMCPauseSilent) GMCGameScreens.Open(FMCGameScreens::EKind::Pause);
-	}
-	MCPauseCancelUsingItem(Connection);
-}
-
-static void MCCreativeSendRuns(AMCUnrealPlayerController* Self, UMCConnection* Conn)
-{
-	MCCreative_Run(GMCScr.Creative,
-		[Conn](int32 Slot, const FMCHudState::FSlot& St) { Conn->SendSetCreativeModeSlot((int16)Slot, St); },
-		[Self, Conn](const FMCHudState::FSlot& St) { if (St.ItemId >= 0 && St.Count > 0 && Self->MCCanDropItems()) { Conn->SendSetCreativeModeSlot(-1, St); Self->MCIncrementDropSpam(); } });
-}
-
-void AMCUnrealPlayerController::MCInvRouteClick(int32 ButtonNum, int32 Input)
-{
-	MCContainerMouse();
-	const bool bJoinScreen = GMCBootState == EMCBootState::Joining && (GMCMenuCodeOfConductOpen || (GMCGameScreens.Kind != FMCGameScreens::EKind::None && GMCGameScreens.Kind != FMCGameScreens::EKind::Connect)); // drawn by the menu widget too
-	if (GMCBootState == EMCBootState::Menu || GMCBootState == EMCBootState::ServerStarting || bJoinScreen)
-	{
-		if (MenuWidget)
-		{
-			FVector2D MousePos;
-			if (TestMouse.X >= 0) MenuWidget->HandleMenuClick((int32)TestMouse.X, (int32)TestMouse.Y, ButtonNum); // mc.test.click
-			else if (MCGui_MousePx(MousePos))
-			{
-				int32 GuiX = 0, GuiY = 0;
-				MenuWidget->WinToGui(MousePos.X, MousePos.Y, GuiX, GuiY);
-				MenuWidget->HandleMenuClick(GuiX, GuiY, ButtonNum);
-			}
-		}
-		return;
-	}
-	if (MCChatTakesInput()) { if (ButtonNum == 0) GMCHud.Chat.Click(IsInputKeyDown(EKeys::LeftShift)); return; }
-	if (GMCHud.Book.bOpen)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (ButtonNum == 0 && MCMcGuiMouse(MX, MY, GW, GH))
-		{
-			GMCHud.Book.Click(GW, GH, MX, MY, GMCScr.bShift);
-		}
-		return;
-	}
-	if (GMCHud.Sign.bOpen)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (ButtonNum == 0 && MCMcGuiMouse(MX, MY, GW, GH))
-			GMCHud.Sign.Press(GW, GH, MX, MY);
-		return;
-	}
-	if (GMCHud.bAdvOpen)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (ButtonNum == 0 && MCMcGuiMouse(MX, MY, GW, GH))
-		{
-			const int32 Tab = GMCHud.AdvScreen.HitTab(GW, GH, (int32)MX, (int32)MY);
-			if (Tab >= 0) GMCHud.SelectTab(Tab);
-		}
-		return;
-	}
-	if (GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCGameScreens.bDisconnected)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (MCMcGuiMouse(MX, MY, GW, GH) && (GMCGameScreens.Kind == FMCGameScreens::EKind::Options || ButtonNum == 0))
-			GMCGameScreens.Click(MX, MY, ButtonNum, GMCScr.bShift);
-		return;
-	}
-	if (GMCDeathOpen)
-	{
-		if (DeathWidget)
-		{
-			double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-			if (ButtonNum == 0 && MCMcGuiMouse(MX, MY, GW, GH)) DeathWidget->HandleDeathClick(FMath::FloorToInt32(MX), FMath::FloorToInt32(MY)); // the same gui mouse as every other screen
-		}
-		return;
-	}
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative && Connection)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (!MCMcGuiMouse(MX, MY, GW, GH)) return;
-		const bool bMiddle = McInvPressedButton == 2;
-		const int32 ClickBtn = bMiddle ? 0 : ButtonNum; // Click takes 0 left / 1 right; bCtrl carries the clone role (MCCreativeScreen.cpp:433)
-		const double NowMs = FPlatformTime::Seconds() * 1000.0;
-		const bool bDouble = McInvLastClickButton == McInvPressedButton && NowMs - McInvLastClickMs < 250.0;
-		McInvLastClickMs = NowMs; McInvLastClickButton = McInvPressedButton;
-		GMCScr.Creative.Click((int32)MX, (int32)MY, ClickBtn, GMCScr.bShift, bMiddle, bDouble, GW, GH);
-		MCCreativeSendRuns(this, Connection);
-		return;
-	}
-	if (!Connection || GMCScr.Kind == MC_SCR_CLOSED) return;
-	int32 Slot = MCScreen_HitTestSlot();
-	if (Slot <= -1100) { MCScreen_Click(Slot, McInvPressedButton == 2 ? 0 : ButtonNum, GMCScr.bShift ? 1 : 0, Connection); return; }
-	(void)Input;
-	const bool bOutside = (Slot == -1000);
-	const int32 SlotId = bOutside ? -999 : Slot; // ACS:353-355 hasClickedOutside -> slotIndex -999
-	const int32 ClickBtn = McInvPressedButton;
-	const double NowMs = FPlatformTime::Seconds() * 1000.0;
-	const bool bDouble = McInvLastClickButton == McInvPressedButton && NowMs - McInvLastClickMs < 250.0;
-	McInvLastClickMs = NowMs; McInvLastClickButton = McInvPressedButton;
-	const int32 HoverWidget = (Slot >= 0) ? Slot : -1; // lastClickSlotWidget: null for bg/outside
-	GMCScr.bDoubleClicked = GMCScr.LastClickSlot == HoverWidget && bDouble; // ACS:342 doubleclick = lastClickSlotWidget == slotWidget
-	GMCScr.LastClickSlot = HoverWidget;
-	GMCScr.bSkipNextRelease = false; // ACS:344
-	const bool bPickBtn = MCBoundKey(TEXT("key.pickItem")) == (ClickBtn == 0 ? EKeys::LeftMouseButton : ClickBtn == 1 ? EKeys::RightMouseButton : EKeys::MiddleMouseButton); // keyPickItem.matchesMouse, also when rebound
-	if (ClickBtn == 2 && !(bPickBtn && Connection->IsInstabuild())) return; // survival middle click = no-op (ACS:345-346: checkHotbarSwap matches no key)
-	if (!bOutside && Slot < 0) return;
-	const bool bCloning = bPickBtn && Connection->IsInstabuild(); // ACS:340 keyPickItem.matchesMouse && hasInfiniteMaterials
-	if (GMCScr.bQuickCrafting) return; // ACS:349-351: a spread drag is in progress, the press is ignored
-	if (GMCScr.Carried.Count <= 0)
-	{
-		const int32 In = bCloning ? 3 : (bOutside ? 4 : (GMCScr.bShift ? 1 : 0));
-		MCScreen_Click(SlotId, ClickBtn, In, Connection);
-		GMCScr.bSkipNextRelease = true; // ACS:386: the release must not act on the picked-up stack
-	}
-	else
-		MCScreen_QuickCraftSetup(ClickBtn == 0, ClickBtn == 1, bCloning, ClickBtn);
-}
-
-// The left button went down: where, for the drags and scroll bars that follow by themselves, and the container screens see the mouse where it is now, not where the last frame drew it.
-void AMCUnrealPlayerController::MCPressed()
-{
-	double MX = 0, MY = 0; int32 GW = 0, GH = 0; if (MCMcGuiMouse(MX, MY, GW, GH)) FMCBoxInput::Pressed(MX, MY);
-}
-
-static uint32 GMCClicksSeen = 0; // left presses that came through the engine
-void AMCUnrealPlayerController::MCInvClickPrimary()
-{
-	++GMCClicksSeen;
-	McInvPressedButton = 0;
-	MCPressed();
-	MCInvRouteClick(0, GMCScr.bShift ? 1 : 0);
-}
-
 // The mouse over an open screen after the window was away: reported by the user on 2026-12-26, no button of the pause menu took a click any more. When the window comes back the viewport is put into the state it has after
 // opening a screen. And a press that Windows saw inside the window but that never got here is carried out all the same, with a line in the log that says what the engine thought.
 void AMCUnrealPlayerController::MCMouseWatch(bool bFree)
@@ -1430,128 +1192,6 @@ void AMCUnrealPlayerController::MCMouseWatch(bool bFree)
 #endif
 }
 
-void AMCUnrealPlayerController::MCInvClickSecondary()
-{
-	McInvPressedButton = 1;
-	MCInvRouteClick(1, GMCScr.bShift ? 1 : 0);
-}
-
-void AMCUnrealPlayerController::MCInvClickSwap()
-{
-	McInvPressedButton = 2;
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Options || GMCMenuOptionsOpen) { MCInvRouteClick(2, 0); return; }
-	if (!Connection) return;
-	if (GMCScr.Kind == MC_SCR_CLOSED) return; // gui == null branch handled by the two key bindings
-	MCInvRouteClick(GMCHudState.SelectedSlot, 2); // changes places with the item in the hand
-}
-
-void AMCUnrealPlayerController::MCPickItemKey()
-{
-	if (!Connection) return;
-	if (GMCChatOpen || McScreenAny()) return;
-	if (GMCScr.Kind != MC_SCR_CLOSED) return;
-	if (GMCHand.bUsing) return;
-	MCPickBlockOrEntity(this);
-}
-
-void AMCUnrealPlayerController::MCSpectatorHotbarKey()
-{
-	if (!Connection || !Connection->IsInPlay()) return;
-	if (!GMCPlayer.bSpectator || GMCScr.Kind != MC_SCR_CLOSED || GMCChatOpen || McScreenAny()) return;
-	MCSpectatorGui_Action(*Connection);
-}
-
-void AMCUnrealPlayerController::MCInvShiftPressed() { GMCScr.bShift = true; }
-void AMCUnrealPlayerController::MCInvShiftReleased() { GMCScr.bShift = false; }
-
-bool AMCUnrealPlayerController::McScreenAny() const
-{
-	return GMCHud.Book.bOpen || GMCHud.Sign.bOpen || GMCHud.bAdvOpen || GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCGameScreens.bDisconnected || GMCPauseSilent;
-}
-
-void AMCUnrealPlayerController::MCAdvToggleKey()
-{
-	if (GMCBootState != EMCBootState::Playing || GMCScr.Kind != MC_SCR_CLOSED) return;
-	if (GMCHud.bAdvOpen)
-	{
-		GMCHud.CloseAdvancements();
-		return;
-	}
-	if (GMCHud.Book.bOpen || GMCHud.Sign.bOpen || GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCPauseSilent) return;
-	GMCHud.OpenAdvancements();
-}
-
-void AMCUnrealPlayerController::MCContainerMouse()
-{
-	double MX = 0, MY = 0; int32 GW = 0, GH = 0; if (TestMouse.X >= 0 || !MCMcGuiMouse(MX, MY, GW, GH)) return;
-	GMCHud.MouseX = MX; GMCHud.MouseY = MY; if (GMCScr.Kind == MC_SCR_CLOSED || GMCScr.bCursorGuiOverride) return; // the chat asks the HUD's mouse
-	GMCScr.CursorGuiX = (float)MX; GMCScr.CursorGuiY = (float)MY;
-}
-void AMCUnrealPlayerController::MCInvMouseReleased()
-{
-	MCContainerMouse();
-	if (GMCGameModeSwitcher.bOpen && Connection && McKeyDown(MCDModifierKey(), TEXT("f3")))
-	{
-		GMCGameModeSwitcher.Take(Connection, Connection->JoinGameGameType);
-		return;
-	}
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative && Connection)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (MCMcGuiMouse(MX, MY, GW, GH))
-		{
-			GMCScr.Creative.Release((int32)MX, (int32)MY, McInvPressedButton, GMCScr.bShift, McInvPressedButton == 2, GW, GH);
-			MCCreativeSendRuns(this, Connection);
-		}
-		return;
-	}
-	if (GMCScr.Kind != MC_SCR_CLOSED && !(GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative) && Connection)
-	{
-		const int32 Hit = MCScreen_HitTestSlot();
-		const bool bOutside = (Hit == -1000);
-		const int32 SlotId = bOutside ? -999 : (Hit >= 0 ? Hit : -1); // ACS:452-459: -999 outside / slot index / -1 no slot
-		const int32 ClickBtn = McInvPressedButton; // getContainerClickButton (ACS:325-331)
-		if (MCScreen_HandleDoublePress(Hit >= 0 ? Hit : -1, GMCScr.bDoubleClicked, GMCScr.bShift, ClickBtn, Connection))
-		{
-			GMCScr.bDoubleClicked = false; // ACS:462 doubleclick = false
-			GMCScr.bQuickCrafting = false; // ACS:463 setQuickCrafting(false)
-			return;
-		}
-		if (GMCScr.bQuickCrafting && GMCScr.QuickCraftingButton != ClickBtn)
-		{
-			// ACS:467-471: released a different button mid-drag -> cancel the spread, consume the release.
-			GMCScr.bQuickCrafting = false;
-			GMCScr.QuickCraftSlots.Reset();
-			GMCScr.bSkipNextRelease = true;
-			return;
-		}
-		if (GMCScr.bSkipNextRelease) { GMCScr.bSkipNextRelease = false; return; } // ACS:474-477: consumed
-		if (GMCScr.bQuickCrafting && GMCScr.QuickCraftSlots.Num() > 0)
-			MCScreen_QuickCraftToSlots(Connection); // ACS:479-480: QUICK_CRAFT header/add/end packets
-		else if (GMCScr.Carried.Count > 0)
-		{
-			const bool bCloning = MCBoundKey(TEXT("key.pickItem")) == (ClickBtn == 0 ? EKeys::LeftMouseButton : ClickBtn == 1 ? EKeys::RightMouseButton : EKeys::MiddleMouseButton);
-			const int32 In = bCloning ? 3 : ((!bOutside && GMCScr.bShift) ? 1 : 0);
-			MCScreen_Click(SlotId, ClickBtn, In, Connection);
-		}
-		GMCScr.bQuickCrafting = false; // ACS:485 setQuickCrafting(false)
-		return;
-	}
-	if (McInvPressedButton != 0) return;
-	if (GMCHud.bAdvOpen) GMCHud.AdvScreen.bScrolling = false; // AS:182-183
-	GMCGameScreens.Release();
-}
-
-void AMCUnrealPlayerController::TickMcScrQuickCraftDrag()
-{
-	if (GMCScr.Kind == MC_SCR_CLOSED || !Connection) return;
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative) return; // creative screen has its own drag
-	if (!GMCScr.bQuickCrafting) return;
-	if (!IsInputKeyDown(EKeys::LeftMouseButton) && !IsInputKeyDown(EKeys::RightMouseButton) && !IsInputKeyDown(EKeys::MiddleMouseButton)) return;
-	const int32 Hit = MCScreen_HitTestSlot();
-	if (Hit >= 0) MCScreen_QuickCraftDragAdd(Hit);
-}
-
 // Window px -> gui px, same math as the HUD paint (MCHudWidget.cpp:67-69).
 bool AMCUnrealPlayerController::MCMcGuiMouse(double& X, double& Y, int32& GuiW, int32& GuiH) const
 {
@@ -1563,443 +1203,6 @@ bool AMCUnrealPlayerController::MCMcGuiMouse(double& X, double& Y, int32& GuiW, 
 	if (bTest) { X = bCVar ? CVarInvCursorX.GetValueOnGameThread() : TestMouse.X; Y = bCVar ? CVarInvCursorY.GetValueOnGameThread() : TestMouse.Y; }
 	GuiW = S.GuiW; GuiH = S.GuiH;
 	return true;
-}
-
-namespace
-{
-	struct FMCScrKeyEntry { FKey Key; TCHAR Base; TCHAR Shifted; };
-	const FMCScrKeyEntry GMCScrKeyTable[] = {
-		{ EKeys::A, TEXT('a'), TEXT('A') }, { EKeys::B, TEXT('b'), TEXT('B') }, { EKeys::C, TEXT('c'), TEXT('C') },
-		{ EKeys::D, TEXT('d'), TEXT('D') }, { EKeys::E, TEXT('e'), TEXT('E') }, { EKeys::F, TEXT('f'), TEXT('F') },
-		{ EKeys::G, TEXT('g'), TEXT('G') }, { EKeys::H, TEXT('h'), TEXT('H') }, { EKeys::I, TEXT('i'), TEXT('I') },
-		{ EKeys::J, TEXT('j'), TEXT('J') }, { EKeys::K, TEXT('k'), TEXT('K') }, { EKeys::L, TEXT('l'), TEXT('L') },
-		{ EKeys::M, TEXT('m'), TEXT('M') }, { EKeys::N, TEXT('n'), TEXT('N') }, { EKeys::O, TEXT('o'), TEXT('O') },
-		{ EKeys::P, TEXT('p'), TEXT('P') }, { EKeys::Q, TEXT('q'), TEXT('Q') }, { EKeys::R, TEXT('r'), TEXT('R') },
-		{ EKeys::S, TEXT('s'), TEXT('S') }, { EKeys::T, TEXT('t'), TEXT('T') }, { EKeys::U, TEXT('u'), TEXT('U') },
-		{ EKeys::V, TEXT('v'), TEXT('V') }, { EKeys::W, TEXT('w'), TEXT('W') }, { EKeys::X, TEXT('x'), TEXT('X') },
-		{ EKeys::Y, TEXT('y'), TEXT('Y') }, { EKeys::Z, TEXT('z'), TEXT('Z') },
-		{ EKeys::Zero, TEXT('0'), TEXT(')') }, { EKeys::One, TEXT('1'), TEXT('!') }, { EKeys::Two, TEXT('2'), TEXT('@') },
-		{ EKeys::Three, TEXT('3'), TEXT('#') }, { EKeys::Four, TEXT('4'), TEXT('$') }, { EKeys::Five, TEXT('5'), TEXT('%') },
-		{ EKeys::Six, TEXT('6'), TEXT('^') }, { EKeys::Seven, TEXT('7'), TEXT('&') }, { EKeys::Eight, TEXT('8'), TEXT('*') },
-		{ EKeys::Nine, TEXT('9'), TEXT('(') },
-		{ EKeys::SpaceBar, TEXT(' '), TEXT(' ') },
-		{ EKeys::Slash, TEXT('/'), TEXT('?') }, { EKeys::Period, TEXT('.'), TEXT('>') }, { EKeys::Comma, TEXT(','), TEXT('<') },
-		{ EKeys::Hyphen, TEXT('-'), TEXT('_') }, { EKeys::Equals, TEXT('='), TEXT('+') }, { EKeys::Semicolon, TEXT(';'), TEXT(':') },
-		{ EKeys::Apostrophe, TEXT('\''), TEXT('"') }, { EKeys::Backslash, TEXT('\\'), TEXT('|') },
-		{ EKeys::LeftBracket, TEXT('['), TEXT('{') }, { EKeys::RightBracket, TEXT(']'), TEXT('}') },
-	};
-}
-
-// The FMCEditBox key code of an editing key, -1 for any other key.
-static int32 MCBoxVk(const FKey& Key, bool bCtrl)
-{
-	int32 Vk = -1;
-	if (Key == EKeys::BackSpace) Vk = 8;
-	else if (Key == EKeys::Delete) Vk = 127;
-	else if (Key == EKeys::Home) Vk = 1073741898;
-	else if (Key == EKeys::End) Vk = 1073741901;
-	else if (Key == EKeys::Right) Vk = 1073741903;
-	else if (Key == EKeys::Left) Vk = 1073741904;
-	else if (Key == EKeys::Down) Vk = 1073741905;
-	else if (Key == EKeys::Up) Vk = 1073741906;
-	else if (Key == EKeys::PageUp) Vk = 1073741899;
-	else if (Key == EKeys::PageDown) Vk = 1073741902;
-	else if (Key == EKeys::Enter) Vk = 13;
-	else if (bCtrl && (Key == EKeys::A || Key == EKeys::C || Key == EKeys::V || Key == EKeys::X))
-		Vk = Key == EKeys::A ? 97 : Key == EKeys::C ? 99 : Key == EKeys::V ? 118 : 120; // IWM:66-79 shortcutKeys 'a','c','v','x'
-	return Vk;
-}
-
-bool MCKey_Is(const FKey& Key, const TCHAR* OptionName);
-
-// Key routing to the open book / sign. Book takes GLFW Vk codes (the FMCChat::Key mapping,
-// MCHudChat.cpp:212-215, which FMCEditBox/BookKey speak); sign takes Windows VKs (FMCSignScreen::Key,
-// MCSignScreen.cpp:236-264). Characters follow the chat leaf gate (MCMainMenu.cpp:256-260):
-// Ctrl+key is a shortcut (handled above), Ctrl alone suppresses charTyped.
-void AMCUnrealPlayerController::MCBindAnyKey(FKey Key)
-{
-	if (GMCMenuOptionsOpen) { if (GMCMenuOptions.Page == FMCOptionsScreens::EPage::KeyBinds && GMCMenuKeyBinds.SelectedKey >= 0) GMCMenuKeyBinds.KeyPressed(Key); return; }
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Options && GMCGameScreens.Options.Page == FMCOptionsScreens::EPage::KeyBinds && GMCGameScreens.KeyBinds.SelectedKey >= 0) GMCGameScreens.KeyBinds.KeyPressed(Key);
-}
-
-void AMCUnrealPlayerController::MCScreenKey(FKey Key)
-{
-	if (McDebugKeyFrame == GFrameCounter) return;
-	if (GMCMenuOptionsOpen)
-	{
-		if (GMCMenuOptions.Page == FMCOptionsScreens::EPage::KeyBinds && GMCMenuKeyBinds.SelectedKey >= 0) GMCMenuKeyBinds.KeyPressed(Key);
-		return;
-	}
-	if (GMCBootState != EMCBootState::Playing && !(GMCBootState == EMCBootState::Joining && GMCGameScreens.Kind != FMCGameScreens::EKind::None && GMCGameScreens.Kind != FMCGameScreens::EKind::Connect && !MCMenu_WantsKeys())) return; // the configuration phase has dialogs and the resource pack question
-	const bool bShift = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
-	const bool bCtrl = (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl)) && !(IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt));
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Options && GMCGameScreens.Options.Page == FMCOptionsScreens::EPage::KeyBinds
-		&& GMCGameScreens.KeyBinds.SelectedKey >= 0) { GMCGameScreens.KeyBinds.KeyPressed(Key); return; }
-	if (GMCDeathOpen)
-	{
-		if (DeathWidget) DeathWidget->HandleDeathKey(Key, bShift);
-		return;
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Pause)
-	{
-		FMCPauseScreen& PauseScr = GMCGameScreens.Pause;
-		PauseScr.bKeyboardNav = true; // the last input type becomes keyboard (AW:223-230 isHighlighted)
-		if (Key == EKeys::Tab) PauseScr.Nav.Tab(!bShift);
-		else if (Key == EKeys::Right) PauseScr.Nav.Arrow(3);
-		else if (Key == EKeys::Left) PauseScr.Nav.Arrow(2);
-		else if (Key == EKeys::Down) PauseScr.Nav.Arrow(1);
-		else if (Key == EKeys::Up) PauseScr.Nav.Arrow(0);
-		else if (Key == EKeys::Enter || Key == EKeys::SpaceBar)
-		{
-			const int32 PIdx = PauseScr.Nav.PressSelection();
-			if (PIdx >= 0)
-			{
-				MCSoundManager::PlayUi(); // playDownSound(UI_BUTTON_CLICK) + onPress (AB:64-67)
-				const FMCFocusItem PItem = PauseScr.Nav.Items[PIdx];
-				// Routed through the very click dispatch the mouse uses (FMCGameScreens::Click, MCGameScreens.cpp:496-514):
-				// the focused button's centre lies inside its own rectangle and outside every other (the grid columns do not
-				// overlap), so the same onPress runs — including the custom-options button's showDialog (PS:197).
-				GMCGameScreens.Click((double)PItem.X + PItem.W / 2.0, (double)PItem.Y + PItem.H / 2.0, 0);
-				PauseScr.bKeyboardNav = true; // the input was the keyboard, not a mouse click (AW:223-230); Click cleared it
-			}
-		}
-		return;
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::InBed)
-	{
-		if (Key == EKeys::Enter) { GMCGameScreens.Key(Key, bShift, bCtrl); return; }
-		if (Key == EKeys::BackSpace || Key == EKeys::Delete || Key == EKeys::Home || Key == EKeys::End
-			|| Key == EKeys::Left || Key == EKeys::Right || Key == EKeys::Up || Key == EKeys::Down
-			|| Key == EKeys::PageUp || Key == EKeys::PageDown)
-		{ FString Out; GMCHud.Chat.Key(Key, bShift, bCtrl, Out); return; } // EditBox keys via FMCChat::Key (MCHudChat.cpp)
-		if (bCtrl) return; // Ctrl+char is a shortcut, not text (IWM:66-79)
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCHud.Chat.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-		return;
-	}
-	if (Key == EKeys::P && GMCGameScreens.Kind == FMCGameScreens::EKind::None && !GMCChatOpen && GMCScr.Kind == MC_SCR_CLOSED
-		&& !GMCHud.Book.bOpen && !GMCHud.Sign.bOpen && !GMCHud.bAdvOpen && !GMCPauseSilent)
-	{
-		if (McKeyDown(MCDModifierKey(), TEXT("f3")) && MCKey_Is(EKeys::P, TEXT("key.debug.focusPause"))) return;
-		if (!Connection) GMCHud.Chat.Add(MCPlainText(MCLang(TEXT("multiplayer.other_players.not_available"))), FMCChat::System);
-		else GMCGameScreens.OpenSocial();
-		return;
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Social)
-	{
-		int32 Svk = -1;
-		if (Key == EKeys::Tab) Svk = 9;
-		else if (Key == EKeys::P) Svk = 80;                                       // GLFW KEY_P = 80 (InputConstants)
-		else if (bCtrl)
-		{
-			static const FKey MCMCSocialDigits[] = { EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
-			for (int32 d = 0; d < 10; ++d) if (Key == MCMCSocialDigits[d]) { Svk = 48 + d; break; } // Ctrl+0..9 (GLFW '0'..'9' = 48..57)
-		}
-		else Svk = MCBoxVk(Key, bCtrl);                                           // the search box edit keys
-		if (Svk >= 0 && GMCGameScreens.Social.Key(Svk, bShift, bCtrl)) return;
-		if (bCtrl) return;
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCGameScreens.Social.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::WorldOptions || GMCGameScreens.Kind == FMCGameScreens::EKind::DebugOptions || GMCGameScreens.Kind == FMCGameScreens::EKind::EnvAttributes || GMCGameScreens.Kind == FMCGameScreens::EKind::Friends
-		|| GMCGameScreens.Kind == FMCGameScreens::EKind::Restrictions || GMCGameScreens.Kind == FMCGameScreens::EKind::ConfirmLink || GMCGameScreens.Kind == FMCGameScreens::EKind::ConfirmCommand
-		|| GMCGameScreens.Kind == FMCGameScreens::EKind::GameRules || GMCGameScreens.Kind == FMCGameScreens::EKind::GameRulesDiscard)
-	{
-		const FMCGameScreens::EKind Was = GMCGameScreens.Kind;
-		if (GMCGameScreens.Key(Key, bShift, bCtrl) && (Key != EKeys::SpaceBar || GMCGameScreens.Kind != Was)) return;
-		if (bCtrl) return;
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCGameScreens.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-	}
-	// The options pages (focus with Tab and the arrows, the search boxes of the language and pack pages) and the test block screens.
-	if ((GMCGameScreens.Kind == FMCGameScreens::EKind::Options && GMCGameScreens.Options.Page != FMCOptionsScreens::EPage::KeyBinds) || GMCGameScreens.Kind == FMCGameScreens::EKind::BlockForm)
-	{
-		if (Key == EKeys::Escape && GMCGameScreens.Kind != FMCGameScreens::EKind::Options) return; // the Escape action closes it; closed here, that action opened the pause menu as well
-		const FMCGameScreens::EKind Was = GMCGameScreens.Kind; const bool bUsed = GMCGameScreens.Key(Key, bShift, bCtrl); if ((bUsed && Key != EKeys::SpaceBar) || bCtrl || GMCGameScreens.Kind != Was) return;
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable) if (Key == E.Key) { GMCGameScreens.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; } // only a focused box takes it
-		return;
-	}
-
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Dialog)
-	{
-		int32 Dvk = -1;
-		if (Key == EKeys::Tab) Dvk = 9;
-		else if (Key == EKeys::Enter) Dvk = 40;                                   // RETURN is a selection key in the dialog (MCDialogInput.cpp:208), not the edit box 13
-		else if (Key == EKeys::SpaceBar) Dvk = 44;
-		else Dvk = MCBoxVk(Key, bCtrl);
-		if (Dvk >= 0) GMCGameScreens.Dialog.Key(Dvk, bShift, bCtrl);
-		if (bCtrl) return;
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCGameScreens.Dialog.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Win && GMCGameScreens.bWinOpen)
-	{
-		int32 Wk = -1;
-		if (Key == EKeys::Up) Wk = 82;
-		else if (Key == EKeys::SpaceBar) Wk = 32;                                 // space -> speedupActive (WS:97-98)
-		else if (Key == EKeys::LeftControl) Wk = 1073742048;                      // LCONTROL (WS:95-96)
-		else if (Key == EKeys::RightControl) Wk = 1073742052;                     // RCONTROL
-		if (Wk >= 0) { GMCGameScreens.Win.Key(Wk, true); return; }
-	}
-	if (GMCGameScreens.Kind == FMCGameScreens::EKind::Stats)
-	{
-		FMCStatsScreen& St = GMCGameScreens.Stats;
-		auto MCStatsTabActive = [&St](int32 StI) { return StI == 0 || (!St.bLoading && (StI == 1 ? St.ItemRows.Num() : St.MobRows.Num()) > 0); };
-		static const FKey MCStatsDigits[] = { EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
-		int32 StTarget = -1;
-		if (bCtrl)
-		{
-			for (int32 StD = 0; StD < 10; ++StD) if (Key == MCStatsDigits[StD]) { StTarget = ((StD - 1) % 10 + 10) % 10; break; }
-			if (StTarget >= 0) StTarget = FMath::Clamp(StTarget, 0, 2);
-		}
-		if (bCtrl && Key == EKeys::Tab)
-		{
-			const int32 StStep = bShift ? -1 : 1;
-			int32 StIdx = ((St.Tab + StStep + 3) % 3 + 3) % 3;
-			while (StIdx != St.Tab && !MCStatsTabActive(StIdx)) StIdx = ((StIdx + StStep + 3) % 3 + 3) % 3;
-			if (MCStatsTabActive(StIdx)) StTarget = StIdx;
-		}
-		if (StTarget >= 0 && StTarget != St.Tab) { St.Tab = StTarget; MCSoundManager::PlayUi(); }
-		return;
-	}
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (!MCMcGuiMouse(MX, MY, GW, GH)) return;
-		const int32 GX = (int32)MX, GY = (int32)MY;
-		using FCr = FMCCreativeScreen; int32 EK = Key == EKeys::Up ? FCr::EK_UP : Key == EKeys::Down ? FCr::EK_DOWN : -1; static const TPair<const TCHAR*, int32> CrKeys[] = { { TEXT("key.chat"), FCr::EK_CHAT }, { TEXT("key.swapOffhand"), FCr::EK_OFFHAND }, { TEXT("key.pickItem"), FCr::EK_PICK }, { TEXT("key.drop"), FCr::EK_DROP } };
-		for (const auto& K : CrKeys) if (EK < 0 && Key == MCBoundKey(K.Key)) EK = K.Value; for (int32 I = 0; I < 9 && EK < 0; ++I) if (Key == MCBoundKey(*FString::Printf(TEXT("key.hotbar.%d"), I + 1))) EK = FCr::EK_DIGIT_1 + I;
-		if (EK >= 0) GMCScr.Creative.Key(EK, bCtrl, GX, GY, GW, GH);
-		if (Connection) MCCreativeSendRuns(this, Connection); // runs queued THROW / hotbar-swap calls; empty otherwise
-		FMCCreativeScreen& Cr = GMCScr.Creative;
-		if (!Cr.CapturesInput()) return;
-		if (const int32 BoxVk = MCBoxVk(Key, bCtrl); BoxVk >= 0 && BoxVk != 13)
-		{
-			FString Clip; if (BoxVk == 118) FPlatformApplicationMisc::ClipboardPaste(Clip);
-			const FString Had = Cr.Search.Value, HadClip = Clip;
-			Cr.Search.Key(BoxVk, bShift, bCtrl, Clip);
-			if (BoxVk != 118 && Clip != HadClip) FPlatformApplicationMisc::ClipboardCopy(*Clip);
-			if (Cr.Search.Value != Had) Cr.ScrollOffs = 0.0f;
-			return;
-		}
-		if (bCtrl) return; // Ctrl+char is a shortcut, not text (IWM:66-79)
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCScr.Creative.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-		return;
-	}
-	if (GMCScr.Kind != MC_SCR_CLOSED && Connection) // a container page
-	{
-		const FMCScrKeyEntry* Typed = nullptr; for (const FMCScrKeyEntry& E : GMCScrKeyTable) if (Key == E.Key) { Typed = &E; break; }
-		if (MCScreen_Key(Key, MCBoxVk(Key, bCtrl), Typed ? MCIme_TypedChar(Typed->Base, Typed->Shifted, bShift) : 0, bShift, bCtrl, WasInputKeyJustPressed(Key))) return;
-	}
-	int32 Vk = -1;
-	if (GMCHud.Book.bOpen)
-	{
-		Vk = MCBoxVk(Key, bCtrl);
-		if (Vk >= 0) { GMCHud.Book.Key(Vk, bShift, bCtrl); return; }
-		if (bCtrl) return; // Ctrl+char is a shortcut, not text (IWM:66-79)
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCHud.Book.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-		return;
-	}
-	if (GMCHud.Sign.bOpen)
-	{
-		if (Key == EKeys::BackSpace) Vk = 8;
-		else if (Key == EKeys::Delete) Vk = 46;
-		else if (Key == EKeys::Home) Vk = 33;
-		else if (Key == EKeys::End) Vk = 35;
-		else if (Key == EKeys::Right) Vk = 39;
-		else if (Key == EKeys::Left) Vk = 37;
-		else if (Key == EKeys::Enter) Vk = 13;
-		else if (Key == EKeys::Tab) Vk = 9;
-		else if (Key == EKeys::Up) Vk = 1073741906;      // to the line above
-		else if (Key == EKeys::Down) Vk = 1073741905;
-		else if (Key == EKeys::PageUp) Vk = 1073741899;
-		else if (Key == EKeys::PageDown) Vk = 1073741902;
-		else if (bCtrl && (Key == EKeys::A || Key == EKeys::C || Key == EKeys::V || Key == EKeys::X))
-			Vk = Key == EKeys::A ? 65 : Key == EKeys::C ? 67 : Key == EKeys::V ? 86 : 88; // VK_A/C/V/X (MCSignScreen.cpp:253-264)
-		if (Vk >= 0) { GMCHud.Sign.Type(Vk, bShift, bCtrl); return; }
-		if (bCtrl) return;
-		for (const FMCScrKeyEntry& E : GMCScrKeyTable)
-			if (Key == E.Key) { GMCHud.Sign.Char(MCIme_TypedChar(E.Base, E.Shifted, bShift)); return; }
-	}
-}
-
-void AMCUnrealPlayerController::McTestSlotKey(int32 N)
-{
-	if (N == 9) MCHotbarNext(); else if (N == 10) MCHotbarPrev(); else if (N == 11) { MCInvClickSwap(); MCPickItemKey(); MCSpectatorHotbarKey(); } else MCCombatSelectSlot(N);
-}
-
-void AMCUnrealPlayerController::McTestKey(const FKey& Key)
-{
-	if (Key == EKeys::L) MCAdvToggleKey();
-	else if (Key == EKeys::Escape) MCInvCloseKey();
-	else if (Key == EKeys::E && !McScreenAny()) MCInvToggleInventory();
-	else MCScreenKey(Key);
-}
-
-void AMCUnrealPlayerController::MCChatToggleKey()
-{
-	if (GMCBootState != EMCBootState::Playing) return;
-	if (GMCScr.Kind != MC_SCR_CLOSED) return; // inventory screen owns the keyboard
-	if (McScreenAny()) return;
-	if (McKeyDown(MCDModifierKey(), TEXT("f3")) && MCKey_Is(EKeys::T, TEXT("key.debug.reloadResourcePacks"))) return;
-	MCMenu_OpenChat(FString());
-}
-void AMCUnrealPlayerController::MCCommandKey()
-{
-	if (McScreenAny()) return;
-	if (GMCBootState == EMCBootState::Playing && GMCScr.Kind == MC_SCR_CLOSED) MCMenu_OpenChat(TEXT("/"));
-}
-void AMCUnrealPlayerController::MCHideHudKey() { if (GMCBootState == EMCBootState::Playing && !GMCChatOpen && !McScreenAny()) GMCHud.bHidden = !GMCHud.bHidden; }
-static FMCScrollWheel GMcWheel;
-void AMCUnrealPlayerController::MCWheelTurned(double ScaledY)
-{
-	if (GMCScr.Kind != MC_SCR_CLOSED)
-	{
-		static double Rows = 0.0; Rows += ScaledY; const int32 Whole = (int32)Rows; Rows -= Whole; // the container lists scroll by whole rows of mc.gui.scroll, +1 = down (MCScreenWidget NativeTick)
-		if (Whole) MCScreen_Wheel(0.0, -Whole);
-		return;
-	}
-	if (McScreenAny() || !Connection || !Connection->IsInPlay()) return;
-	MCWheelNotches(0.0, ScaledY);
-}
-void AMCUnrealPlayerController::MCWheelNotches(double ScaledX, double ScaledY) // through the hotbar; a spectator without an open menu changes how fast one flies
-{
-	const FIntPoint Whole = GMcWheel.Add(ScaledX, ScaledY); if (Whole.X == 0 && Whole.Y == 0) return; const int32 By = FMCScrollWheel::Turn(Whole); if (!GMCPlayer.bSpectator) MCCombatSelectSlot((FMath::Max(0, McLastSlot) + (By > 0 ? 8 : By < 0 ? 1 : 0)) % 9); else if (!MCSpectatorGui_Wheel(*Connection, By)) { float& Speed = GMCPlayer.AbilityFlySpeed; Speed = FMath::Clamp(Speed + Whole.Y / 200.0f, 0.0f, 0.2f); }
-}
-
-void AMCUnrealPlayerController::MCHotbarNext() { MCWheelEvent(-1.0); }
-void AMCUnrealPlayerController::MCHotbarPrev() { MCWheelEvent(1.0); }
-void AMCUnrealPlayerController::MCWheelEventX(double XOffset) // onScroll(x, 0): of all screens only the advancements and a bundle under the mouse look at x
-{
-	const double ScaledX = (GMCOptions.Get(TEXT("discrete_mouse_scroll")) != 0.0 ? FMath::Sign(XOffset) : XOffset) * GMCOptions.Get(TEXT("mouseWheelSensitivity")); if (ScaledX == 0.0 || !Connection || !Connection->IsInPlay()) return;
-	if (GMCHud.bAdvOpen) { GMCHud.AdvScreen.Wheel(ScaledX, 0.0); return; }
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative) { double MX = 0, MY = 0; int32 GW = 0, GH = 0; if (MCMcGuiMouse(MX, MY, GW, GH)) GMCScr.Creative.WheelBundle((int32)MX, (int32)MY, ScaledX, 0.0, GW, GH); return; }
-	if (GMCScr.Kind != MC_SCR_CLOSED) { MCScreen_Wheel(ScaledX, 0); return; }
-	if (!McScreenAny() && !GMCGameModeSwitcher.bOpen && !MCChatTakesInput()) MCWheelNotches(ScaledX, 0.0);
-}
-void AMCUnrealPlayerController::MCWheelEvent(double YOffset)
-{
-	const double ScaledY = (GMCOptions.Get(TEXT("discrete_mouse_scroll")) != 0.0 ? FMath::Sign(YOffset) : YOffset) * GMCOptions.Get(TEXT("mouseWheelSensitivity"));
-	if (MCMenu_Wheel(ScaledY)) return; // not in a world
-	if (GMCGameModeSwitcher.bOpen) return;
-	if (MCChatTakesInput() || GMCGameScreens.Kind == FMCGameScreens::EKind::InBed) { GMCHud.Chat.Wheel(ScaledY, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)); return; }
-	if (GMCHud.bAdvOpen) { GMCHud.AdvScreen.Wheel(0.0, ScaledY); return; }
-	if (GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCDeathOpen) { GMCGameScreens.Wheel(ScaledY); return; } // routes by Kind
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative) { double MX = 0, MY = 0; int32 GW = 0, GH = 0; if (MCMcGuiMouse(MX, MY, GW, GH) && GMCScr.Creative.WheelBundle((int32)MX, (int32)MY, 0.0, ScaledY, GW, GH)) return; } // super.mouseScrolled (CMIS:725): the bundle under the mouse comes first
-	if (GMCScr.Kind == MC_SCR_INVENTORY && GMCScr.bCreative && GMCScr.Creative.Items
-		&& GMCScr.Creative.Tab != FMCCreativeScreen::INVENTORY_TAB && GMCScr.Creative.Items(GMCScr.Creative.Tab).Num() > 45)
-	{
-		double MX = 0, MY = 0; int32 GW = 0, GH = 0;
-		if (MCMcGuiMouse(MX, MY, GW, GH)) { GMCScr.Creative.Scroll((int32)MX, (int32)MY, ScaledY, GW, GH); return; }
-	}
-	MCWheelTurned(ScaledY);
-}
-
-static void MCQuickActionsShowDialog(UMCConnection* Conn) // the server's dialog for the quick action key, or the list of them if there are several
-{
-	const TArray<int32>* Ids = GMCTags.Find(TEXT("minecraft:dialog"), TEXT("minecraft:quick_actions")); const auto* All = Conn->Registries.Find(TEXT("minecraft:dialog")); if (!Ids || !All || !Ids->Num()) return; FNbtTag Name; Name.Type = ENbtType::String; Name.Str = Ids->Num() > 1 ? FString(TEXT("minecraft:quick_actions")) : All->IsValidIndex((*Ids)[0]) ? (*All)[(*Ids)[0]].Key : FString(); if (FMCDialogData D; FMCDialogData::Read(Name, &Conn->Registries, D)) GMCGameScreens.ShowDialog(MoveTemp(D));
-}
-
-void MCToggleFriendsKey()
-{
-	if (GMCMenuFriends.bOpen) { if (GMCMenuFriends.TypingNow() || GMCMenuFriends.CoversBackground()) return; if (GMCMenuFriends.OnClose) GMCMenuFriends.OnClose(); else GMCMenuFriends.bOpen = false; return; }
-	if (GMCChatOpen || GMCHud.Book.bOpen || GMCHud.Sign.bOpen || GMCScr.Kind != MC_SCR_CLOSED) return;
-	if (GMCBootState == EMCBootState::Playing)
-	{
-		if (GMCGameScreens.Kind != FMCGameScreens::EKind::None && GMCGameScreens.Kind != FMCGameScreens::EKind::Pause) return;
-	}
-	else if (GMCMenuScreen != EMCMenuScreen::Title) return;
-	if (GMCMenuOptionsOpen || GMCMenuWarningOpen || GMCMenuCodeOfConductOpen || GMCMenuDisconnectOpen || GMCMenuOnboardingOpen
-		|| GMCMenuSafeModeFailedOpen || GMCMenuErrorOpen || GMCMenuDatapackFailureOpen || GMCMenuOutOfMemoryOpen) return;
-	GMCMenuFriends.OnClose = []() { GMCMenuFriends.bOpen = false; }; // FOS:212-214 onClose (as MCMainMenu.cpp:2375)
-	GMCMenuFriends.Open();
-}
-
-void AMCUnrealPlayerController::MCWorldActivatorKey(FKey Key)
-{
-	if (GMCBootState != EMCBootState::Playing) return;
-	if (MCKey_Is(Key, TEXT("key.fullscreen")))
-	{
-		if (!McKeyDown(MCDModifierKey(), TEXT("f3"))) MCToggleFullscreen();
-		return;
-	}
-	if (MCKey_Is(Key, TEXT("key.screenshot")))
-	{
-		if (!McKeyDown(MCDModifierKey(), TEXT("f3"))) MCScreenshotGrab(IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
-		return;
-	}
-	if (MCKey_Is(Key, TEXT("key.friends")))
-	{
-		if (!McKeyDown(MCDModifierKey(), TEXT("f3"))) MCToggleFriendsKey();
-		return;
-	}
-	if (Key == EKeys::B && (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl))
-		&& GMCNarrator.IsActive() && GMCOptions.Get(TEXT("narratorHotkey")) != 0.0
-		&& !GMCChatOpen && !(GMCScr.Kind != MC_SCR_CLOSED && (GMCScr.AnvilBox.bFocused || GMCScr.Book.SearchBox.bFocused)))
-	{
-		FMCOption* Narr = GMCOptions.Find(TEXT("narrator"));
-		if (Narr)
-		{
-			Narr->Value = FMath::Fmod(Narr->Value + 1.0, 4.0);
-			GMCOptions.Save(FPaths::ProjectSavedDir() / TEXT("options.txt"));
-			GMCNarrator.UpdateNarratorStatus((int32)Narr->Value);
-		}
-	}
-	if (GMCDeathOpen) return;
-	if (GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCChatOpen || GMCScr.Kind != MC_SCR_CLOSED
-		|| GMCHud.Book.bOpen || GMCHud.Sign.bOpen || GMCHud.bAdvOpen || GMCPauseSilent || MCPacks_OverlayUp()) return;
-	if (McKeyDown(MCDModifierKey(), TEXT("f3")))
-	{
-		for (const FMCKeyMapping& DMap : GMCOptions.Keys)
-		{
-			if (!DMap.Name.StartsWith(TEXT("key.debug."))) continue;
-			if (DMap.Name == TEXT("key.debug.modifier") || DMap.Name == TEXT("key.debug.overlay") || DMap.Name == TEXT("key.debug.crash")) continue;
-			if (MCKey_Is(Key, *DMap.Name)) return;
-		}
-	}
-	if (MCKey_Is(Key, TEXT("key.smoothCamera"))) bMcSmoothCamera = !bMcSmoothCamera;
-	if (MCKey_Is(Key, TEXT("key.toggleSpectatorShaderEffects"))) MCToggleSpectatorPostEffect();
-	if (MCKey_Is(Key, TEXT("key.quickActions")) && Connection && Connection->IsInPlay()) MCQuickActionsShowDialog(Connection);
-}
-
-void AMCUnrealPlayerController::MCTogglePerspective()
-{
-	if (GMCBootState == EMCBootState::Playing && (GMCChatOpen || McScreenAny() || GMCScr.Kind != MC_SCR_CLOSED || GMCDeathOpen || MCPacks_OverlayUp()))
-	{
-		if (GMCOptions.Get(TEXT("perspectiveWhileTyping")) == 0.0 || GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCGameScreens.bDisconnected || GMCDeathOpen || MCPacks_OverlayUp()) return; const FMCKeyMapping* K = GMCOptions.FindKey(TEXT("key.togglePerspective")); // our own option: also in the chat, but never with a key that types something
-		if (!K || !K->Key.StartsWith(TEXT("key.keyboard.f")) || !FChar::IsDigit(K->Key.Len() > 14 ? K->Key[14] : TEXT('x'))) return;
-	}
-	const bool PrevFirst = (McCameraType == 0);
-	McCameraType = (McCameraType + 1) % 3;
-	GMCameraType = McCameraType;
-	if (PrevFirst != (McCameraType == 0))
-	{
-		const TCHAR* F5CamType = nullptr;
-		if (McCameraType == 0 && Connection && GMCPlayer.CameraEntityId != 0)
-		{
-			const FMCEntityRecord* F5Ent = GMCPlayer.CameraEntityId == Connection->JoinGamePlayerId
-				? &Connection->Self : Connection->EntityStore.Find(GMCPlayer.CameraEntityId);
-			if (F5Ent) F5CamType = *F5Ent->TypeName;
-		}
-		MCCheckEntityPostEffect(F5CamType);
-	}
-	UE_LOG(LogMCUnreal, Log, TEXT("CAMERA type %d"), McCameraType);
-}
-
-void AMCUnrealPlayerController::MCToggleSpectatorPostEffect()
-{
-	bMcSpectatedPostEffectActive = !bMcSpectatedPostEffectActive;
-}
-
-void AMCUnrealPlayerController::MCCheckEntityPostEffect(const TCHAR* CamTypeName)
-{
-	if (!CamTypeName) { McSpectatedPostEffect.Empty(); bMcSpectatedPostEffectActive = false; return; }
-	if (FString(CamTypeName).EndsWith(TEXT("creeper"))) { McSpectatedPostEffect = TEXT("creeper"); bMcSpectatedPostEffectActive = true; }
-	else if (FString(CamTypeName).EndsWith(TEXT("spider"))) { McSpectatedPostEffect = TEXT("spider"); bMcSpectatedPostEffectActive = true; }
-	else if (FString(CamTypeName).EndsWith(TEXT("enderman"))) { McSpectatedPostEffect = TEXT("invert"); bMcSpectatedPostEffectActive = true; }
-	else { McSpectatedPostEffect.Empty(); bMcSpectatedPostEffectActive = false; }
 }
 
 static TWeakObjectPtr<APostProcessVolume> GSMCSpectatorPostVolume;
@@ -2205,7 +1408,7 @@ void AMCUnrealPlayerController::ConnectToMinecraftServer(const FString& Host, in
 	GMCConnectHost = Host; GMCConnectPort = Port; // the social toast tick gate (TickMcGame) needs the address; UMCConnection::ServerHost/ServerPort are private (MCConnection.h:300-301)
 	if (Connection->ConnectToServer(Host, (uint16)Port, Username))
 	{
-		// Pawn placement handled by the MC pawn once JoinGame arrives
+
 	}
 }
 
@@ -2261,58 +1464,6 @@ void AMCUnrealPlayerController::PollCommandFile()
 	}
 }
 
-void AMCUnrealPlayerController::MCCombatSelectSlot(int32 Slot)
-{
-	if (!Connection || !Connection->IsInPlay() || GMCDeathOpen) return;
-	if (GMCScr.Kind != MC_SCR_CLOSED || GMCChatOpen || McScreenAny()) return;
-	Slot = FMath::Clamp(Slot, 0, 8);
-	if (GMCPlayer.bSpectator)
-	{
-		if (!GMCChatOpen && GMCScr.Kind == MC_SCR_CLOSED && !McScreenAny()) MCSpectatorGui_Slot(*Connection, Slot);
-		return;
-	}
-	if (Slot == McLastSlot) return;
-	McLastSlot = Slot;
-	GMCHudState.SelectedSlot = Slot;
-	GMCHudState.bSlotEverArrived = true;
-	Connection->SendSetCarriedItem((int16)Slot); // PLAY_SB_SET_CARRIED_ITEM 0x36 (MCProtocol.h:127)
-	UE_LOG(LogMCUnreal, Log, TEXT("COMBAT SLOT: selected=%d -> SB 0x36 SET_CARRIED_ITEM; equip anim + ticker reset"), Slot);
-}
-
-void AMCUnrealPlayerController::MCWorldSlotKey(int32 Slot)
-{
-	if (!Connection || !Connection->IsInPlay() || GMCDeathOpen || McDebugKeyFrame == GFrameCounter) return;
-	const bool bSavePressed = IsInputKeyDown(MCBoundKey(TEXT("key.saveToolbarActivator")));
-	const bool bLoadPressed = IsInputKeyDown(MCBoundKey(TEXT("key.loadToolbarActivator")));
-	if (GMCPlayer.bSpectator || Connection->JoinGameGameType != MC264::GT_CREATIVE || GMCScr.Kind != MC_SCR_CLOSED
-		|| GMCGameScreens.Kind != FMCGameScreens::EKind::None || (!bLoadPressed && !bSavePressed))
-	{ MCCombatSelectSlot(Slot); return; }
-	GMCScr.Creative.HotbarLoadOrSave(Slot, bLoadPressed, bSavePressed);
-}
-
-void AMCUnrealPlayerController::MCDropKey()
-{
-	if (!Connection || !Connection->IsInPlay() || GMCDeathOpen || IsLookInputIgnored()) return;
-	if (GMCPlayer.bSpectator) return;
-	const bool bAll = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-	FMCHudState::FSlot& Slot = GMCHudState.Inventory[36 + GMCHudState.SelectedSlot]; // hotbar starts at 36 (MCHudState.h:96)
-	bool bPrediction = false;
-	if (Slot.ItemId >= 0 && Slot.Count > 0)
-	{
-		bPrediction = true;
-		Slot.Count = (bAll || Slot.Count == 1) ? 0 : Slot.Count - 1;
-	}
-	Connection->SendPlayerAction(bAll ? 4 /* DROP_ALL_ITEMS */ : 5 /* DROP_ITEM */, 0, 0, 0, MC264::DIR_DOWN, 0);
-	if (bPrediction) GMCHand.Swing(0, 1 /* whack */, 6);
-}
-
-void AMCUnrealPlayerController::MCSwapHandsKey()
-{
-	if (!Connection || !Connection->IsInPlay() || GMCDeathOpen || IsLookInputIgnored()) return;
-	if (GMCPlayer.bSpectator) return;
-	Connection->SendPlayerAction(8 /* SWAP_ITEM_WITH_OFFHAND */, 0, 0, 0, MC264::DIR_DOWN, 0);
-}
-
 void AMCUnrealPlayerController::MCCombatMouseLeft()
 {
 	if (GMCBootState != EMCBootState::Playing || GMCDeathOpen || IsLookInputIgnored()) return;
@@ -2347,7 +1498,7 @@ void AMCUnrealPlayerController::MCTickCombat()
 	{
 		const FMCMetaValue* Score = C.Self.Metadata.Find(MCKey::Player::DATA_SCORE_ID); GMCDeathOpen = true; GMCDeathDelayTicker = 0; GMCDeathScore = Score ? Score->IntVal : 0; McLastRespawnPackets = GMCRespawnPackets; UE_LOG(LogMCUnreal, Log, TEXT("DEATH")); if (GMCShowDeathScreen) MCTryCreateDeathWidget(this, 0); else { C.SendClientCommand(0); MCMCResetToggleKeys(); }
 	}
-	if (GMCHud.bInPortal && !GMCPaused && !GMCDeathOpen) MCUPC_PortalClosesScreens(Connection); if (GMCDeathOpen)
+	if (GMCHud.bInPortal && !GMCPaused && !GMCDeathOpen) PortalCloses(Connection); if (GMCDeathOpen)
 	{
 		if (GMCScr.Kind != MC_SCR_CLOSED) MCScreen_Close(true, Connection); if (G.Kind != EKind::None && G.Kind != EKind::Win) G.Close(); if (GMCHud.Book.bOpen) GMCHud.Book.Close(); if (GMCHud.Sign.bOpen) GMCHud.Sign.Close(); GMCHud.bAdvOpen = false;
 		if (GMCRespawnPackets != McLastRespawnPackets || GMCHudState.Health > 0) { GMCDeathOpen = false; McLastRespawnPackets = GMCRespawnPackets; GMCDeathCause.Reset(); MCHudResetState(); UE_LOG(LogMCUnreal, Log, TEXT("RESPAWN at %.1f %.1f %.1f"), McX, McY, McZ); }

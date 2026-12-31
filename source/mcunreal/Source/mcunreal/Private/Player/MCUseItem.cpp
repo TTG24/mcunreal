@@ -24,7 +24,7 @@
 
 FString MCEntity_RegistryName(const TCHAR* Registry, int32 Id);
 
-FMCDoer::FMCDoer(AMCUnrealPlayerController& P) : Player(P), C(*P.Connection), Act(P.Act), Eye(P.McX, P.McY + GMCPlayer.EyeHeight(), P.McZ), Way(MCAim_Way(P.McYaw, P.McPitch)), bFree(P.Connection->IsInstabuild()), bAdventure(P.Connection->JoinGameGameType == MC264::GT_ADVENTURE) {}
+FMCDoer::FMCDoer(AMCUnrealPlayerController& P) : Player(P), C(*P.Connection), Act(P.Act), Eye(P.McX, P.McY + GMCPlayer.EyeHeight(), P.McZ), Way(MCAim_Way(P.McYaw, P.McPitch)), bFree(P.Connection->IsInstabuild()), bAdventure(P.Connection->JoinGameGameType == MCWire::Adventure) {}
 UMCWorldManager* FMCDoer::World() const { UWorld* W = Player.GetWorld(); return W ? W->GetSubsystem<UMCWorldManager>() : nullptr; }
 FMCHudState::FSlot& FMCDoer::Stack(int32 Hand) { return GMCHudState.Inventory[Hand ? 45 : 36 + FMath::Clamp(GMCHudState.SelectedSlot, 0, 8)]; }
 FString FMCDoer::Item(int32 Hand) { const FStack& S = MCHandItem(Hand); return S.ItemId > 0 ? MCItemModels::NameOf(S.ItemId) : FString(); }
@@ -58,7 +58,7 @@ EMCUsed FMCDoer::Scoop(int32 Hand)
 	FIntVector At_; const int32 Fluid = MCAim_Fluid(C, Eye, Way, GMCPlayer.AttrBlockRange, At_); if (!Fluid) { FMCBlockHit H; if (!Hits(H)) return EMCUsed::Pass; At_ = FIntVector(H.PosX, H.PosY, H.PosZ); }
 	const FMCClicked B = Clicked(At_); const bool bSnow = B.Name == TEXT("powder_snow"), bWet = B.On(TEXT("waterlogged")), bLiquid = Fluid && (B.Name == TEXT("water") || B.Name == TEXT("lava") || B.Name == TEXT("bubble_column")); if ((bAdventure && !MCStack_WorksOn(MCHandItem(Hand), B.State, true)) || (bWet && B.Name == TEXT("barrier") && !bFree) || !(bSnow || bWet || bLiquid)) return EMCUsed::Fail;
 	const TCHAR* const What = bSnow ? TEXT("powder_snow") : Fluid == 2 ? TEXT("lava") : TEXT("water"); MCSoundManager::PlayPlayer(bSnow || Fluid == 2 ? FString(TEXT("item.bucket.fill_")) + What : FString(TEXT("item.bucket.fill"))); Turn(Hand, Make(*(FString(What) + TEXT("_bucket")))); Put(At_, bWet ? B.With(TEXT("waterlogged"), TEXT("false")) : 0);
-	if (bWet && !MCBlockRules::Survives(MCBlockRules::World(C, nullptr), B.State, At_)) Break(At_); return EMCUsed::Swing;
+	if (bWet && !MCPlace_Survives(MCBlockRules::World(C, nullptr), B.State, At_)) Break(At_); return EMCUsed::Swing;
 }
 EMCUsed FMCDoer::Pour(int32 Hand)
 {

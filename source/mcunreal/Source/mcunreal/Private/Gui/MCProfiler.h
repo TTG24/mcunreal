@@ -1,4 +1,4 @@
-// MCProfiler.h: the zones of a frame and the pie chart of F3 (ProfilerPieChart, FilledProfileResults, GuiProfilerChartRenderer). Zones are only timed while the chart is on.
+// MCProfiler.h: the zones of a frame and the pie chart of F3 Zones are only timed while the chart is on.
 #pragma once
 
 #include "CoreMinimal.h"

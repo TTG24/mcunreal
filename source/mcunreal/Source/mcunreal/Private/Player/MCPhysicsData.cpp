@@ -1,5 +1,6 @@
 // The shapes of the blocks, and the first block on a line.
 #include "MCUnreal.h"
+#include "Net/MCMods.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Player/MCPhysics.h"
@@ -10,7 +11,7 @@ const FMCPhysicsData& FMCPhysicsData::Get() { static const FMCPhysicsData D = []
 void FMCPhysicsData::Load()
 {
 	Air.Flags = MCPHYS_AIR; Cube = FMCVoxelShape::Box(0, 0, 0, 1, 1, 1); PowderSnowFalling = FMCVoxelShape::Box(0, 0, 0, 1, 0.9f, 1); ScaffoldUnstableBottom = FMCVoxelShape::Box(0, 0, 0, 1, 0.125, 1);
-	const FString Path = FPaths::ProjectContentDir() / TEXT("MCUnreal/Data/mcphysics.bin"); TArray<uint8> B; if (!FFileHelper::LoadFileToArray(B, *Path) || B.Num() < 12 || FMemory::Memcmp(B.GetData(), "MCP1", 4) != 0) { UE_LOG(LogMCUnreal, Error, TEXT("PHYS: cannot load %s (run Tools/java/run_dump_physics.sh)"), *Path); return; }
+	const FString Path = MCMods_Table(TEXT("mcphysics.bin")); TArray<uint8> B; if (!FFileHelper::LoadFileToArray(B, *Path) || B.Num() < 12 || FMemory::Memcmp(B.GetData(), "MCP1", 4) != 0) { UE_LOG(LogMCUnreal, Error, TEXT("PHYS: cannot load %s (run Tools/java/run_dump_physics.sh)"), *Path); return; }
 	int32 At = 4; bool bOk = true; auto Read = [&](auto& V) { if (At + (int32)sizeof(V) > B.Num()) { bOk = false; return; } FMemory::Memcpy(&V, &B[At], sizeof(V)); At += sizeof(V); };
 	int32 N = 0; Read(N); Shapes.SetNum(N); for (FMCVoxelShape& S : Shapes) { uint8 Cuts[3] = {}; for (uint8& V : Cuts) Read(V); int32 Cells = 1; for (int32 A = 0; A < 3; ++A) { S.C[A].SetNum(Cuts[A]); for (double& V : S.C[A]) Read(V); Cells *= FMath::Max(Cuts[A] - 1, 0); } S.Bits.SetNumZeroed((Cells + 7) / 8); for (uint8& V : S.Bits) Read(V); }
 	N = 0; Read(N); TArray<FMCPhysState> All; All.SetNum(N); for (FMCPhysState& S : All) { Read(S.Collision); Read(S.Outline); Read(S.Friction); Read(S.SpeedFactor); Read(S.JumpFactor); Read(S.Bounce); Read(S.Flags); Read(S.Fluid); Read(S.Amount); Read(S.Falling); Read(S.Special); Read(S.Facing); Read(S.OffsetType); Read(S.MaxOffset); if (!bOk) break; }

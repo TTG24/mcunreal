@@ -42,8 +42,8 @@ void MCRegionalNotices_Tick()
 			Notices.Add(MoveTemp(N));
 		}
 		if (!Notices.Num()) return;
-		int64 Delay = MAX_int64; for (const FRegionalNotice& N : Notices) Delay = FMath::Min(Delay, N.Delay); // calculateInitialDelay
-		for (const FRegionalNotice& N : Notices) Period = RegionalGcd(Period, RegionalGcd(N.Delay - Delay, N.Period)); // calculateOptimalPeriod
+		int64 Delay = MAX_int64; for (const FRegionalNotice& N : Notices) Delay = FMath::Min(Delay, N.Delay);
+		for (const FRegionalNotice& N : Notices) Period = RegionalGcd(Period, RegionalGcd(N.Delay - Delay, N.Period));
 		Elapsed = Delay; Next = FPlatformTime::Seconds() + Delay * 60.0;
 	}
 	if (!Notices.Num() || Period <= 0) return;

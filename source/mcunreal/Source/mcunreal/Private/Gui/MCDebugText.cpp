@@ -142,7 +142,7 @@ struct FReport // goes through the entries in the order of their names; a panel 
 	}
 	void Speed()
 	{
-		FString Of; if (Server) Of = FString::Printf(TEXT("{Integrated} @ {%.1f}/{%s} ms"), Server->TickMs, Server->bSprinting ? TEXT("-") : *FString::Printf(TEXT("%.1f"), 1000 / FMath::Max(1.0f, GMC264TickRateManager.TickRate))); else Of = TEXT("\"{") + C.ServerBrand + TEXT("}\""); const bool bStill = !GMC264TickRateManager.RunsNormally(); if (Server && Server->bSprinting) Of += TEXT(" ({sprinting})"); else if (bStill) Of += TEXT(" ({frozen})");
+		FString Of; if (Server) Of = FString::Printf(TEXT("{Integrated} @ {%.1f}/{%s} ms"), Server->TickMs, Server->bSprinting ? TEXT("-") : *FString::Printf(TEXT("%.1f"), 1000 / FMath::Max(1.0f, GMCPace.TickRate))); else Of = TEXT("\"{") + C.ServerBrand + TEXT("}\""); const bool bStill = !GMCPace.RunsNormally(); if (Server && Server->bSprinting) Of += TEXT(" ({sprinting})"); else if (bStill) Of += TEXT(" ({frozen})");
 		Fact(AboutOther, TEXT("Server"), Of); Fact(AboutOther, TEXT("Packets"), FString::Printf(TEXT("{%.0f} tx, {%.0f} rx"), C.GetAverageSentPackets(), C.GetAverageReceivedPackets()));
 	}
 	void SeenBlockState() { if (!bBlock) return; const FIntVector P(Block.PosX, Block.PosY, Block.PosZ); Where(SeenBlock, P); const FMCBlockState* B = GMCBlockRegistry.GetState(C.GetBlockStateAt(P.X, P.Y, P.Z)); if (!B) return; Fact(SeenBlock, TEXT("Type"), TEXT("{minecraft:") + B->Name + TEXT("}")); TMap<FString, FString> Props = B->Props; Props.KeySort(TLess<FString>()); for (const auto& Q : Props) if (Q.Value == TEXT("true") || Q.Value == TEXT("false")) Fact(SeenBlock, Q.Key, Truth(Q.Value == TEXT("true"))); else Fact(SeenBlock, Q.Key, TEXT("{") + Q.Value + TEXT("}")); }

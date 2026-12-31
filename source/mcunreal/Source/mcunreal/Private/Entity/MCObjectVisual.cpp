@@ -52,7 +52,7 @@ void FMCObjectVisual::Emit(const FMCVisualCtx& Ctx, FMCItemMeshes& Out)
 	{
 	case ELook::Item: case ELook::Rocket:
 	{
-		const bool bRocket = Look->Kind == ELook::Rocket; const FMCMetaValue* V = Ctx.R ? Ctx.R->Metadata.Find(bRocket ? MCKey::FireworkRocketEntity::DATA_ID_FIREWORKS_ITEM : MCKey::ThrowableItemProjectile::DATA_ITEM_STACK) : nullptr; const FMCItemTints Tint = V ? MCPackItem_Tints(*V) : FMCItemTints(); const int32 Id = V && V->ItemId > 0 ? V->ItemId : MCItemModels::IdOf(Look->Shows);
+		const bool bRocket = Look->Kind == ELook::Rocket; const FMCMetaValue* V = Ctx.R ? Ctx.R->Metadata.Find(bRocket ? MCKey::FireworkRocketEntity::DATA_ID_FIREWORKS_ITEM : MCKey::ThrowableItemProjectile::DATA_ITEM_STACK) : nullptr; const FMCItemTints Tint = V && V->Item ? MCPackItem_Tints(*V->Item) : FMCItemTints(); const int32 Id = V && V->Stack() ? V->Item->ItemId : MCItemModels::IdOf(Look->Shows);
 		P.Scale(Look->Size, Look->Size, Look->Size); P.Turn(Ctx.Camera); if (bRocket && Ctx.Int(MCKey::FireworkRocketEntity::DATA_SHOT_AT_ANGLE)) { P.Deg(ZP, 180); P.Deg(YP, 180); P.Deg(XP, 90); } if (Id > 0) MCItemModels::Emit(Id, EMCItemContext::Ground, P, Light, Out, FVector::ZeroVector, 255, &Tint); break;
 	}
 	case ELook::Arrow: { Along(0); if (const float Left = Shakes - Ctx.Partial; Left > 0) P.Deg(ZP, -FMath::Sin(Left * 3) * Left); Show(Ctx.Type == TEXT("arrow") && Ctx.Int(MCKey::Arrow::ID_EFFECT_COLOR, -1) > 0 ? TEXT("projectiles/arrow_tipped") : Look->Shows); break; }

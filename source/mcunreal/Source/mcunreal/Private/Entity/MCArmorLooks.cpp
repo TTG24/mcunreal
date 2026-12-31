@@ -46,14 +46,14 @@ void MCArmor_Layers(const FString& Asset, const FString& Sort, int32 Dyed, TArra
 static bool MCArmor_Picture(const FString& Id, int32& W, int32& H, TArray<uint8>& Px, bool& bPack)
 {
 	FString Ns = TEXT("minecraft"), Path; if (!Id.Split(TEXT(":"), &Ns, &Path)) Path = Id;
-	if (const FMCGPackTexture* T = MCGMCPackTextureFind(Ns + TEXT(":textures/") + Path + TEXT(".png"))) { W = T->W; H = T->H; Px = T->BGRA; bPack = true; return true; }
+	if (const FMCPackTexture* T = MCPack_Texture(Ns + TEXT(":textures/") + Path + TEXT(".png"))) { W = T->W; H = T->H; Px = T->BGRA; bPack = true; return true; }
 	bPack = false; if (Ns != TEXT("minecraft")) return false; FString File = Path; if (File.RemoveFromStart(TEXT("trims/entity/"))) File = TEXT("trims/base/") + File; else File = TEXT("trims/") + File; TArray<uint8> Png;
 	return FFileHelper::LoadFileToArray(Png, *(FPaths::ProjectContentDir() / TEXT("MCUnreal/Textures/mob") / File + TEXT(".png")), FILEREAD_Silent) && MCDecodePngToBGRA(Png, W, H, Px);
 }
 static bool MCArmor_Paletted(const FString& Base, const FString& Palette, int32& W, int32& H, TArray<uint8>& Px)
 {
 	bool bPack = false; if (!MCArmor_Picture(Base, W, H, Px, bPack) || Px.Num() < W * H * 4) return false; FString Key = TEXT("minecraft:trim_base");
-	if (bPack) // PaletteMetadataSection of the picture's own .mcmeta; without one the colours stay
+	if (bPack) // without one the colours stay
 	{
 		FString Ns = TEXT("minecraft"), Path; if (!Base.Split(TEXT(":"), &Ns, &Path)) Path = Base; const FString* Meta = GMCServerPackMeta.Find(TEXT("assets/") + Ns + TEXT("/textures/") + Path + TEXT(".png"));
 		TSharedPtr<FJsonObject> Root; const TSharedPtr<FJsonObject>* Pal = nullptr; if (!Meta || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(*Meta), Root) || !Root || !Root->TryGetObjectField(TEXT("palette"), Pal) || !(*Pal)->TryGetStringField(TEXT("base_palette"), Key)) return true;
@@ -65,40 +65,31 @@ static bool MCArmor_Paletted(const FString& Base, const FString& Palette, int32&
 	return true;
 }
 
+static void Split(const FString& Id, FString& Space, FString& Path) { if (!Id.Split(TEXT(":"), &Space, &Path)) { Space = TEXT("minecraft"); Path = Id; } }
+static bool Overrides(const FJsonObject& Pack, const FString& Material, const FString& Pattern, FString& Picture, FString& Colors) // the first rule for this material and pattern; it may leave the colours away
+{
+	const TArray<TSharedPtr<FJsonValue>>* Rules; if (!Pack.TryGetArrayField(TEXT("trim_overrides"), Rules)) return false; for (const TSharedPtr<FJsonValue>& V : *Rules)
+	{
+		const TSharedPtr<FJsonObject> *R, *When; if (!V || !V->TryGetObject(R) || !(*R)->TryGetObjectField(TEXT("when"), When)) continue; const auto Fits = [When](const TCHAR* Key, const FString& Is) { FString Want; return !(*When)->TryGetStringField(Key, Want) || Full(Want) == Full(Is); }; if (!Fits(TEXT("material"), Material) || !Fits(TEXT("pattern"), Pattern)) continue; (*R)->TryGetStringField(TEXT("texture"), Picture); if (!(*R)->TryGetStringField(TEXT("palette"), Colors)) Colors.Reset(); return true;
+	}
+	return false;
+}
 FString MCArmor_TrimTexture(const FString& Asset, const FString& LayerType, const FString& Material, const FString& Pattern, const TArray<FMCArmorLayer>& Layers)
 {
-	
-	const FNbtTag *M = MCReg_Find(TEXT("trim_material"), Material), *Pt = MCReg_Find(TEXT("trim_pattern"), Pattern);
-	FString Texture = MCReg_Str(Pt, TEXT("asset_id")), Palette = MCReg_Str(M, TEXT("palette_id")); if (Texture.IsEmpty()) Texture = Pattern; if (Palette.IsEmpty()) { FString Ns = TEXT("minecraft"), Path; if (!Material.Split(TEXT(":"), &Ns, &Path)) Path = Material; Palette = Ns + TEXT(":trim/") + Path; }
-	bool bPalette = true; const FJsonObject* Json = FromPack(Asset);
-	if (Json)
+	const FNbtTag *M = MCReg_Find(TEXT("trim_material"), Material), *P = MCReg_Find(TEXT("trim_pattern"), Pattern); FString Picture = MCReg_Str(P, TEXT("asset_id")), Colors = MCReg_Str(M, TEXT("palette_id")), Space, Path; if (Picture.IsEmpty()) Picture = Pattern; if (Colors.IsEmpty()) { Split(Material, Space, Path); Colors = Space + TEXT(":trim/") + Path; } const bool bOnLayers = MCReg_Num(P, TEXT("decal"), 0) != 0; // only where the armour itself is
+	static const TSet<FString> Metals = { TEXT("copper"), TEXT("diamond"), TEXT("gold"), TEXT("iron"), TEXT("netherite") }; if (const FJsonObject* Pack = FromPack(Asset)) Overrides(*Pack, Material, Pattern, Picture, Colors); else if (Material == Asset && Metals.Contains(Asset)) Colors = TEXT("minecraft:trim/") + Asset + TEXT("_darker"); // gold on gold would not be seen
+	Split(Picture, Space, Path); const FString Base = Space + TEXT(":trims/entity/") + LayerType / Path; if (!Colors.IsEmpty()) Colors = Full(Colors); else if (!bOnLayers) return TEXT("@") + Base; FString Usual = Colors;
+	if (!bOnLayers && Space == TEXT("minecraft") && Usual.RemoveFromStart(TEXT("minecraft:trim/"))) // the game's own come ready made, unless a pack changes one of the three pictures they are made of
 	{
-		const TArray<TSharedPtr<FJsonValue>>* L = nullptr; if (Json->TryGetArrayField(TEXT("trim_overrides"), L)) for (const TSharedPtr<FJsonValue>& V : *L)
-		{
-			const TSharedPtr<FJsonObject> *O = nullptr, *When = nullptr; FString Is; if (!V || !V->TryGetObject(O) || !(*O)->TryGetObjectField(TEXT("when"), When)) continue;
-			if (((*When)->TryGetStringField(TEXT("material"), Is) && Full(Is) != Full(Material)) || ((*When)->TryGetStringField(TEXT("pattern"), Is) && Full(Is) != Full(Pattern))) continue;
-			(*O)->TryGetStringField(TEXT("texture"), Texture); bPalette = (*O)->TryGetStringField(TEXT("palette"), Palette); break;
-		}
+		bool bPacked = false; for (const FString& Id : { Base, Colors.Replace(TEXT(":"), TEXT(":palettes/")), FString(TEXT("minecraft:palettes/trim_base")) }) bPacked |= MCPack_Texture(Id.Replace(TEXT(":"), TEXT(":textures/")) + TEXT(".png")) != nullptr; const FString Ready = TEXT("trims") / LayerType / Path + TEXT("_") + Usual; if (!bPacked && MCMob_TextureExists(Ready)) return Ready;
 	}
-	else if (Material == Asset && (Asset == TEXT("copper") || Asset == TEXT("diamond") || Asset == TEXT("gold") || Asset == TEXT("iron") || Asset == TEXT("netherite"))) Palette = TEXT("minecraft:trim/") + Asset + TEXT("_darker");
-	FString Ns = TEXT("minecraft"), Path; if (!Texture.Split(TEXT(":"), &Ns, &Path)) Path = Texture; const FString Base = Ns + TEXT(":trims/entity/") + LayerType + TEXT("/") + Path; Palette = Full(Palette); const bool bDecal = MCReg_Num(Pt, TEXT("decal"), 0) != 0;
-	if (!bPalette && !bDecal) return TEXT("@") + Base; // createTextureWithNoPalette
-	const auto Packed = [](const FString& Id) { return MCGMCPackTextureFind(Id.Replace(TEXT(":"), TEXT(":textures/")) + TEXT(".png")) != nullptr; }; const FString PalPicture = Palette.Replace(TEXT(":"), TEXT(":palettes/"));
-	if (!bDecal && Ns == TEXT("minecraft") && Palette.StartsWith(TEXT("minecraft:trim/")) && !Packed(Base) && !Packed(PalPicture) && !Packed(TEXT("minecraft:palettes/trim_base")))
+	static TMap<FString, FString> Made; static int32 Of = -1; if (Of != MCPacks_Version()) { Of = MCPacks_Version(); Made.Reset(); } FString Key = Base + TEXT("|") + Colors; if (bOnLayers) for (const FMCArmorLayer& L : Layers) Key += TEXT("|") + L.Texture; if (const FString* Had = Made.Find(Key)) return *Had;
+	int32 W = 0, H = 0; TArray<uint8> Px; bool bMoves = false; const bool bRead = Colors.IsEmpty() ? MCArmor_Picture(Base, W, H, Px, bMoves) : MCArmor_Paletted(Base, Colors, W, H, Px); if (!bRead || Px.Num() < W * H * 4) return Made.Add(Key, TEXT("@") + Base); // shows that it is missing
+	if (bOnLayers)
 	{
-		const FString Ready = TEXT("trims/") + LayerType + TEXT("/") + Path + TEXT("_") + Palette.Mid(15); if (MCMob_TextureExists(Ready)) return Ready;
+		TBitArray<> There(false, W * H); for (const FMCArmorLayer& L : Layers) { int32 Lw = 0, Lh = 0; TArray<uint8> Lp; if (L.Tint.A && MCWorldTexture_Pixels(TEXT("mob/") + L.Texture, Lw, Lh, Lp) && Lp.Num() >= Lw * Lh * 4) for (int32 I = 0; I < W * H; ++I) if (Lp[(I / W * Lh / H * Lw + I % W * Lw / W) * 4 + 3] >= 26) There[I] = true; } for (int32 I = 0; I < W * H; ++I) if (!There[I]) Px[I * 4 + 3] = 0;
 	}
-	static TMap<FString, FString> Made; static int32 Version = -1; if (Version != MCPacks_Version()) { Version = MCPacks_Version(); Made.Reset(); }
-	FString Key = Base + TEXT("|") + (bPalette ? Palette : FString()); if (bDecal) for (const FMCArmorLayer& L : Layers) Key += TEXT("|") + L.Texture; if (const FString* F = Made.Find(Key)) return *F;
-	int32 W = 0, H = 0; TArray<uint8> Px; bool bP = false; if (!(bPalette ? MCArmor_Paletted(Base, Palette, W, H, Px) : MCArmor_Picture(Base, W, H, Px, bP)) || Px.Num() < W * H * 4) return Made.Add(Key, TEXT("@") + Base); // the missing picture
-	if (bDecal) // drawn at equal depth: only where a layer of the armour has drawn
-	{
-		TArray<uint8> Shown; Shown.Init(0, W * H);
-		for (const FMCArmorLayer& L : Layers) { int32 LW = 0, LH = 0; TArray<uint8> LP; if (L.Tint.A == 0 || !MCWorldTexture_Pixels(TEXT("mob/") + L.Texture, LW, LH, LP) || LP.Num() < LW * LH * 4) continue; for (int32 y = 0; y < H; ++y) for (int32 x = 0; x < W; ++x) if (LP[((y * LH / H) * LW + x * LW / W) * 4 + 3] >= 26) Shown[y * W + x] = 1; }
-		for (int32 i = 0; i < W * H; ++i) if (!Shown[i]) Px[i * 4 + 3] = 0;
-	}
-	const FString Name = FString::Printf(TEXT("trims/made/%08x_%dx%d"), FCrc::StrCrc32(*Key), W, H); TArray<FColor> C; C.SetNumUninitialized(W * H); for (int32 i = 0; i < W * H; ++i) C[i] = FColor(Px[i * 4 + 2], Px[i * 4 + 1], Px[i * 4], Px[i * 4 + 3]);
-	MCWorldTexture_Set(TEXT("mob/") + Name, W, H, C); MCItemModels::SetPicture(TEXT("mob/") + Name, W, H, Px); return Made.Add(Key, Name);
+	const FString Name = FString::Printf(TEXT("trims/made/%08x_%dx%d"), FCrc::StrCrc32(*Key), W, H); TArray<FColor> C; C.SetNumUninitialized(W * H); FMemory::Memcpy(C.GetData(), Px.GetData(), W * H * 4); MCWorldTexture_Set(TEXT("mob/") + Name, W, H, C); MCItemModels::SetPicture(TEXT("mob/") + Name, W, H, Px); return Made.Add(Key, Name);
 }
 
 FString MCArmor_AssetOfItem(const FString& Item)

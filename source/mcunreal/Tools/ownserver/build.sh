@@ -1,6 +1,8 @@
 #!/bin/bash
-# build.sh: makes Content/MCUnreal/Data/mcownserver.jar (JDK 25 and Mojang's official server jar as below; nothing is downloaded).
-cd "$(dirname "$0")"; J="C:/java/jdk-25/bin"; S="${S:-../../../mc264-data/server-26.4.1.jar}"; OUT=${OUT:-../../Content/MCUnreal/Data/mcownserver.jar}
-rm -rf out official; mkdir -p out/first official; "$J/javac.exe" -d out/first src/mcunreal/Unpack.java && "$J/java.exe" -cp out/first mcunreal.Unpack "$S" official || exit 1
-echo "-cp \"$(cat official/classpath.txt)\"" > cp.args; mkdir out/all; "$J/javac.exe" @cp.args -Xlint:-options -nowarn -d out/all src/mcunreal/*.java || { rm -rf out official cp.args; exit 1; }
-"$J/jar.exe" cf "$OUT" -C out/all . && ls -la "$OUT"; rm -rf out official cp.args
+# build.sh: makes Content/MCUnreal/Data/mcownserver.jar (JDK 25 and Mojang's official server jar as below; nothing is downloaded). What it needs of the jar is unpacked once into dev/wip/mods/jbuild.
+cd "$(dirname "$0")"; J="C:/java/jdk-25/bin"; S="${S:-G:/minecraftunreal/mc264-data/server-26.4.1.jar}"; OUT=${OUT:-../../Content/MCUnreal/Data/mcownserver.jar}; W=${W:-G:/minecraftunreal/dev/wip/mods/jbuild}
+mkdir -p "$W"; [ -s "$W/official/classpath.txt" ] || { "$J/javac.exe" -d "$W/first" src/mcunreal/Unpack.java && "$J/java.exe" -cp "$W/first" mcunreal.Unpack "$S" "$W/official" || exit 1; }
+echo "-cp \"$(cat "$W/official/classpath.txt");$W/stubs\"" > "$W/cp.args"; rm -rf "$W/all" "$W/stubs"; mkdir -p "$W/stubs"; [ -d stubs ] && "$J/javac.exe" -d "$W/stubs" $(find stubs -name "*.java"); rm -rf "$W/tables"; mkdir -p "$W/tables" # the table programs of tools/java, as part of this one: a mod loader takes no classes without a package
+for f in Physics BlockFacts BlockSounds Light Gameplay ItemUse ItemDefaults Tags; do [ -f ../java/Dump$f.java ] && { echo "package mcunreal.tables;"; sed -E 's/System\.exit\(0\);//; /VanillaRegistries\.createReloadableLookup/d; s/BuiltInRegistries\.DATA_COMPONENT_INITIALIZERS\.build\(lookup\)\.forEach\(p -> p\.apply\(\)\);//; s/[A-Za-z]+\.class\.getResourceAsStream\("\//net.minecraft.server.Main.class.getResourceAsStream("\//g; s/BuiltInRegistries\.ITEM\.getKey\(([a-z]+)\)\.getPath\(\)/Tables.name(BuiltInRegistries.ITEM.getKey(\1))/g' ../java/Dump$f.java; } > "$W/tables/Dump$f.java"; done
+"$J/javac.exe" "@$W/cp.args" -Xlint:-options -nowarn -d "$W/all" $(find src "$W/tables" -name "*.java") || exit 1
+[ -d resources ] && cp -r resources/. "$W/all/"; printf "MixinConfigs: mcunreal.mixins.json\nMain-Class: mcunreal.OwnStart\n" > "$W/manifest.txt"; "$J/jar.exe" cfm "$OUT" "$W/manifest.txt" -C "$W/all" . && ls -la "$OUT"

@@ -1,0 +1,10 @@
+modLoader = "lowcodefml"
+loaderVersion = "[1,)"
+license = "See the MCUnreal source"
+[[mods]]
+modId = "mcunreal_shadow"
+version = "1.0.0"
+displayName = "MCUnreal"
+description = "Shows the pages and displays of mods in MCUnreal."
+[[mixins]]
+config = "mcshadow.mixins.json"

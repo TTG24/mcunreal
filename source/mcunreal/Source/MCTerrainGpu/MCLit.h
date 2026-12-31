@@ -44,7 +44,7 @@ MCTERRAINGPU_API UTexture2D* MCLit_MakeClasses(const TArray<FMCLitRect>& Sprites
 // The relief of all sprites, once when the atlas is built (any resource pack): slope in RG, height in B, darkness of cracks in A; same layout, padding and levels as the atlas. Pixels: the atlas, first row on top; both textures keep their rows turned round like the game's atlas.
 MCTERRAINGPU_API UTexture2D* MCLit_MakeRelief(const TArray<FMCLitRect>& Sprites, const TArray<FColor>& Pixels, int32 AtlasW, int32 AtlasH, int32 Padding, int32 Levels);
 
-enum class EMCLitMaterial : uint8 { Solid, Water, Glass, GlassMesh, Model, Mesh, Sky, Num }; // GlassMesh and Mesh: for ProceduralMesh; Model and Mesh: mobs, items, special blocks, see Skin()
+enum class EMCLitMaterial : uint8 { Solid, Water, Glass, Model, Mesh, Sky, Num }; // Mesh: for ProceduralMesh; Model and Mesh: mobs, items, special blocks, see Skin()
 
 MCTERRAINGPU_API void MCLit_Quality(int32 Step); // 1 fast, 2 balanced, 3 everything: sets the mc.lit.* and engine settings of the look (command mc.lit.quality)
 

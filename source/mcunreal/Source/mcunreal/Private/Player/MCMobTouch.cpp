@@ -1,4 +1,5 @@
 #include "Player/MCMobTouch.h"
+#include "Player/MCPhysics.h"
 #include "Entity/MCEntityKeys.generated.h"
 #include "Entity/MCEntityStore.h"
 #include "Net/MCConnection.h"
@@ -18,8 +19,8 @@ namespace
 		bool Baby() const { return Meta(MCKey::AgeableMob::DATA_BABY_ID) != 0; }
 		bool Locked() const { return Meta(MCKey::AgeableMob::AGE_LOCKED) != 0; }
 		bool Tame() const { return (Meta(MCKey::TamableAnimal::DATA_FLAGS_ID) & 4) != 0; }
-		bool Mine() const { const FMCMetaValue* M = E.Metadata.Find(MCKey::TamableAnimal::DATA_OWNERUUID_ID); return M && M->IntVal && M->Str == C.GetProfileId().ToString(); } // isOwnedBy
-		bool Hurt() const // canHealNaturally; 23 = max_health, which the server leaves out as long as it is the kind's own (createAttributes)
+		bool Mine() const { const FMCMetaValue* M = E.Metadata.Find(MCKey::TamableAnimal::DATA_OWNERUUID_ID); return M && M->IntVal && M->Str == C.GetProfileId().ToString(); }
+		bool Hurt() const // 23 = max_health, which the server leaves out as long as it is the kind's own
 		{
 			return E.Health() > 0.0f && E.Health() < (float)E.AttrOr(23, T == TEXT("iron_golem") ? 100.0 : T == TEXT("cat") ? 10.0 : T == TEXT("wolf") ? (Tame() ? 40.0 : 8.0) : 15.0);
 		}
@@ -45,7 +46,7 @@ namespace
 			if (N.EndsWith(TEXT("_nautilus_armor"))) return MobIs(TEXT("can_wear_nautilus_armor")) && Open(6);
 			return N == TEXT("wolf_armor") && T == TEXT("wolf");
 		}
-		bool Open(int32 Slot) const // canUseSlot
+		bool Open(int32 Slot) const
 		{
 			if (T == TEXT("horse") || T.EndsWith(TEXT("llama")) || T == TEXT("skeleton_horse") || T == TEXT("zombie_horse")) return true;
 			if (T == TEXT("donkey") || T == TEXT("mule")) return Slot != 7 || (!Baby() && Tame());                  // AbstractHorse; the tame flag has the same bit
@@ -65,7 +66,7 @@ namespace
 			if (T == TEXT("axolotl")) { if (N == TEXT("water_bucket")) return Yes(); return Animal(); }
 			if (T == TEXT("cod") || T == TEXT("salmon") || T == TEXT("pufferfish") || T == TEXT("tropical_fish")) return N == TEXT("water_bucket") ? Yes() : FMCTouch();
 			if (T == TEXT("tadpole")) { const bool bLocked = Meta(MCKey::Tadpole::AGE_LOCKED) != 0; if (Is(TEXT("frog_food")) && !bLocked) return Yes(true); return N == TEXT("golden_dandelion") && !MobIs(TEXT("cannot_be_age_locked")) ? Yes(true) : N == TEXT("water_bucket") ? Yes() : FMCTouch(); }
-			if (T == TEXT("bee")) { if ((N == TEXT("wither_rose") || N.EndsWith(TEXT("eyeblossom"))) && Food()) return Yes(true); return Animal(); } // the flowers with a getBeeInteractionEffect
+			if (T == TEXT("bee")) { if ((N == TEXT("wither_rose") || N.EndsWith(TEXT("eyeblossom"))) && Food()) return Yes(true); return Animal(); }
 			if (T == TEXT("camel") || T == TEXT("camel_husk"))
 			{
 				if (bSneak && !Baby()) return Yes(); if (const FMCTouch W = Wear(); W.Result != EMCTouch::Pass) return W; if (Food()) return Say(EMCTouch::Server); return E.Passengers.Num() < 2 && !Baby() ? Say(EMCTouch::Consume) : Dandelion() ? Yes(true) : FMCTouch();
@@ -80,7 +81,7 @@ namespace
 				}
 				if (!Tame() && Food()) return Yes(); return Animal();
 			}
-			if (T == TEXT("ocelot")) { if (!Meta(MCKey::Ocelot::DATA_TRUSTING) && Food() && FVector::DistSquared(E.GetRenderPos(), GMCPlayer.Pos) < 9.0) return Yes(true); return Animal(); } // its goals run on the server only: temptGoal is null here
+			if (T == TEXT("ocelot")) { if (!Meta(MCKey::Ocelot::DATA_TRUSTING) && Food() && FVector::DistSquared(E.GetRenderPos(), GMCPlayer.Pos) < 9.0) return Yes(true); return Animal(); } // its goals run on the server only
 			if (T == TEXT("goat") && N == TEXT("bucket") && !Baby()) return Say(EMCTouch::Success, false, Meta(MCKey::Goat::DATA_IS_SCREAMING_GOAT) ? TEXT("entity.goat.screaming.milk") : TEXT("entity.goat.milk"));
 			if (T == TEXT("iron_golem")) return N == TEXT("iron_ingot") && Hurt() ? Yes(true) : FMCTouch();
 			if (T == TEXT("snow_golem")) return bShears && (Meta(MCKey::SnowGolem::DATA_PUMPKIN_ID, 16) & 16) != 0 ? Yes() : FMCTouch();
@@ -114,12 +115,12 @@ namespace
 				const FMCTouch A = Animal(); return A.Result == EMCTouch::Pass && Mine() ? Yes() : A; // sits down or stands up
 			}
 			if (T == TEXT("creeper")) return Is(TEXT("creeper_igniters")) ? Say(EMCTouch::Success, false, N == TEXT("fire_charge") ? TEXT("item.firecharge.use") : TEXT("item.flintandsteel.use"), 2) : FMCTouch();
-			if (T == TEXT("piglin")) return N == TEXT("gold_ingot") && !Meta(MCKey::Piglin::DATA_BABY_ID) && E.Equip[1].IsEmpty() ? Yes() : FMCTouch(); // canAdmire: BARTERING_ITEM, and it admires nothing yet (it would hold it in the other hand)
+			if (T == TEXT("piglin")) return N == TEXT("gold_ingot") && !Meta(MCKey::Piglin::DATA_BABY_ID) && E.Equip[1].IsEmpty() ? Yes() : FMCTouch(); // BARTERING_ITEM, and it admires nothing yet (it would hold it in the other hand)
 			if (T == TEXT("zombie_villager")) return N == TEXT("golden_apple") ? Say(EMCTouch::Consume) : FMCTouch(); // the effect that decides is not known here
 			if (T == TEXT("cushion")) return bSneak || Ridden() ? FMCTouch() : Say(EMCTouch::Consume); if (T == TEXT("leash_knot")) return Yes(); if (T == TEXT("interaction")) return Meta(MCKey::Interaction::DATA_RESPONSE_ID) ? Yes() : Say(EMCTouch::Consume);
 			static const TSet<FString> Rest = { TEXT("chicken"), TEXT("fox"), TEXT("frog"), TEXT("hoglin"), TEXT("rabbit"), TEXT("sniffer"), TEXT("turtle"), TEXT("polar_bear"), TEXT("squid"), TEXT("glow_squid") }; return Rest.Contains(T) ? Animal() : FMCTouch(); // nothing of their own; all other mobs pass
 		}
-		int32 Dye() const // DataComponents.DYE: the number of the colour
+		int32 Dye() const // the number of the colour
 		{
 			static const TCHAR* const Names[16] = { TEXT("white"), TEXT("orange"), TEXT("magenta"), TEXT("light_blue"), TEXT("yellow"), TEXT("lime"), TEXT("pink"), TEXT("gray"), TEXT("light_gray"), TEXT("cyan"), TEXT("purple"), TEXT("blue"), TEXT("brown"), TEXT("green"), TEXT("red"), TEXT("black") };
 			FString D = N; if (!D.RemoveFromEnd(TEXT("_dye"))) return -1; for (int32 i = 0; i < 16; ++i) if (D == Names[i]) return i; return -1;
@@ -154,14 +155,14 @@ namespace
 	{
 		const bool bCart = T.EndsWith(TEXT("minecart")), bFrame = T.EndsWith(TEXT("item_frame")), bStand = T == TEXT("armor_stand"), bAlive = !Boat() && !bCart && !bFrame && !bStand; if (T == TEXT("player") || (bAlive && E.IsLiving() && E.Health() <= 0)) return FMCTouch(); if ((bAlive || bStand) && Named()) return Yes();
 		if (bAlive || Boat()) { if (E.LeashHolder && (N == TEXT("shears") || E.LeashHolder == C.JoinGamePlayerId)) return Yes(); if (const FMCTouch X = First(); X.Result != EMCTouch::Pass) return X; }
-		if (Boat()) return !bSneak || T.Contains(TEXT("chest")) ? Yes() : FMCTouch(); if (bCart) return Cart(); if (bStand) return Say(EMCTouch::Server); if (bFrame) { const FMCMetaValue* In = E.Metadata.Find(MCKey::ItemFrame::DATA_ITEM); return !N.IsEmpty() || (In && In->ItemCount > 0) ? Yes() : FMCTouch(); }
+		if (Boat()) return !bSneak || T.Contains(TEXT("chest")) ? Yes() : FMCTouch(); if (bCart) return Cart(); if (bStand) return Say(EMCTouch::Server); if (bFrame) { const FMCMetaValue* In = E.Metadata.Find(MCKey::ItemFrame::DATA_ITEM); return !N.IsEmpty() || (In && In->Stack()) ? Yes() : FMCTouch(); }
 		if (T == TEXT("villager")) return Yes(); if (T == TEXT("wandering_trader")) return !Baby() ? Say(EMCTouch::Server) : N == TEXT("golden_dandelion") ? Yes() : FMCTouch(); const FMCTouch X = T.EndsWith(TEXT("horse")) || T.EndsWith(TEXT("llama")) || T == TEXT("donkey") || T == TEXT("mule") ? Horse() : T == TEXT("sheep") || T == TEXT("cow") || T == TEXT("mooshroom") ? Farm() : T == TEXT("allay") || T == TEXT("copper_golem") ? Helper(Hand) : Mob(Hand);
 		return X.Result == EMCTouch::Pass && E.IsLiving() ? Wear() : X;
 	}
 	FMCTouch First() const // spawn eggs, shears and leads work on every kind
 	{
 		const bool bBoat = Boat(); if (!bBoat && N.EndsWith(TEXT("_spawn_egg"))) return Say(EMCTouch::Server); // a young one of it, or not: the server knows
-		if (N == TEXT("shears") && !bBoat && !bSneak && !Ridden() && T != TEXT("wandering_trader") && T != TEXT("villager") && (T != TEXT("wolf") || Mine())) // canShearEquipment, attemptToShearEquipment: everything the Equippable of which can be sheared
+		if (N == TEXT("shears") && !bBoat && !bSneak && !Ridden() && T != TEXT("wandering_trader") && T != TEXT("villager") && (T != TEXT("wolf") || Mine())) // everything the Equippable of which can be sheared
 		{
 			const auto Off = [](const FMCEquipItem& I) { if (I.IsEmpty()) return false; const FString& W = MCItemModels::NameOf(I.ItemId); return W == TEXT("saddle") || W == TEXT("wolf_armor") || W.EndsWith(TEXT("_harness")) || W.EndsWith(TEXT("_horse_armor")) || W.EndsWith(TEXT("_nautilus_armor")) || W.EndsWith(TEXT("_carpet")); };
 			if (T != TEXT("sulfur_cube") && (Off(E.Equip[6]) || Off(E.Equip[7]))) return Yes();
