@@ -80,10 +80,10 @@ void AMCEntityActor::SetShown(bool b) { for (UProceduralMeshComponent* C : { Mes
 // ---- every frame
 void AMCEntityActor::DrawFrame(float Pt)
 {
-	const FMCEntityRecord* R = RecordOf(Eid); const APlayerController* P = Player(*this); if (R && P && P->PlayerCameraManager) { bool bShow = Shows(*R, Pt); Shown.Add(bShow); bShow = bShow && !Covered(*R, Pt); SetShown(bShow); if (!bShow) return; } if (R) DrawOutline(*R);
+	const FMCEntityRecord* R = RecordOf(Eid); const APlayerController* P = Player(*this); if (R && P && P->PlayerCameraManager) { bool bShow; { FMCZone Z(TEXT("shows")); bShow = Shows(*R, Pt); Shown.Add(bShow); bShow = bShow && !Covered(*R, Pt); } { FMCZone Z(TEXT("setshown")); SetShown(bShow); } if (!bShow) return; } if (R) { FMCZone Z(TEXT("outline")); DrawOutline(*R); }
 	if (R && MCModShapes::Whole(Eid)) return DrawModShape(*R, Pt); if (MCModShapes::More(Eid) || MoreSections) { FMCItemMeshes M; MCModShapes::Emit(Eid, false, M); if (!MoreComp) MoreComp = MakePart(); const FVector Here = Unreal(R ? Place(*R, Pt) : LastDrawn); MoreSections = MCItemModels::Upload(MoreComp, M, MoreSections, 0, MCGpuModels::On() && !MeshComp->bRenderCustomDepth ? &Here : nullptr); }
 	if (Thing) { FMCZone Z(TEXT("things")); if (R) DrawThing(*R, Pt); return; } if (!Visual) { if (ItemId > 0 && bItemPlaced) DrawItem(R, Pt); return; }
-	FMCItemMeshes Flames; LastDrawn = Visual->Render(MeshComp, Pt, MCEyes::LightAt(GetWorld(), LastDrawn), &Flames); SetActorLocation(Unreal(LastDrawn)); DrawFlames(Flames); if (R) { DrawNameTag(*R, LastDrawn, R->GetRenderYaw()); DrawLeash(*R, LastDrawn, R->GetRenderYaw(), Pt); }
+	FMCItemMeshes Flames; FVector2D Lit; { FMCZone Z(TEXT("light")); Lit = MCEyes::LightAt(GetWorld(), LastDrawn); } LastDrawn = Visual->Render(MeshComp, Pt, Lit, &Flames); { FMCZone Z(TEXT("place")); SetActorLocation(Unreal(LastDrawn)); } { FMCZone Z(TEXT("flames")); DrawFlames(Flames); } if (R) { FMCZone Z(TEXT("tag")); DrawNameTag(*R, LastDrawn, R->GetRenderYaw()); DrawLeash(*R, LastDrawn, R->GetRenderYaw(), Pt); }
 }
 
 void AMCEntityActor::DrawModShape(const FMCEntityRecord& R, float Pt) // a mod draws it by itself: only fire, shadow, name and leash are ours
@@ -117,7 +117,14 @@ void AMCEntityActor::DrawItem(const FMCEntityRecord* R, float Pt)
 	MCItemEntity_Emit(ItemId, ItemCount, X.Age, R ? R->Anim.BobOffset : 0, X.Light, FMCPose(), M, R ? &Tint : nullptr, Damage); Shadow(X.At, 0.15f, 0.75f, M); ItemSections = MCItemModels::Upload(MeshComp, M, ItemSections, 0, MCGpuModels::On() && !MeshComp->bRenderCustomDepth ? &Here : nullptr); DrawFlames(Flames); if (R) DrawNameTag(*R, X.At, R->GetRenderYaw());
 }
 
-void AMCEntityActor::DrawFlames(const FMCItemMeshes& M) { if (!FlameComp && M.Num()) FlameComp = MakePart(); if (FlameComp) MCItemModels::Upload(FlameComp, M, 2); } // a mesh of their own: an outline goes around the creature and not around its fire
+void AMCEntityActor::DrawFlames(const FMCItemMeshes& M)
+{
+	if (MCGpuModels::On() && !MeshComp->bRenderCustomDepth) // like everything else to the card, but not for the rays: fire casts no shadow. As a mesh of the engine's, made anew in every picture, forty burning zombies took longer than two hundred creatures
+	{
+		if (FlameComp) Empty(FlameComp); for (const auto& F : M) if (UMaterialInterface* Mat = MCWorldTextureMaterial(F.Key, false)) MCGpuModels::Mesh(F.Value, Mat, GetActorLocation(), 0, false); return;
+	}
+	if (!FlameComp && M.Num()) FlameComp = MakePart(); if (FlameComp) MCItemModels::Upload(FlameComp, M, 2);
+} // a mesh of their own: an outline goes around the creature and not around its fire
 void AMCEntityActor::Shadow(const FVector& At, float Radius, float Strength, FMCItemMeshes& Out) const { FMCVisualCtx Eye; if (Radius <= 0 || !MCEyes::See(GetWorld(), Eye)) return; FMCModelMesh M; MCEntityShadow_Draw(GetWorld(), At, Eye.CameraPos, Radius, Strength, M); if (M.P.Num()) Out.Add(TEXT("misc/shadow|a"), MoveTemp(M)); }
 void AMCEntityActor::DrawLeash(const FMCEntityRecord& R, const FVector& At, float YRot, float Pt)
 {

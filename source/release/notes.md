@@ -1,8 +1,20 @@
-**New in 1.0.9**
+**New in 1.0.10**
+
+- **Fixed: your own skin** is now there in your own worlds (hand, F5, inventory) and on the friends page.
+- **Fixed: the mouse** is no longer taken when you minimize another program.
+- **Fixed (ULTRA): the outlines in water** round blocks, your arm and the lower edge of the picture, and the cut-off shadow of your own body.
+- **New: zoom.** Hold C, and turn the mouse wheel to go nearer or farther. Another key can be chosen in the key binds or in the accessibility settings.
+- **New: 3D skin layers** (Advanced Graphics, off at first): hats, jackets and sleeves stand out from the body.
+- **ULTRA looks better:** clouds throw shadows, hills and forests far away do too, mirrors and water show creatures and items with their real pictures, and the grain in soft sun shadows on your hand and on the ground is gone while you move.
+- **Resource packs in the LabPBR format** (ULTRA and FABULOUS): the relief, shine, metal and glow of their blocks. New, and so far only tried with a small pack of our own.
+- **Block clouds** can be seen from above in ULTRA.
+- **Faster:** at 128 chunks the drawing takes about half the time it took, most of all while flying. Rooms with many torches need about a third less of the graphics card in ULTRA.
+
+**New in 1.0.9** (the version before)
 
 - **Fixed: "Bundled server failed to start" after an update.** When the launcher was paused or closed during the last minute of an update, it later offered "Play" although the files for own worlds were still the old ones. Now it finishes the update first, and it repairs copies where this has already happened. No world was damaged by it.
 
-**New in 1.0.8** (the version before)
+**New in 1.0.8**
 
 - **Mods, as a beta: Fabric (with Fabric API), NeoForge and Forge.** Choose one in the launcher (Settings) and put the mods into the folder. New blocks, items, creatures, fluids, effects, particles and sounds work, and so do the pages, keys, maps and displays that mods bring.
 - How: your own Minecraft runs unseen beside MCUnreal and shows what the mods draw. It needs about 1.3 GB of memory more, and only when a mod wants it. Without mods nothing of it runs.

@@ -38,10 +38,13 @@ struct FMCLitSprite
 	float Glow = 0.0f, Rough = 0.88f; EMCLitKind Kind = EMCLitKind::Plain; bool bBig = false; float Specular = 0.25f, Metal = 0.0f, Relief = 1.0f; // Metal in 15 steps; Relief: height of the generated relief, 0..1; bBig: not 16 x 16 pixels, or with holes in it: no parallax, its ray would come out at a hole and one could see through the block
 	FColor Pack() const { const auto B = [](float F) { return (uint8)FMath::RoundToInt32(FMath::Clamp(F, 0.0f, 1.0f) * 255); }; return FColor(B(Glow), B(Rough), (uint8)((uint8)Kind | (bBig ? 8 : 0) | (uint8)FMath::RoundToInt32(FMath::Clamp(Metal, 0.0f, 1.0f) * 15) << 4), B(Specular)); }
 };
-struct FMCLitRect { FString Name; int32 X, Y, W, H; }; // a sprite in the atlas, first row on top
+struct FMCLitPic { int32 W = 0, H = 0; const uint8* BGRA = nullptr; }; // first row on top
+struct FMCLitRect { FString Name; int32 X, Y, W, H; FMCLitPic Normal, Spec; /* "_n" and "_s" of a resource pack in the LabPBR format, if it has them */ }; // a sprite in the atlas, first row on top
 MCTERRAINGPU_API FMCLitSprite MCLit_Sprite(const FString& TextureName); // "gold_block", without "block/"
 MCTERRAINGPU_API UTexture2D* MCLit_MakeClasses(const TArray<FMCLitRect>& Sprites, const TArray<FColor>& Pixels, int32 AtlasW, int32 AtlasH);
 // The relief of all sprites, once when the atlas is built (any resource pack): slope in RG, height in B, darkness of cracks in A; same layout, padding and levels as the atlas. Pixels: the atlas, first row on top; both textures keep their rows turned round like the game's atlas.
+// Smoothness, reflection, metal and glow of every pixel, for packs that bring "_s" pictures: r roughness, g specular, b glow, a 0 nothing said, half: said, 1: metal. One black pixel when no pack does. The one made last is MCLit_Made()
+MCTERRAINGPU_API void MCLit_MakeMade(const TArray<FMCLitRect>& Sprites, int32 AtlasW, int32 AtlasH, int32 Padding, int32 Levels); MCTERRAINGPU_API UTexture2D* MCLit_Made();
 MCTERRAINGPU_API UTexture2D* MCLit_MakeRelief(const TArray<FMCLitRect>& Sprites, const TArray<FColor>& Pixels, int32 AtlasW, int32 AtlasH, int32 Padding, int32 Levels);
 
 enum class EMCLitMaterial : uint8 { Solid, Water, Glass, Model, Mesh, Sky, Num }; // Mesh: for ProceduralMesh; Model and Mesh: mobs, items, special blocks, see Skin()

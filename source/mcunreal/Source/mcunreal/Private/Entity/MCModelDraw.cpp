@@ -1,4 +1,5 @@
 #include "Entity/MCModelDraw.h"
+#include "Entity/MCSkin3D.h"
 #include "RenderingThread.h"
 #include "Entity/MCSkins.h"
 #include "TextureResource.h"
@@ -8,6 +9,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Render/MCWorldMaterial.h"
+#include "Render/MCLook.h"
 #include "Render/MCTextureUtil.h"
 #include "Net/MCServerPacks.h"
 
@@ -52,6 +54,7 @@ bool MCWorldTexture_Pixels(const FString& Name, int32& W, int32& H, TArray<uint8
 // The packs changed: refill the textures in place, so every material that uses them stays valid.
 void MCWorldTexture_ReloadPacks()
 {
+	MCLook_SheetForget();
 	for (const FString& Name : TexFiles)
 	{
 		UTexture2D* T = Texs.FindRef(Name); if (!T) continue;
@@ -70,7 +73,7 @@ void MCWorldTexture_ReloadPacks()
 
 void MCWorldTexture_Set(const FString& Name, int32 W, int32 H, const TArray<FColor>& Px)
 {
-	if (Px.Num() < W * H) return;
+	if (Px.Num() < W * H) return; if (Texs.Contains(Name)) MCLook_SheetForget();
 	UTexture2D*& T = Texs.FindOrAdd(Name);
 	if (!T)
 	{
@@ -149,7 +152,7 @@ void MCModel_Emit(const mcm::ModelPart& P, FMCPose Ps, const FColor& Tint, uint8
 	if (P.zRot != 0) Ps.Rot(ZP, P.zRot); if (P.yRot != 0) Ps.Rot(YP, P.yRot); if (P.xRot != 0) Ps.Rot(XP, P.xRot);
 	if (P.xScale != 1 || P.yScale != 1 || P.zScale != 1) Ps.Scale(P.xScale, P.yScale, P.zScale);
 	const FVector L0 = GMCModelLight[0], L1 = GMCModelLight[1];
-	if (!P.skipDraw) for (const mcm::Polygon& G : P.Def->Faces)
+	if (!P.skipDraw) for (const mcm::Polygon& G : FMCSkin3D::Of(*P.Def).Faces)
 	{
 		const FVector N = Ps.Normal(G.Normal[0], G.Normal[1], G.Normal[2]); const double Li = FMath::Min(1.0, (FMath::Max(0.0, L0 | N) + FMath::Max(0.0, L1 | N)) * 0.6 + 0.4);
 		const FColor C((uint8)(Tint.R * Li + 0.5), (uint8)(Tint.G * Li + 0.5), (uint8)(Tint.B * Li + 0.5), Overlay); const int32 B = O.P.Num();

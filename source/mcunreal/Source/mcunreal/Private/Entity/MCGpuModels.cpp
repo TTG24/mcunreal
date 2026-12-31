@@ -1,5 +1,7 @@
 // MCGpuModels.cpp: see MCGpuModels.h.
 #include "Entity/MCGpuModels.h"
+#include "Entity/MCSkin3D.h"
+#include "Gui/MCProfiler.h"
 #include "MCUltra.h"
 #include "Render/MCLookLamps.h"
 #include "Render/MCLook.h"
@@ -17,7 +19,7 @@ static TAutoConsoleVariable<int32> CVarGpuModels(TEXT("mc.render.gpumodels"), 1,
 bool MCGpuModels::On() { static const bool b = CVarGpuModels.GetValueOnAnyThread() != 0; return b; }
 
 static constexpr int32 GLayers = 3; static FMCGpuModelFrame GFrames[GLayers]; static bool bGOpen[GLayers] = {}; static TWeakObjectPtr<UMCModelGpuComponent> GComps[GLayers];
-struct FRun { uint64 Key; int32 First, Num; }; struct FTrail { TArray<uint64> Parts; TArray<FRun> Runs; TMap<uint64, int32> WasParts; TMap<uint64, FIntPoint> WasRuns; TArray<FVector3f> WasFresh; FVector WasOrigin = FVector::ZeroVector; }; static FTrail GTrails[GLayers]; // keys of what this frame holds, and the last one
+struct FRun { uint64 Key; int32 First, Num; }; struct FTrail { TArray<uint64> Parts; TArray<FRun> Runs; TArray<uint64> WasParts; TArray<FRun> WasRuns; TArray<FVector3f> WasFresh; FVector WasOrigin = FVector::ZeroVector; }; static FTrail GTrails[GLayers]; // keys of what this frame holds, and the last one
 static uint64 GWho = 0; static int32 GNth = 0, GLayer = 0; static uint64 NextKey() { return GWho ? GWho << 16 | (uint32)(GNth++ & 0xffff) : 0; }
 static const TArray<TPair<uint64, int32>>* GEach = nullptr; void MCGpuModels::Each(const TArray<TPair<uint64, int32>>* Of) { GEach = Of; }
 void MCGpuModels::Who(uint64 Id, int32 Layer) { GWho = Id; GNth = 0; GLayer = Layer; }
@@ -69,10 +71,10 @@ static void Part(FMCGpuModelFrame& F, TArray<FUintVector2>& Quads, const mcm::Mo
 	if (!P.visible) return;
 	Ps.Translate(P.x / 16.0, P.y / 16.0, P.z / 16.0); if (P.zRot != 0) Ps.Rot(ZP, P.zRot); if (P.yRot != 0) Ps.Rot(YP, P.yRot); if (P.xRot != 0) Ps.Rot(XP, P.xRot);
 	if (P.xScale != 1 || P.yScale != 1 || P.zScale != 1) Ps.Scale(P.xScale, P.yScale, P.zScale);
-	if (!P.skipDraw && P.Def->Faces.size())
+	if (const mcm::PartDef& Def = FMCSkin3D::Of(*P.Def); !P.skipDraw && Def.Faces.size())
 	{
-		const FFixedPart& S = Fixed(*P.Def); const int32 Index = F.Parts.Num(); FMCGpuModelPart& O = F.Parts.AddDefaulted_GetRef(); const auto Row = [&Ps](int32 r, double Move) { return FVector4f((float)(Ps.M[r][0] * 6.25), (float)(Ps.M[r][1] * 6.25), (float)(Ps.M[r][2] * 6.25), (float)(Ps.M[r][3] * 100.0 + Move)); }; // 1/16 block to Unreal units
-		O.X = Row(0, At.X); O.Y = Row(2, At.Y); O.Z = Row(1, At.Z); if (GHeads.Num() && GWho && P.Def->Name == "head") if (FHeadAt* Hd = GHeads.Find(GWho)) { Hd->X = FVector4(O.X); Hd->Y = FVector4(O.Y); Hd->Z = FVector4(O.Z); Hd->At = F.Origin; Hd->bSeen = true; } O.Tint = Tint; O.Light = Light; O.Lift = Lift; if (MCLook_On()) { O.Pad = GHue | (Hollow(*P.Def) ? 256u : 0u); GTrails[GLayer].Parts.Add(NextKey()); } for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)Index));
+		const FFixedPart& S = Fixed(Def); const int32 Index = F.Parts.Num(); FMCGpuModelPart& O = F.Parts.AddDefaulted_GetRef(); const auto Row = [&Ps](int32 r, double Move) { return FVector4f((float)(Ps.M[r][0] * 6.25), (float)(Ps.M[r][1] * 6.25), (float)(Ps.M[r][2] * 6.25), (float)(Ps.M[r][3] * 100.0 + Move)); }; // 1/16 block to Unreal units
+		O.X = Row(0, At.X); O.Y = Row(2, At.Y); O.Z = Row(1, At.Z); if (GHeads.Num() && GWho && P.Def->Name == "head") if (FHeadAt* Hd = GHeads.Find(GWho)) { Hd->X = FVector4(O.X); Hd->Y = FVector4(O.Y); Hd->Z = FVector4(O.Z); Hd->At = F.Origin; Hd->bSeen = true; } O.Tint = Tint; O.Light = Light; O.Lift = Lift; if (MCLook_On()) { O.Pad = GHue | (Hollow(Def) ? 256u : 0u); GTrails[GLayer].Parts.Add(NextKey()); } for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)Index));
 		if (GFur > 0) { const FMCGpuModelPart Skin = F.Parts[Index]; for (int32 k = 1; k <= GFur; ++k) { const int32 At2 = F.Parts.Add(Skin); F.Parts[At2].Lift = Lift + GFurStep * k; F.Parts[At2].Pad |= (uint32)(k | GFur << 4) << 16; GTrails[GLayer].Parts.Add(NextKey()); for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)At2)); } } // layers of fur over the skin
 	}
 	for (mcm::ModelPart& C : P.Kids()) Part(F, Quads, C, Ps, Tint, Light, Lift, At);
@@ -86,15 +88,15 @@ void MCGpuModels::Model(const mcm::ModelPart& Root, const FMCPose& Pose, const F
 uint32 MCGpuModels::QuadKey(const FMCModelMesh& S, int32 A, int32 C) { const FIntVector K[2] = { FIntVector(FMath::RoundToInt32(S.P[A].X * 50), FMath::RoundToInt32(S.P[A].Y * 50), FMath::RoundToInt32(S.P[A].Z * 50)), FIntVector(FMath::RoundToInt32(S.P[C].X * 50), FMath::RoundToInt32(S.P[C].Y * 50), FMath::RoundToInt32(S.P[C].Z * 50)) }; return FCrc::MemCrc32(K, sizeof(K)); }
 
 // A face whose picture has holes: for the rays only its solid pixels, in runs. false: it has none (or is too big), then the whole face counts
-static bool CutOut(FMCGpuModelFrame& F, const FMCSkinMask& M, const FMCModelMesh& S, int32 A, int32 B, int32 C, int32 D, const FVector& Off, uint32 Hue)
+static bool CutOut(FMCGpuModelFrame& F, const FMCSkinMask& M, const FMCModelMesh& S, int32 A, int32 B, int32 C, int32 D, const FVector& Off, uint32 Hue, const FVector4f& Sheet)
 {
 	const FVector2D U = S.UV[A], Ub = S.UV[B] - U, Ud = S.UV[D] - U; const bool bTurn = FMath::Abs(Ub.X) < FMath::Abs(Ub.Y); const double Du = bTurn ? Ud.X : Ub.X, Dv = bTurn ? Ub.Y : Ud.Y; const double Fw = FMath::Abs(Du) * M.W, Fh = FMath::Abs(Dv) * M.H; if (Fw < 1.5 || Fh < 1.5 || Fw > 40 || Fh > 40) return false;
 	const int32 X0 = FMath::FloorToInt32(FMath::Min(U.X, U.X + Du) * M.W + 0.3), Y0 = FMath::FloorToInt32(FMath::Min(U.Y, U.Y + Dv) * M.H + 0.3), Nx = FMath::RoundToInt32(Fw), Ny = FMath::RoundToInt32(Fh); bool bAny = false; for (int32 y = 0; y < Ny && !bAny; ++y) for (int32 x = 0; x < Nx; ++x) if (!M.Solid(X0 + x, Y0 + y)) { bAny = true; break; } if (!bAny) return false; if (F.Cut.Num() > 4 * 24000) return true;
 	const FVector P0 = S.P[A] + Off, Ex = (bTurn ? S.P[D] : S.P[B]) - S.P[A], Ey = (bTurn ? S.P[B] : S.P[D]) - S.P[A]; const auto At = [&](double x, double y) { const double u = ((X0 + x) / M.W - U.X) / Du, v = ((Y0 + y) / M.H - U.Y) / Dv; return FVector3f(P0 + Ex * u + Ey * v); }; const uint32 Li = (S.L.IsValidIndex(A) ? PackLight(S.L[A]) : 0) | Hue << 16;
 	for (int32 y = 0; y < Ny; ++y) for (int32 x = 0; x < Nx;)
 	{
-		if (!M.Solid(X0 + x, Y0 + y)) { ++x; continue; } int32 e = x + 1; while (e < Nx && M.Solid(X0 + e, Y0 + y)) ++e; const FColor T = M.Mean; const uint32 Col = PackColor(FColor((uint8)(T.R * S.C[A].R / 255), (uint8)(T.G * S.C[A].G / 255), (uint8)(T.B * S.C[A].B / 255), 255));
-		for (const FVector3f& P : { At(x, y), At(e, y), At(e, y + 1), At(x, y + 1) }) { FMCGpuModelVertex& O = F.Cut.AddDefaulted_GetRef(); O.P = P; O.Color = Col; O.Light = Li; } x = e;
+		if (!M.Solid(X0 + x, Y0 + y)) { ++x; continue; } int32 e = x + 1; while (e < Nx && M.Solid(X0 + e, Y0 + y)) ++e; const FColor T = Sheet.Z > 0 ? FColor::White : M.Mean; const uint32 Col = PackColor(FColor((uint8)(T.R * S.C[A].R / 255), (uint8)(T.G * S.C[A].G / 255), (uint8)(T.B * S.C[A].B / 255), 255));
+		for (const FIntPoint& Q : { FIntPoint(x, y), FIntPoint(e, y), FIntPoint(e, y + 1), FIntPoint(x, y + 1) }) { FMCGpuModelVertex& O = F.Cut.AddDefaulted_GetRef(); O.P = At(Q.X, Q.Y); O.UV = Sheet.Z > 0 ? FVector2f(Sheet.X + (float)(X0 + Q.X) / M.W * Sheet.Z, Sheet.Y + (float)(Y0 + Q.Y) / M.H * Sheet.W) : FVector2f(-1, -1); O.Color = Col; O.Light = Li; } x = e;
 	}
 	return true;
 }
@@ -102,8 +104,8 @@ static bool CutOut(FMCGpuModelFrame& F, const FMCSkinMask& M, const FMCModelMesh
 static MCGpuModels::FKept* GKeep = nullptr;
 void MCGpuModels::Mesh(const FMCModelMesh& S, UMaterialInterface* M, const FVector& At, int32 Layer, bool bRays, const TSet<uint32>* Foil)
 {
-	if (!M || !S.P.Num()) return; const FMCSkinMask* Mask = bRays && MCLook_On() ? MCLook_Mask(M) : nullptr; M = MCLook_For(M, false); const uint32 Hue = MCLook_On() ? MCLook_HueAt(At) : 0; if (!Layer) Layer = GLayer; FMCGpuModelFrame& F = Frame(Layer); TArray<FUintVector2>& Quads = F.Quads.FindOrAdd(M); const FVector Off = At - F.Origin; const int32 First = F.Fresh.Num(), FirstCut = F.Cut.Num();
-	const auto Quad = [&](int32 A, int32 B, int32 C, int32 D) { const uint32 Shine = Foil && Foil->Contains(MCGpuModels::QuadKey(S, A, C)) ? 1u << 24 : 0u; const bool bHoles = Mask && C != D && CutOut(F, *Mask, S, A, B, C, D, Off, Hue); Quads.Add(FUintVector2((uint32)F.Fresh.Num() | 0x80000000u, 0)); for (const int32 i : { A, B, C, D }) { FMCGpuModelVertex& O = F.Fresh.AddDefaulted_GetRef(); O.P = FVector3f(S.P[i] + Off); O.UV = FVector2f(S.UV[i]); O.Color = PackColor(S.C[i]); O.Light = (S.L.IsValidIndex(i) ? PackLight(S.L[i]) : 0) | Hue << 16 | (bRays && !bHoles ? 0u : !bRays ? 1u << 23 : 1u << 25) | Shine; } };
+	if (!M || !S.P.Num()) return; const FMCSkinMask* Mask = bRays && MCLook_On() ? MCLook_Mask(M) : nullptr; const FVector4f Sheet = Mask ? MCLook_Sheet(M) : FVector4f(0, 0, 0, 0); M = MCLook_For(M, false); const uint32 Hue = MCLook_On() ? MCLook_HueAt(At) : 0; if (!Layer) Layer = GLayer; FMCGpuModelFrame& F = Frame(Layer); TArray<FUintVector2>& Quads = F.Quads.FindOrAdd(M); const FVector Off = At - F.Origin; const int32 First = F.Fresh.Num(), FirstCut = F.Cut.Num();
+	const auto Quad = [&](int32 A, int32 B, int32 C, int32 D) { const uint32 Shine = Foil && Foil->Contains(MCGpuModels::QuadKey(S, A, C)) ? 1u << 24 : 0u; const bool bHoles = Mask && C != D && CutOut(F, *Mask, S, A, B, C, D, Off, Hue, Sheet); Quads.Add(FUintVector2((uint32)F.Fresh.Num() | 0x80000000u, 0)); for (const int32 i : { A, B, C, D }) { FMCGpuModelVertex& O = F.Fresh.AddDefaulted_GetRef(); O.P = FVector3f(S.P[i] + Off); O.UV = FVector2f(S.UV[i]); O.Color = PackColor(S.C[i]); O.Light = (S.L.IsValidIndex(i) ? PackLight(S.L[i]) : 0) | Hue << 16 | (bRays && !bHoles ? 0u : !bRays ? 1u << 23 : 1u << 25) | Shine; } };
 	const TArray<int32>& T = S.T; int32 t = 0;
 	while (t + 2 < T.Num())
 	{
@@ -133,18 +135,21 @@ bool MCGpuModels::Play(const FKept& K, const FVector& At)
 
 void MCGpuModels::Me(const FMCModelMesh& S, UMaterialInterface* M, const FVector& At)
 {
-	if (!M || !S.P.Num()) return; const FMCSkinMask* Mask = MCLook_Mask(M); FMCGpuModelFrame& F = Frame(0); const FVector Off = At - F.Origin; const TArray<int32>& T = S.T; const int32 Was = F.Cut.Num();
-	for (int32 t = 0; t + 5 < T.Num(); t += 6) { const int32 A = T[t], B = T[t + 1], C = T[t + 2], D = T[t + 5] == A || T[t + 5] == C ? T[t + 4] : T[t + 5]; if (Mask && CutOut(F, *Mask, S, A, B, C, D, Off, 0)) continue; for (const int32 i : { A, B, C, D }) { FMCGpuModelVertex& O = F.Me.AddDefaulted_GetRef(); O.P = FVector3f(S.P[i] + Off); const FColor Mn = Mask ? Mask->Mean : FColor(150, 120, 100); O.Color = PackColor(FColor((uint8)(Mn.R * S.C[i].R / 255), (uint8)(Mn.G * S.C[i].G / 255), (uint8)(Mn.B * S.C[i].B / 255))); O.Light = S.L.IsValidIndex(i) ? PackLight(S.L[i]) : 0; } }
+	if (!M || !S.P.Num()) return; const FMCSkinMask* Mask = MCLook_Mask(M); MCLook_For(M, false); const FVector4f Sheet = MCLook_Sheet(M); FMCGpuModelFrame& F = Frame(0); const FVector Off = At - F.Origin; const TArray<int32>& T = S.T; const int32 Was = F.Cut.Num();
+	for (int32 t = 0; t + 5 < T.Num(); t += 6) { const int32 A = T[t], B = T[t + 1], C = T[t + 2], D = T[t + 5] == A || T[t + 5] == C ? T[t + 4] : T[t + 5]; if (Mask && CutOut(F, *Mask, S, A, B, C, D, Off, 0, Sheet)) continue; for (const int32 i : { A, B, C, D }) { FMCGpuModelVertex& O = F.Me.AddDefaulted_GetRef(); O.P = FVector3f(S.P[i] + Off); O.UV = Sheet.Z > 0 ? FVector2f(Sheet.X + (float)S.UV[i].X * Sheet.Z, Sheet.Y + (float)S.UV[i].Y * Sheet.W) : FVector2f(-1, -1); const FColor Mn = Sheet.Z > 0 ? FColor::White : Mask ? Mask->Mean : FColor(150, 120, 100); O.Color = PackColor(FColor((uint8)(Mn.R * S.C[i].R / 255), (uint8)(Mn.G * S.C[i].G / 255), (uint8)(Mn.B * S.C[i].B / 255))); O.Light = S.L.IsValidIndex(i) ? PackLight(S.L[i]) : 0; } }
 	F.Me.Append(F.Cut.GetData() + Was, F.Cut.Num() - Was); F.Cut.SetNum(Was);
 }
 
+// Where something of this picture was in the last one. Things come in the same order nearly always: the one behind the last that was found is looked at first, and only when it is another one all are searched. Tables of all of them, made anew in every picture, took a third of a millisecond with 200 creatures
+template<typename TKey> struct TSame { const TArray<TKey>& Was; TMap<uint64, int32> All; int32 Next = 0; explicit TSame(const TArray<TKey>& W) : Was(W) {} static uint64 Of(uint64 K) { return K; } static uint64 Of(const FRun& R) { return R.Key; } int32 Find(uint64 K) { if (!Was.IsValidIndex(Next) || Of(Was[Next]) != K) { if (!All.Num()) { All.Reserve(Was.Num()); for (int32 i = 0; i < Was.Num(); ++i) if (Of(Was[i])) All.Add(Of(Was[i]), i); } const int32* At = All.Find(K); if (!At) return INDEX_NONE; Next = *At; } return Next++; } };
+
 static void Trail(FMCGpuModelFrame& F, FTrail& T) // finds every part and every run of quads of the last frame again
 {
-	const FVector3f Moved(T.WasOrigin - F.Origin); const bool bSame = T.WasOrigin == F.Origin; TMap<uint64, int32> Parts; TMap<uint64, FIntPoint> Runs; Parts.Reserve(T.Parts.Num());
-	if (T.Parts.Num() == F.Parts.Num()) { F.Before.SetNumUninitialized(F.Parts.Num()); for (int32 i = 0; i < F.Parts.Num(); ++i) { const int32* W = bSame && T.Parts[i] ? T.WasParts.Find(T.Parts[i]) : nullptr; F.Before[i] = W ? *W : -1; if (T.Parts[i]) Parts.Add(T.Parts[i], i); } }
-	TArray<FVector3f> Now; Now.Reserve(F.Fresh.Num()); for (const FMCGpuModelVertex& V : F.Fresh) Now.Add(V.P); F.FreshBefore = Now;
-	for (const FRun& R : T.Runs) { if (const FIntPoint* W = T.WasRuns.Find(R.Key); W && W->Y == R.Num) for (int32 i = 0; i < R.Num; ++i) F.FreshBefore[R.First + i] = T.WasFresh[W->X + i] + Moved; Runs.Add(R.Key, FIntPoint(R.First, R.Num)); }
-	T.WasParts = MoveTemp(Parts); T.WasRuns = MoveTemp(Runs); T.WasFresh = MoveTemp(Now); T.WasOrigin = F.Origin; T.Parts.Reset(); T.Runs.Reset();
+	const FVector3f Moved(T.WasOrigin - F.Origin); const bool bSame = T.WasOrigin == F.Origin; const bool bParts = T.Parts.Num() == F.Parts.Num();
+	if (bParts) { F.Before.SetNumUninitialized(F.Parts.Num()); TSame<uint64> Was(T.WasParts); for (int32 i = 0; i < F.Parts.Num(); ++i) F.Before[i] = bSame && T.Parts[i] ? Was.Find(T.Parts[i]) : INDEX_NONE; }
+	const int32 N = F.Fresh.Num(); TArray<FVector3f> Now; Now.SetNumUninitialized(N); for (int32 i = 0; i < N; ++i) Now[i] = F.Fresh[i].P; F.FreshBefore = Now;
+	TSame<FRun> Was(T.WasRuns); for (const FRun& R : T.Runs) { const int32 I = R.Key ? Was.Find(R.Key) : INDEX_NONE; if (I >= 0 && T.WasRuns[I].Num == R.Num) { const FVector3f* From = T.WasFresh.GetData() + T.WasRuns[I].First; FVector3f* To = F.FreshBefore.GetData() + R.First; if (bSame) FMemory::Memcpy(To, From, R.Num * sizeof(FVector3f)); else for (int32 i = 0; i < R.Num; ++i) To[i] = From[i] + Moved; } }
+	Swap(T.WasParts, T.Parts); if (!bParts) T.WasParts.Reset(); Swap(T.WasRuns, T.Runs); T.WasFresh = MoveTemp(Now); T.WasOrigin = F.Origin; T.Parts.Reset(); T.Runs.Reset();
 }
 
 static void SubmitLayer(UWorld* W, int32 Layer)
@@ -159,8 +164,9 @@ static void SubmitLayer(UWorld* W, int32 Layer)
 	if (!Layer && GNewFixed.Num()) { C->AddFixed(GNewFixed); GNewFixed.Reset(); }
 	const auto Swap = [](const FVector& V) { return FVector3f((float)V.X, (float)V.Z, (float)V.Y); }; F.Light0 = Swap(GMCModelLight[0]); F.Light1 = Swap(GMCModelLight[1]); if (C->GetOwner()->GetActorLocation() != F.Origin) C->GetOwner()->SetActorLocation(F.Origin);
 	static TWeakObjectPtr<UMCModelGpuComponent> LitOne[GLayers]; static bool bShadows[GLayers] = {}; const bool bShadow = !Layer && GMCOptions.Get(TEXT("entityShadows")) > 0.5; if (Layer != 1 && (MCLook_On() != (LitOne[Layer] == C) || (MCLook_On() && bShadow != bShadows[Layer]))) { C->SetLit(MCLook_On(), bShadow); bShadows[Layer] = bShadow; LitOne[Layer] = MCLook_On() ? C : nullptr; }
-	if (Layer != 1 && MCLook_On()) Trail(F, GTrails[Layer]); // mobs and items cast shadows then, rain and smoke do not
-	const int32 Room = F.Fresh.Num() + F.Fresh.Num() / 8; F.bMobs = !Layer; C->Show(MoveTemp(F)); F = FMCGpuModelFrame(); F.Fresh.Reserve(Room); // the next picture needs about as much: growing step by step took longer than filling it
+	if (Layer != 1 && MCLook_On()) { FMCZone Z(TEXT("trail")); Trail(F, GTrails[Layer]); } // mobs and items cast shadows then, rain and smoke do not
+	if (Layer != 1 && MCUltra_On()) for (const auto& Q : F.Quads) if (Q.Value.Num()) F.Sheet.Add(Q.Key, MCLook_Sheet(Q.Key));
+	const int32 Room = F.Fresh.Num() + F.Fresh.Num() / 8; F.bMobs = !Layer; { FMCZone Z(TEXT("hand over")); C->Show(MoveTemp(F)); } F = FMCGpuModelFrame(); F.Fresh.Reserve(Room); // the next picture needs about as much: growing step by step took longer than filling it
 	static double Next[GLayers] = {}; if (const double Now = FPlatformTime::Seconds(); Now >= Next[Layer]) { Next[Layer] = Now + 5.0; const FMCModelGpuStats S = C->Stats(); UE_LOG(LogMCUnreal, Log, TEXT("GPUMODELS %d: %d parts, %d quads in %d draws, %d fixed quads on the card"), Layer, S.Parts, S.Quads, S.Draws, S.Fixed); }
 }
 void MCGpuModels::Submit(UWorld* W) { if (On() && W) for (int32 i = 0; i < GLayers; ++i) SubmitLayer(W, i); GWho = 0; GLayer = 0; }

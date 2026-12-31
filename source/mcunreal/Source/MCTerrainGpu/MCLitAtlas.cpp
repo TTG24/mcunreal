@@ -50,12 +50,41 @@ UTexture2D* MCLit_MakeClasses(const TArray<FMCLitRect>& Sprites, const TArray<FC
 	return MCLit_Texture(TEXT("MCLitClasses"), L, w, h, TF_Nearest);
 }
 
+static UTexture2D* GMade = nullptr; UTexture2D* MCLit_Made() { if (!GMade) MCLit_MakeMade({}, 1, 1, 0, 1); return GMade; }
+void MCLit_MakeMade(const TArray<FMCLitRect>& Sprites, int32 AW, int32 AH, int32 Pad, int32 NumLevels)
+{
+	bool bAny = false; for (const FMCLitRect& S : Sprites) bAny |= S.Spec.BGRA && S.Spec.W > 0 && S.Spec.H > 0; if (!bAny && GMade && GMade->GetSizeX() == 1) return; if (GMade) GMade->RemoveFromRoot(); TArray<TArray<FColor>> L; L.AddDefaulted();
+	if (!bAny) { L[0].Init(FColor(0, 0, 0, 0), 1); GMade = MCLit_Texture(TEXT("MCLitMade"), L, 1, 1, TF_Nearest); return; }
+	int32 K = 1; while ((int64)(AW / K) * (AH / K) > 8 * 1024 * 1024 && K < 8) K *= 2; const int32 W = AW / K, H = AH / K; L[0].Init(FColor(0, 0, 0, 0), W * H); // packs with large pictures: every second or fourth pixel, at most 32 MB
+	ParallelFor(Sprites.Num(), [&](int32 s)
+	{
+		const FMCLitRect& S = Sprites[s]; if (!S.Spec.BGRA || S.Spec.W <= 0 || S.Spec.H <= 0) return;
+		for (int32 Y = FMath::Max(0, (S.Y - Pad) / K); Y < FMath::Min(H, (S.Y + S.H + Pad) / K); ++Y) for (int32 X = FMath::Max(0, (S.X - Pad) / K); X < FMath::Min(W, (S.X + S.W + Pad) / K); ++X)
+		{
+			const int32 cx = FMath::Clamp(X * K - S.X, 0, S.W - 1) * S.Spec.W / S.W, cy = (int32)((int64)FMath::Clamp(Y * K - S.Y, 0, S.H - 1) * S.Spec.W / S.W) % S.Spec.H; const uint8* C = S.Spec.BGRA + ((int64)cy * S.Spec.W + cx) * 4; const bool bMetal = C[1] >= 230; // LabPBR: red smooth as the eye sees it, green 0..229 reflection, above: metals, alpha glow, 255: none
+			L[0][(H - 1 - Y) * W + X] = FColor((uint8)FMath::Max(255 - C[2], 8), bMetal ? 128 : (uint8)FMath::Min(255, FMath::RoundToInt32(C[1] / 0.08f)), C[3] == 255 ? 0 : C[3], bMetal ? 255 : 128);
+		}
+	});
+	for (int32 k = 1; k < NumLevels && (W >> k) > 0 && (H >> k) > 0; ++k) { const int32 w = W >> k, h = H >> k, w2 = W >> (k - 1); const TArray<FColor> A = L[k - 1]; TArray<FColor>& O = L.AddDefaulted_GetRef(); O.SetNumUninitialized(w * h); for (int32 y = 0; y < h; ++y) for (int32 x = 0; x < w; ++x) { int32 r = 2, g = 2, b = 2, a = 2; for (int32 i = 0; i < 4; ++i) { const FColor C = A[(y * 2 + i / 2) * w2 + x * 2 + i % 2]; r += C.R; g += C.G; b += C.B; a += C.A; } O[y * w + x] = FColor(r / 4, g / 4, b / 4, a / 4); } }
+	GMade = MCLit_Texture(TEXT("MCLitMade"), L, W, H, TF_Trilinear);
+}
+
 UTexture2D* MCLit_MakeRelief(const TArray<FMCLitRect>& Sprites, const TArray<FColor>& Pixels, int32 AW, int32 AH, int32 Pad, int32 NumLevels)
 {
 	TArray<TArray<FColor>> L; L.AddDefaulted(); L[0].Init(FColor(128, 128, 255, 255), AW * AH); // flat: slope 0, height at the top
 	ParallelFor(Sprites.Num(), [&](int32 s)
 	{
-		const FMCLitRect& S = Sprites[s]; const FMCLitSprite Of = MCLit_Sprite(S.Name); if (Of.Relief <= 0.0f || S.W < 4) return; const int32 F = S.W; // a strip of pictures: each one for itself
+		const FMCLitRect& S = Sprites[s]; const FMCLitSprite Of = MCLit_Sprite(S.Name); if (S.Normal.BGRA && S.Normal.W > 0 && S.Normal.H > 0) // the pack says it itself: r, g the normal (g: down the picture), b how open, a the height
+		{
+			for (int32 y = -Pad; y < S.H + Pad; ++y) for (int32 x = -Pad; x < S.W + Pad; ++x)
+			{
+				const int32 X = S.X + x, Y = S.Y + y; if (X < 0 || Y < 0 || X >= AW || Y >= AH) continue; const int32 cx = FMath::Clamp(x, 0, S.W - 1) * S.Normal.W / S.W, cy = (int32)((int64)FMath::Clamp(y, 0, S.H - 1) * S.Normal.W / S.W) % S.Normal.H; const uint8* C = S.Normal.BGRA + ((int64)cy * S.Normal.W + cx) * 4;
+				const float Nx = C[2] / 127.5f - 1.0f, Ny = C[1] / 127.5f - 1.0f, Nz = FMath::Max(0.3f, FMath::Sqrt(FMath::Max(0.0f, 1.0f - Nx * Nx - Ny * Ny))); const auto B = [](float V) { return (uint8)FMath::Clamp(FMath::RoundToInt32(V * 255.0f), 0, 255); };
+				L[0][(AH - 1 - Y) * AW + X] = FColor(B(0.502f - Nx / Nz / 3.0f), B(0.502f + Ny / Nz / 3.0f), C[3] ? C[3] : 255, C[0]);
+			}
+			return;
+		}
+		if (S.Spec.BGRA || Of.Relief <= 0.0f || S.W < 4) return; /* a pack that says what the pixels are and nothing of a relief: flat */ const int32 F = S.W; // a strip of pictures: each one for itself
 		TArray<float> Hg; Hg.SetNumUninitialized(F * F);
 		for (int32 f = 0; f + 1 <= S.H / F; ++f)
 		{

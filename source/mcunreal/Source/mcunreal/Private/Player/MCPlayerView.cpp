@@ -1,5 +1,6 @@
 // Where the camera is in every frame, which way it looks and how wide: out of the eyes of the player or of another creature, from behind, from bed, with sway, blows, fog and nausea.
 #include "Player/MCUnrealPlayerController.h"
+#include "Player/MCZoom.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Entity/MCBodyPose.h"
 #include "Entity/MCEntityKeys.generated.h"
@@ -31,14 +32,14 @@ float Reach(const FMCEntityRecord& E) { constexpr int32 CameraDistance = 11; ret
 void AMCUnrealPlayerController::McMouseLook()
 {
 	if (const FString Look = LookVar.GetValueOnGameThread(); !Look.IsEmpty()) { TArray<FString> A; Look.ParseIntoArrayWS(A); if (A.Num() > 1) { McYaw = FCString::Atof(*A[0]); McPitch = FMath::Clamp(FCString::Atof(*A[1]), -90.0f, 90.0f); } LookVar->Set(TEXT(""), ECVF_SetByConsole); return; } if (IsLookInputIgnored() || !PlayerInput) return;
-	const double Slow = FMath::Cube(GMCOptions.Get(TEXT("mouseSensitivity")) * 0.6 + 0.2), Usual = Slow * 8, Speed = McCameraType == FromEyes && bMcScoping && !bMcSmoothCamera ? Slow : Usual; FVector2D Move = FVector2D(PlayerInput->GetRawKeyValue(EKeys::MouseX), PlayerInput->GetRawKeyValue(EKeys::MouseY)) * Speed;
+	const double Slow = FMath::Cube(GMCOptions.Get(TEXT("mouseSensitivity")) * 0.6 + 0.2), Usual = Slow * 8, Speed = McCameraType == FromEyes && bMcScoping && !bMcSmoothCamera ? Slow : Usual; FVector2D Move = FVector2D(PlayerInput->GetRawKeyValue(EKeys::MouseX), PlayerInput->GetRawKeyValue(EKeys::MouseY)) * Speed / MCZoom_Now(); // looking closer the hand is as steady as before
 	if (bMcSmoothCamera) { const double Time = GetWorld()->GetDeltaSeconds() * Usual; Move = FVector2D(McGlideX.Step(Move.X, Time), McGlideY.Step(Move.Y, Time)); } else McGlideX = McGlideY = FMCGlide(); if (GMCOptions.Get(TEXT("invertXMouse")) != 0) Move.X = -Move.X; if (GMCOptions.Get(TEXT("invertYMouse")) != 0) Move.Y = -Move.Y;
 	constexpr double Turn = 0.15; McYaw += (float)(Move.X * Turn); McPitch = FMath::Clamp(McPitch - (float)(Move.Y * Turn), -90.0f, 90.0f);
 }
 
 void AMCUnrealPlayerController::UpdateMcView()
 {
-	FMCPlayerPhysics& P = GMCPlayer; APawn* Pawn_ = GetPawn(); if (!P.bValid) return; McMouseLook(); if (!Pawn_ || !Connection) return; UMCConnection& C = *Connection; const float T = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0); const bool bFront = McCameraType == FromFront; auto Num = [](const TCHAR* Option) { return (float)GMCOptions.Get(Option); };
+	FMCPlayerPhysics& P = GMCPlayer; APawn* Pawn_ = GetPawn(); if (!P.bValid) return; McZoomKey(GetWorld()->GetDeltaSeconds()); McMouseLook(); if (!Pawn_ || !Connection) return; UMCConnection& C = *Connection; const float T = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0); const bool bFront = McCameraType == FromFront; auto Num = [](const TCHAR* Option) { return (float)GMCOptions.Get(Option); };
 	const FMCEntityRecord* Other = P.CameraEntityId && P.CameraEntityId != C.JoinGamePlayerId ? C.EntityStore.Find(P.CameraEntityId) : nullptr; const bool bOwn = !P.CameraEntityId || P.CameraEntityId == C.JoinGamePlayerId; const FMCEntityRecord& Who = Other ? *Other : C.Self; // out of whose eyes
 
 	FVector Eye = P.CameraPos(T); const FVector Feet = FMath::Lerp(P.PrevPos, P.Pos, (double)T); if (C.Self.Vehicle) Eye += C.EntityStore.CartOffset(C.Self.Vehicle, T); MCSoundManager::Frame(Eye, McYaw, McPitch); float Yaw = McYaw - GMCRideYawLag * (1 - T), Pitch = McPitch; if (Other) { Eye = Other->GetRenderPos() + FVector(0, CamFx.EyeHeight(T), 0); Yaw = Other->GetRenderYaw(); Pitch = Other->GetRenderPitch(); } if (bFront) { Yaw += 180; Pitch = -Pitch; }
@@ -47,7 +48,7 @@ void AMCUnrealPlayerController::UpdateMcView()
 	float Right = 0, Up = 0, Roll = 0, Nod = 0; if (Num(TEXT("bobView")) != 0) { if (bOwn) P.ViewBob(T, Right, Up, Roll, Nod); else if (Other && Other->TypeName.EndsWith(TEXT("player"))) CamFx.CamViewBob(T, Right, Up, Roll, Nod); }
 	if (bOwn || Other) { CamFx.bIsLiving = bOwn || Other->IsLiving(); CamFx.bDeadOrDying = bOwn ? P.bDead : Other->IsLiving() && Other->Health() <= 0; CamFx.DeathTime = (float)(bOwn ? GMCHud.DeathTime : Other->DeathTime); } CamFx.OptionsFov = (float)(int32)(Num(TEXT("fov")) * 40 + 70); CamFx.FovEffectScale = Num(TEXT("fovEffectScale"));
 	const FMCPose Hurt = CamFx.HurtTilt(T, (float)(bOwn ? GMCHud.HurtTime : Other ? Other->HurtTime : 0), bOwn ? (float)GMCHud.HurtDuration : 10, bOwn ? GMCHud.HurtDir : 0, Num(TEXT("damageTiltStrength")), CamFx.DeathTime); GMCHand.HurtPose = Hurt; auto Angle = [](double A, double B) { return (float)FMath::RadiansToDegrees(FMath::Atan2(-A, B)); };
-	const float HurtRoll = Angle(Hurt.M[0][1], Hurt.M[0][0]), HurtPitch = Angle(Hurt.M[1][2], Hurt.M[2][2]), HurtYaw = Angle(Hurt.M[2][0], Hurt.M[0][0]), Fov = CamFx.Fov = CamFx.FovAt(T, CamFx.OptionsFov);
+	const float HurtRoll = Angle(Hurt.M[0][1], Hurt.M[0][0]), HurtPitch = Angle(Hurt.M[1][2], Hurt.M[2][2]), HurtYaw = Angle(Hurt.M[2][0], Hurt.M[0][0]), Fov = CamFx.Fov = (float)FMath::RadiansToDegrees(2 * FMath::Atan(FMath::Tan(FMath::DegreesToRadians(CamFx.FovAt(T, CamFx.OptionsFov) / 2)) / MCZoom_Now()));
 
 	if (McCameraType != FromEyes) // behind the player, or behind what carries them when that is larger; nearer when a wall is in the way
 	{

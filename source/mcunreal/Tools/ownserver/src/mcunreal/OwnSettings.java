@@ -1,5 +1,8 @@
 package mcunreal;
 
+import com.google.common.collect.ImmutableMultimap;
+import com.mojang.authlib.properties.Property;
+import com.mojang.authlib.properties.PropertyMap;
 import com.mojang.authlib.GameProfile;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -23,5 +26,8 @@ final class OwnSettings {
 
 	String text(String name, String otherwise) { return this.all.getProperty("mcunreal-" + name, otherwise); }
 	private boolean is(String name, boolean otherwise) { return Boolean.parseBoolean(this.text(name, String.valueOf(otherwise))); }
-	GameProfile profile() { String id = this.text("owner-id", ""); return id.isEmpty() ? UUIDUtil.createOfflineProfile(this.owner) : new GameProfile(UUID.fromString(id), this.owner); }
+	GameProfile profile() { // with the skin of the account, so that the owner and guests see it. The id stays the one the inventories are kept under
+		String id = this.text("owner-id", ""), skin = this.text("owner-textures", ""), signature = this.text("owner-signature", ""); GameProfile plain = id.isEmpty() ? UUIDUtil.createOfflineProfile(this.owner) : new GameProfile(UUID.fromString(id), this.owner); if (skin.isEmpty()) return plain;
+		return new GameProfile(plain.id(), plain.name(), new PropertyMap(ImmutableMultimap.of("textures", new Property("textures", skin, signature.isEmpty() ? null : signature))));
+	}
 }

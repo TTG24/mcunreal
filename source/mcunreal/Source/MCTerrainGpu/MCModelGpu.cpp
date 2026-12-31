@@ -32,12 +32,12 @@ struct FMCModelBuffer
 class FMCModelScene
 {
 public:
-	struct FDraw { const FMaterialRenderProxy* Material; int32 First, Num; bool bShaded = false; bool bPlain = false; FMCPlainLook Look; }; bool bRays = false; ~FMCModelScene() { MCUltra_ModelsGone(this); } // ULTRA
+	struct FDraw { const FMaterialRenderProxy* Material; int32 First, Num; bool bShaded = false; bool bPlain = false; FMCPlainLook Look; FVector4f Sheet = FVector4f(0, 0, 0, 0); }; bool bRays = false; ~FMCModelScene() { MCUltra_ModelsGone(this); } // ULTRA
 	TArray<FMCGpuModelVertex> Fixed; bool bFixedNew = true, bLit = false; FMCModelBuffer FixedB, FreshB, PartsB, QuadsB, BeforeB, FreshBeforeB; TArray<FMCGpuModelPart> Last; TArray<FDraw> Draws; FVector3f Light0, Light1; FMaterialRelevance Relevance;
 	void Take(FRHICommandListImmediate& R, const FMCGpuModelFrame& F, const TArray<FUintVector2>& Quads, TArray<FDraw>&& InDraws)
 	{
 		if (bFixedNew) { bFixedNew = false; FixedB.Fill(R, TEXT("MCModel.Fixed"), Fixed.GetData(), Fixed.Num(), sizeof(FMCGpuModelVertex), true); }
-		Draws = MoveTemp(InDraws); Light0 = F.Light0; Light1 = F.Light1; if (bLit && bRays && MCUltra_WantsModels()) { TArray<FUintVector2> Shaded; for (const FDraw& D : Draws) if (D.bShaded) Shaded.Add(FUintVector2(D.First, D.Num)); MCUltra_Models(this, F.Origin, Fixed, F.Parts, F.Fresh, Quads, Shaded, F.Cut); if (F.bMobs) MCUltra_Me(F.Origin, F.Me); /* also when it is empty: in third person with no mob near the body of the first person stayed behind, and water showed the player twice (until 2026-12-27) */ } else MCUltra_ModelsGone(this); if (!Draws.Num()) return;
+		Draws = MoveTemp(InDraws); Light0 = F.Light0; Light1 = F.Light1; if (bLit && bRays && MCUltra_WantsModels()) { TArray<FMCRayDraw> Shaded; for (const FDraw& D : Draws) if (D.bShaded) Shaded.Add({ D.First, D.Num, D.Sheet }); MCUltra_Models(this, F.Origin, Fixed, F.Parts, F.Fresh, Quads, Shaded, F.Cut); if (F.bMobs) MCUltra_Me(F.Origin, F.Me); /* also when it is empty: in third person with no mob near the body of the first person stayed behind, and water showed the player twice (until 2026-12-27) */ } else MCUltra_ModelsGone(this); if (!Draws.Num()) return;
 		FreshB.Fill(R, TEXT("MCModel.Fresh"), F.Fresh.GetData(), F.Fresh.Num(), sizeof(FMCGpuModelVertex), false); if (bLit) // where every part was in the last frame
 		{
 			TArray<FMCGpuModelPart> Was = F.Parts; const bool bSame = F.Before.Num() != F.Parts.Num() && Last.Num() == F.Parts.Num(); for (int32 i = 0; i < Was.Num(); ++i) { const int32 At = bSame ? i : F.Before.IsValidIndex(i) ? F.Before[i] : -1; if (Last.IsValidIndex(At)) Was[i] = Last[At]; }
@@ -128,7 +128,7 @@ int32 UMCModelGpuComponent::AddFixed(const TArray<FMCGpuModelVertex>& Q) { const
 void UMCModelGpuComponent::Show(FMCGpuModelFrame&& F)
 {
 	TArray<FUintVector2> Quads; TArray<FMCModelScene::FDraw> Draws; FMaterialRelevance Rel; const EShaderPlatform Platform = GetScene() ? GetScene()->GetShaderPlatform() : GMaxRHIShaderPlatform;
-	for (auto& K : F.Quads) if (K.Key && K.Value.Num()) { Draws.Add({ K.Key->GetRenderProxy(), Quads.Num(), K.Value.Num(), !K.Key->GetShadingModels().IsUnlit() }); if (GMCPlain) Draws.Last().bPlain = MCPlain_Look(K.Key, Draws.Last().Look); Quads.Append(K.Value); Rel |= K.Key->GetRelevance_Concurrent(Platform); } F.Quads.Empty();
+	for (auto& K : F.Quads) if (K.Key && K.Value.Num()) { Draws.Add({ K.Key->GetRenderProxy(), Quads.Num(), K.Value.Num(), !K.Key->GetShadingModels().IsUnlit() }); if (const FVector4f* At = F.Sheet.Find(K.Key)) Draws.Last().Sheet = *At; if (GMCPlain) Draws.Last().bPlain = MCPlain_Look(K.Key, Draws.Last().Look); Quads.Append(K.Value); Rel |= K.Key->GetRelevance_Concurrent(Platform); } F.Quads.Empty();
 	Last = { F.Parts.Num(), Quads.Num(), Draws.Num(), NumFixed / 4 };
 	ENQUEUE_RENDER_COMMAND(MCModelsShow)([S = Scene, F = MoveTemp(F), Quads = MoveTemp(Quads), Draws = MoveTemp(Draws), Rel](FRHICommandListImmediate& R) mutable { S->Relevance = Rel; S->Take(R, F, Quads, MoveTemp(Draws)); });
 }

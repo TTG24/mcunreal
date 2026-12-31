@@ -63,6 +63,7 @@ struct FSays { const TCHAR* Name; const TCHAR* Text; }; const FSays Own[] = { //
 	{ TEXT("ultraBiome"), TEXT("Pollen, petals, birds and more, different in every biome.") },
 	{ TEXT("ultraMoon"), TEXT("A full moon gives bright nights, a new moon dark ones.") },
 	{ TEXT("ultraFur"), TEXT("Real fur on animals close by.") },
+	{ TEXT("skinLayers3d"), TEXT("Hats, jackets, sleeves and trousers of player skins stand out in real pixels. In every look.") },
 	{ TEXT("ultraSound"), TEXT("Caves echo, walls and water muffle sounds.") },
 	{ TEXT("ultraEnter"), TEXT("Fall into the world while it builds itself.") },
 	{ TEXT("ultraHdr"), TEXT("Brighter lights on a screen that can show HDR.") },

@@ -1,4 +1,5 @@
 #include "Net/MCWorldServer.h"
+#include "Entity/MCSkins.h"
 #include "Dom/JsonObject.h"
 #include "Gui/MCChat.h"
 #include "Gui/MCErrorScreens.h"
@@ -58,7 +59,7 @@ void WriteSettings(const FMCWorldStart& W) // server.properties
 	Set(TEXT("view-distance"), LexToString(FMath::Clamp((int32)GMCOptions.Get(TEXT("renderDistance")), 2, 32))); Set(TEXT("simulation-distance"), LexToString(FMath::Max(2, (int32)GMCOptions.Get(TEXT("simulationDistance"))))); Set(TEXT("sync-chunk-writes"), YesNo(GMCOptions.Get(TEXT("syncChunkWrites")) != 0)); SetIf(TEXT("gamemode"), W.Mode); SetIf(TEXT("difficulty"), W.Difficulty); if (W.Hardcore >= 0) Set(TEXT("hardcore"), YesNo(W.Hardcore > 0)); if (W.Structures >= 0) Set(TEXT("generate-structures"), YesNo(W.Structures > 0));
 	SetIf(TEXT("level-type"), W.Type); if (W.Generator.Len()) Lines.Add(W.Generator); SetIf(TEXT("initial-enabled-packs"), FString::Join(W.PacksOn, TEXT(","))); SetIf(TEXT("initial-disabled-packs"), FString::Join(W.PacksOff, TEXT(",")));
 	{
-		TArray<FString> Rules; for (const auto& One : W.Rules) Rules.Add(One.Key + TEXT("=") + One.Value); Set(TEXT("mcunreal-owner"), MyName()); Set(TEXT("mcunreal-allow-commands"), YesNo(MCWorld_AllowCommands(MCWorldFiles::Dir(W.Folder)))); Set(TEXT("mcunreal-level-display-name"), Safe(W.Name)); Set(TEXT("mcunreal-gamerules"), Safe(FString::Join(Rules, TEXT(",")))); Set(TEXT("mcunreal-entity-distance-scaling"), FString::Printf(TEXT("%.3f"), GMCOptions.Get(TEXT("entityDistanceScaling")))); Set(TEXT("mcunreal-services"), YesNo(!TestHosts())); Set(TEXT("mcunreal-stop-with-input"), TEXT("true"));
+		TArray<FString> Rules; for (const auto& One : W.Rules) Rules.Add(One.Key + TEXT("=") + One.Value); Set(TEXT("mcunreal-owner"), MyName()); if (FString Skin, Sign; MCSkin_Mine(Skin, Sign)) { Set(TEXT("mcunreal-owner-textures"), Safe(Skin)); SetIf(TEXT("mcunreal-owner-signature"), Safe(Sign)); } Set(TEXT("mcunreal-allow-commands"), YesNo(MCWorld_AllowCommands(MCWorldFiles::Dir(W.Folder)))); Set(TEXT("mcunreal-level-display-name"), Safe(W.Name)); Set(TEXT("mcunreal-gamerules"), Safe(FString::Join(Rules, TEXT(",")))); Set(TEXT("mcunreal-entity-distance-scaling"), FString::Printf(TEXT("%.3f"), GMCOptions.Get(TEXT("entityDistanceScaling")))); Set(TEXT("mcunreal-services"), YesNo(!TestHosts())); Set(TEXT("mcunreal-stop-with-input"), TEXT("true"));
 	}
 	SaveText(FString::Join(Lines, TEXT("\n")) + TEXT("\n"), MCWorldFiles::Root() / TEXT("server.properties"));
 }

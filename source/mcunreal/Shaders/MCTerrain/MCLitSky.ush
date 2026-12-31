@@ -27,10 +27,10 @@ float3 MCStars(float3 D, float Time) // some thousands, a few of them bright or 
 
 // Clouds of boxes as in Minecraft, but solid and lit: cells of 12 blocks in a layer 6 blocks thick, the ray goes from cell to cell. Returns colour and cover.
 float MCCloudCell(float2 Cell, float Cover) { return step(Cover, MCNoise(Cell * 0.23) * 0.65 + MCNoise(Cell * 0.61 + 7.7) * 0.35); }
-float4 MCBoxClouds(float3 D, float Height, float Thick, float Far, float Cover, float3 ToLight, float3 Lit, float3 Shade, int Steps)
+float4 MCBoxCloudsTo(float3 D, float Height, float Thick, float Far, float Cover, float3 ToLight, float3 Lit, float3 Shade, int Steps, float Till) // Till: how far one sees, blocks
 {
 	const float Size = 12.0; const float3 Eye = DFFmodDemote(ResolvedView.WorldCameraOrigin, 409600.0) * 0.01; float Lo = (Height - Eye.z) / D.z, Hi = (Height + Thick - Eye.z) / D.z; if (Lo > Hi) { const float X = Lo; Lo = Hi; Hi = X; }
-	Lo = max(Lo, 0.0); if (Hi <= 0.0 || abs(D.z) < 0.004 || Lo > 3000.0) return 0; const float2 P = (Eye.xy + D.xy * Lo + ResolvedView.GameTime * float2(0.6, 0.0)) / Size, V = D.xy / Size; float2 Cell = floor(P); const float2 Dir = float2(V.x > 0 ? 1.0 : -1.0, V.y > 0 ? 1.0 : -1.0), Inv = 1.0 / max(abs(V), 1e-5); float2 Next = float2(V.x > 0 ? Cell.x + 1 - P.x : P.x - Cell.x, V.y > 0 ? Cell.y + 1 - P.y : P.y - Cell.y) * Inv;
+	Lo = max(Lo, 0.0); Hi = min(Hi, Till); if (Hi <= 0.0 || abs(D.z) < 0.004 || Lo > 3000.0 || Lo > Till) return 0; const float2 P = (Eye.xy + D.xy * Lo + ResolvedView.GameTime * float2(0.6, 0.0)) / Size, V = D.xy / Size; float2 Cell = floor(P); const float2 Dir = float2(V.x > 0 ? 1.0 : -1.0, V.y > 0 ? 1.0 : -1.0), Inv = 1.0 / max(abs(V), 1e-5); float2 Next = float2(V.x > 0 ? Cell.x + 1 - P.x : P.x - Cell.x, V.y > 0 ? Cell.y + 1 - P.y : P.y - Cell.y) * Inv;
 	float T = 0; float3 N = float3(0, 0, D.z > 0 ? -1.0 : 1.0); const float End = Hi - Lo;
 	[loop] for (int i = 0; i < Steps; ++i)
 	{
@@ -39,6 +39,8 @@ float4 MCBoxClouds(float3 D, float Height, float Thick, float Far, float Cover, 
 	}
 	return 0;
 }
+
+float4 MCBoxClouds(float3 D, float Height, float Thick, float Far, float Cover, float3 ToLight, float3 Lit, float3 Shade, int Steps) { return MCBoxCloudsTo(D, Height, Thick, Far, Cover, ToLight, Lit, Shade, Steps, 1e6); }
 
 // Northern lights: curtains that hang from east to west, cut into slices from their lower edge (green) to the top (red and violet)
 float3 MCAurora(float3 D, float Time)

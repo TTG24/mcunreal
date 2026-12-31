@@ -13,6 +13,7 @@ struct FMCGpuModelFrame
 	FVector Origin = FVector::ZeroVector; FVector3f Light0, Light1; // Unreal's axes
 	TArray<int32> Before;                                           // realistic look: which part of the frame before each part was, -1 = none; empty = the same places as before if the number is the same
 	TArray<FMCGpuModelPart> Parts; TArray<FMCGpuModelVertex> Fresh; bool bMobs = false; /* the layer of the mobs: its frame says whether there is an own body for the rays */ TArray<FMCGpuModelVertex> Me; /* only for the rays: the own body, which no other pass draws with the mobs */ TArray<FMCGpuModelVertex> Cut; /* only for the rays: pictures with holes, cut out along their pixels */ TArray<FVector3f> FreshBefore; // realistic look: where each fresh vertex was in the last frame; empty = they stood still
+	TMap<UMaterialInterface*, FVector4f> Sheet;                     // ULTRA: where the picture of a material lies in the sheet of the skins (MCUltra.h)
 	TMap<UMaterialInterface*, TArray<FUintVector2>> Quads;          // by material: first vertex | 0x80000000 for a fresh one, part
 };
 struct FMCModelGpuStats { int32 Parts = 0, Quads = 0, Draws = 0, Fixed = 0; };

@@ -53,6 +53,7 @@ Outside the project, and needed:
 | `Render/MCUltraFx.*`, `Render/MCBiomeFx.h` | The little things of ULTRA: held light, eyes that glow, whirls of dust, drips, spray. `MCBiomeFx.h` has one line for every biome (style, colour, how many) and is made from the list in the jar |
 | `Render/MCEnter.*`, `MCEnter()` in `Shaders/MCTerrain/MCLens.ush` | The arrival in a world and the way out (option `ultraEnter`). Only the camera of the picture and the lens material know of it; the player stands where the server says. `mc.enter.at 0..1` with `mc.enter.kind 0..4` holds it still for pictures (test `t92`) |
 | Speed of ULTRA | `LightCS` in MCUltraRT.usf costs nearly all. t94 prints the cost of each pass (`where`, `free` without Hold FPS, `geode`); `Pace()` in MCUltra.cpp is Hold FPS (`ultraPace`, `mc.ultra.pace`). `Coarse` exists only there: a flag that changes at run time makes the driver compile every ray twice |
+| Clouds, far shadows, skins and pack materials in ULTRA | `CloudShade`, `FarSun`, `SunEven` in MCUltraRT.usf; `MCHeights` in MCTerrainGpu.cpp (heights of all columns); `MCLook_Sheet` in Render/MCLook.cpp and `MCUltra_Sheet` (pictures of mobs and items for the rays); `MCLit_MakeMade` in MCLitAtlas.cpp (LabPBR). Test t120 |
 | Portals, ores, the dragon of ULTRA | `PortalLook` in MCUltraRT.usf (Nether), `PortalMaterial` in World/MCBlockFx.cpp (End), `MCOreGlow` in MCLit.ush, `FEnd` in Render/MCUltraFx.cpp (the death), `OnHead` in MCGpuModels (eyes). Test t96: `small`, `port`, `ore`, `dragon`. Water and portals write their depth in a pass of their own (`DepthPS`), the fog of the engine needs it |
 | Arrival and an own world | `MCEnter_Waits` (land comes, world frozen by `tick freeze`), `MCEnter_Falls` (paused). Test t97 reads the clock of the world |
 | `Sound/MCSoundRoom.cpp` | Echo and muffled sound of ULTRA through OpenAL's EFX. Log: "SOUNDROOM" |
@@ -125,6 +126,8 @@ All paths are below `mcunreal/Source/mcunreal/Private`.
 | What happens 20 times a second | `Player/MCPlayerTick.cpp` (own movement, world, creatures) | `phys1`, `things` |
 | Commands for tests (`mc.test...`) | `Player/MCTestCommands.cpp` and the end of `Player/MCUnrealPlayerController.cpp` | |
 | Camera, F5, view angle | `Player/MCPlayerView.cpp`, `Player/MCCameraFx.cpp` | `cam1`, `fov1` |
+| Skins, the own one, raised layers | `Entity/MCSkins.cpp`, `Entity/MCSkin3D.cpp` | `skin2`, `t100 skin` |
+| Mouse and other programs, zoom | `MCMouseWatch` in `Player/MCUnrealPlayerController.cpp`, `Player/MCZoom.cpp` | `front1`, `t100 zoom` |
 | Own hand or own body | `Player/MCHand.cpp` (what it does), `Player/MCHandDraw.cpp`, `Player/MCOwnBody.cpp` | `hand`, `body` |
 | Missing or wrong blocks | `World/MCChunkMesher.cpp`, `World/MCModels.cpp`, `Render/MCSectionGraph.cpp` | `glass1`, `fade1` |
 | Chests, signs, heads, banners | `World/MCSpecialBlocks.cpp` | `lid`, `sign1`, `trim1` |

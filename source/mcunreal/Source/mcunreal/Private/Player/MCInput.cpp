@@ -1,5 +1,6 @@
 // What a key, a click and the wheel do. First of all: what lies in front? That alone gets them; only with nothing in front they reach the world.
 #include "MCUnrealPlayerController.h"
+#include "Player/MCZoom.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Gui/MCChat.h"
@@ -159,9 +160,10 @@ void C::MCWheelTurned(double Up)
 {
 	if (GMCScr.Kind == MC_SCR_CLOSED) { if (!McScreenAny() && Connection && Connection->IsInPlay()) MCWheelNotches(0, Up); return; } static double Rest = 0; Rest += Up; if (const int32 Rows = (int32)Rest) { Rest -= Rows; MCScreen_Wheel(0, -Rows); } // lists go by whole rows
 }
+static bool Free(const C& P);
 void C::MCWheelEvent(double By)
 {
-	const double Up = Notch(By); if (MCMenu_Wheel(Up) || GMCGameModeSwitcher.bOpen) return; const EFront F = Front(); if (F == EFront::Chat || GMCGameScreens.Kind == EPage::InBed) { GMCHud.Chat.Wheel(Up, FHeld(*this).bShift); return; }
+	const double Up = Notch(By); if (Free(*this) && MCZoom_Wheel(Up)) return; if (MCMenu_Wheel(Up) || GMCGameModeSwitcher.bOpen) return; const EFront F = Front(); if (F == EFront::Chat || GMCGameScreens.Kind == EPage::InBed) { GMCHud.Chat.Wheel(Up, FHeld(*this).bShift); return; }
 	if (F == EFront::Advancements) { GMCHud.AdvScreen.Wheel(0, Up); return; } if (GMCGameScreens.Kind != EPage::None || F == EFront::Dead) { GMCGameScreens.Wheel(Up); return; }
 	if (F == EFront::Creative) if (const FAt M(*this); M.bIs) { FMCCreativeScreen& S = GMCScr.Creative; if (S.WheelBundle(M.Px(), M.Py(), 0, Up, M.W, M.H)) return; if (S.Items && S.Tab != FMCCreativeScreen::INVENTORY_TAB && S.Items(S.Tab).Num() > 45) { S.Scroll(M.Px(), M.Py(), Up, M.W, M.H); return; } } // first a bundle under the mouse, then the list
 	MCWheelTurned(Up);
@@ -244,6 +246,7 @@ void C::MCInvCloseKey()
 bool C::McScreenAny() const { return GMCHud.Book.bOpen || GMCHud.Sign.bOpen || GMCHud.bAdvOpen || GMCGameScreens.Kind != EPage::None || GMCGameScreens.bDisconnected || GMCPauseSilent; }
 static bool Free(const C& P) { return P.Connection && P.Connection->IsInPlay() && GMCScr.Kind == MC_SCR_CLOSED && !GMCChatOpen && !P.McScreenAny(); }
 static bool WithF3(const C& P) { return P.McKeyDown(MCDModifierKey(), TEXT("f3")); }
+void C::McZoomKey(float Seconds) { MCZoom_Hold(Free(*this) && !GMCDeathOpen && !WithF3(*this) && McKeyDown(MCBoundKey(TEXT("key.zoom")), TEXT("zoom")), Seconds); }
 
 void C::MCInvToggleInventory()
 {

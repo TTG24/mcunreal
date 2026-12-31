@@ -96,6 +96,7 @@ static const FRow Rows[] = {
 	{ TEXT("ultraBiome"), TEXT("Biome Details"), FMCOption::Bool, 1 },
 	{ TEXT("ultraMoon"), TEXT("Moonlight by Phase"), FMCOption::Bool, 1 },
 	{ TEXT("ultraFur"), TEXT("Fur"), FMCOption::Bool, 1 },
+	{ TEXT("skinLayers3d"), TEXT("3D Skin Layers"), FMCOption::Bool, 0 },
 	{ TEXT("ultraSound"), TEXT("Echoes & Muffled Sound"), FMCOption::Bool, 1 },
 	{ TEXT("ultraEnter"), TEXT("World Arrival"), FMCOption::Bool, 1 },
 	{ TEXT("ultraHdr"), TEXT("HDR Display"), FMCOption::Bool, 0 },
@@ -193,7 +194,7 @@ static const FKeyRow KeyRows[] = {
 	{ TEXT("sprint"), TEXT("MOVEMENT"), TEXT("left.control") }, { TEXT("drop"), TEXT("INVENTORY"), TEXT("q") }, { TEXT("inventory"), TEXT("INVENTORY"), TEXT("e") }, { TEXT("chat"), TEXT("MULTIPLAYER"), TEXT("t") },
 	{ TEXT("playerlist"), TEXT("MULTIPLAYER"), TEXT("tab") }, { TEXT("pickItem"), TEXT("GAMEPLAY"), TEXT("key.mouse.middle") }, { TEXT("command"), TEXT("MULTIPLAYER"), TEXT("slash") },
 	{ TEXT("friends"), TEXT("MULTIPLAYER"), TEXT("o") }, { TEXT("otherPlayers"), TEXT("MULTIPLAYER"), TEXT("p") }, { TEXT("toggleGui"), TEXT("MISC"), TEXT("f1") }, { TEXT("toggleSpectatorShaderEffects"), TEXT("MISC"), TEXT("f4") },
-	{ TEXT("screenshot"), TEXT("MISC"), TEXT("f2") }, { TEXT("togglePerspective"), TEXT("MISC"), TEXT("f5") }, { TEXT("smoothCamera"), TEXT("MISC"), TEXT("unknown") }, { TEXT("fullscreen"), TEXT("MISC"), TEXT("f11") },
+	{ TEXT("screenshot"), TEXT("MISC"), TEXT("f2") }, { TEXT("togglePerspective"), TEXT("MISC"), TEXT("f5") }, { TEXT("smoothCamera"), TEXT("MISC"), TEXT("unknown") }, { TEXT("zoom"), TEXT("MISC"), TEXT("c") }, { TEXT("fullscreen"), TEXT("MISC"), TEXT("f11") },
 	{ TEXT("spectatorOutlines"), TEXT("SPECTATOR"), TEXT("unknown") }, { TEXT("spectatorHotbar"), TEXT("SPECTATOR"), TEXT("key.mouse.middle") }, { TEXT("swapOffhand"), TEXT("INVENTORY"), TEXT("f") },
 	{ TEXT("repeatRecipeOrTrade"), TEXT("INVENTORY"), TEXT("r") }, { TEXT("saveToolbarActivator"), TEXT("CREATIVE"), TEXT("c") }, { TEXT("loadToolbarActivator"), TEXT("CREATIVE"), TEXT("x") },
 	{ TEXT("advancements"), TEXT("MISC"), TEXT("l") }, { TEXT("quickActions"), TEXT("MISC"), TEXT("g") }, { TEXT("debug.overlay"), TEXT("DEBUG"), TEXT("f3") }, { TEXT("debug.modifier"), TEXT("DEBUG"), TEXT("f3") },
@@ -228,7 +229,7 @@ FMCOptions::FMCOptions()
 	auto Add = [this](const FRow& R) { FMCOption O; O.Key = R.Key; O.Caption = R.Caption; O.Type = R.Type; O.Value = O.Default = R.Default; O.Min = R.Min; O.Max = R.Max; O.Says = R.Says; FString(R.Names).ParseIntoArray(O.EnumKeys, TEXT("|")); Index.Add(O.Key, List.Num()); List.Add(MoveTemp(O)); }; for (const FRow& R : Rows) Add(R); KeysAfter = List.Num();
 	for (const TCHAR* S : { TEXT("master"), TEXT("music"), TEXT("record"), TEXT("weather"), TEXT("block"), TEXT("hostile"), TEXT("neutral"), TEXT("player"), TEXT("ambient"), TEXT("voice"), TEXT("ui") }) Add({ *(FString(TEXT("soundCategory_")) + S), *(FString(TEXT("soundCategory.")) + S), FMCOption::Float, 1, 0, 1, TEXT("*100 0:options.off;=%d%") });
 	for (const TCHAR* P : { TEXT("cape"), TEXT("jacket"), TEXT("left_sleeve"), TEXT("right_sleeve"), TEXT("left_pants_leg"), TEXT("right_pants_leg"), TEXT("hat") }) Add({ *(FString(TEXT("modelPart_")) + P), *(FString(TEXT("options.modelPart.")) + P), FMCOption::Bool, 1 });
-	auto Bind = [this](const FKeyRow& K) { FMCKeyMapping M; M.Name = FString(TEXT("key.")) + K.Action; M.Category = K.Group; M.Key = M.DefaultKey = FString(K.Key).StartsWith(TEXT("key.")) ? FString(K.Key) : FString(TEXT("key.keyboard.")) + K.Key; Keys.Add(MoveTemp(M)); }; for (const FKeyRow& K : KeyRows) Bind(K); for (int32 I = 1; I <= 9; ++I) Bind({ *FString::Printf(TEXT("hotbar.%d"), I), TEXT("INVENTORY"), *LexToString(I) }); for (const FKeyRow& K : DebugKeys) Bind(K);
+	auto Bind = [this](const FKeyRow& K) { FMCKeyMapping M; M.Name = FString(TEXT("key.")) + K.Action; M.Category = K.Group; M.Key = M.DefaultKey = FString(K.Key).StartsWith(TEXT("key.")) ? FString(K.Key) : FString(TEXT("key.keyboard.")) + K.Key; if (M.Name == TEXT("key.zoom")) M.Title = TEXT("Zoom (Hold, Scroll)"); Keys.Add(MoveTemp(M)); }; for (const FKeyRow& K : KeyRows) Bind(K); for (int32 I = 1; I <= 9; ++I) Bind({ *FString::Printf(TEXT("hotbar.%d"), I), TEXT("INVENTORY"), *LexToString(I) }); for (const FKeyRow& K : DebugKeys) Bind(K);
 	Strings = { { TEXT("lang"), TEXT("en_us") }, { TEXT("lastServer"), TEXT("") }, { TEXT("resourcePacks"), TEXT("[]") }, { TEXT("incompatibleResourcePacks"), TEXT("[]") }, { TEXT("soundDevice"), TEXT("") }, { TEXT("tutorialStep"), TEXT("movement") } };
 }
 FMCOptions GMCOptions;

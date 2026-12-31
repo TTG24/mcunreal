@@ -4,6 +4,7 @@
 #include "Async/Async.h"
 #include "Dom/JsonObject.h"
 #include "Gui/MCHud.h"
+#include "Gui/MCLoadingScreens.h" // GMCBootOwnWorld
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
@@ -133,9 +134,18 @@ bool FMCProfile::Read(const FNbtTag& T)
 	Body = Str(TEXT("texture")); Cape = Str(TEXT("cape")); Elytra = Str(TEXT("elytra")); const FString M = Str(TEXT("model")); Model = M == TEXT("slim") ? 1 : M == TEXT("wide") ? 0 : -1; return true;
 }
 
+static FString GMyTextures, GMySignature;
+void MCSkin_SetMine(const FString& Textures, const FString& Signature) { GMyTextures = Textures; GMySignature = Signature; UE_LOG(LogMCUnreal, Log, TEXT("SKIN: the own profile is here%s"), Textures.IsEmpty() ? TEXT(", without a skin") : TEXT("")); MCSkin_GuiChanged(); }
+bool MCSkin_Mine(FString& Textures, FString& Signature) { Textures = GMyTextures; Signature = GMySignature; return !Textures.IsEmpty(); }
+
 FMCSkin MCSkin_OfPlayer(const FGuid& Id)
 {
-	FMCSkin S; const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id); if (!E) E = GMCHud.Tab.Seen.Find(Id); if (E && !E->SkinTexture.IsEmpty() && Real(Id, E->SkinTexture, E->SkinSignature, !(GMCGameScreens.Conn && GMCGameScreens.Conn->GetProfileId() == Id), S)) return S; return Default(Id);
+	FMCSkin S; const FMCTabList::FEntry* E = GMCHud.Tab.Find(Id); if (!E) E = GMCHud.Tab.Seen.Find(Id); if (E && !E->SkinTexture.IsEmpty() && Real(Id, E->SkinTexture, E->SkinSignature, !(GMCGameScreens.Conn && GMCGameScreens.Conn->GetProfileId() == Id), S)) return S;
+	if (!GMyTextures.IsEmpty() && (!E || E->SkinTexture.IsEmpty())) // me: on pages outside of a world, and in my own world when it was opened before the profile was here. A server that names me without a skin is right
+	{
+		const bool bInOwn = GMCBootOwnWorld && GMCGameScreens.Conn && GMCGameScreens.Conn->GetProfileId() == Id, bAccount = !E && MCAccount().IsValid() && MCAccount().Id == Id; if ((bInOwn || bAccount) && Real(Id, GMyTextures, GMySignature, false, S)) return S;
+	}
+	return Default(Id);
 }
 
 FMCSkin MCSkin_OfProfile(const FMCProfile& P)

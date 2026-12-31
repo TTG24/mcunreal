@@ -57,7 +57,7 @@ struct FUnpacker
 
 struct FArrived // a packet in the bytes that have arrived
 {
-	const uint8* From = nullptr; int32 Size = 0, Want = 0; bool bGood = true; TArray<uint8> Data; // Want: its size when unpacked, 0 = it came as it is
+	const uint8* From = nullptr; int32 Size = 0, Want = 0, End = 0; bool bGood = true; TArray<uint8> Data; // Want: its size when unpacked, 0 = it came as it is
 	void Unpack()
 	{
 		if (!Want) return;
@@ -166,9 +166,11 @@ void UMCConnection::TickConnection()
 void UMCConnection::ReadFrames()
 {
 	static TArray<FArrived> Batch; const int32 Mine = Attempt; // the buffers stay for the next time
+	// While flying whole rows of far chunks come at once: what takes longer than 3 ms waits for the next picture, in its order. Not when much has piled up, and not while a world is being entered
+	const double Until = State == EMCNetState::Play && GMCBootState == EMCBootState::Playing && InBuf.Num() - InAt < 4 << 20 ? FPlatformTime::Seconds() + 0.003 : MAX_dbl; bool bLater = false;
 	while (Attempt == Mine)
 	{
-		int32 Num = 0, Bytes = 0, At = InAt; const TCHAR* Wrong = nullptr; const int32 Most = State == EMCNetState::Play ? 64 : 1; // before playing a packet may change how the next one is read
+		int32 Num = 0, Bytes = 0, At = InAt; const TCHAR* Wrong = nullptr; const int32 Most = State != EMCNetState::Play ? 1 : Until < MAX_dbl ? 24 : 64; // before playing a packet may change how the next one is read
 		while (Num < Most && Bytes < LongestPacket * 2 && !Wrong)
 		{
 			const uint8* const Here = InBuf.GetData() + At; const int32 Left = InBuf.Num() - At; int32 Size = 0, Head = 0; bool bWhole = false;
@@ -178,17 +180,17 @@ void UMCConnection::ReadFrames()
 			if (Size > Left - Head) break; // the rest is still on its way
 			if (Batch.Num() <= Num) Batch.AddDefaulted(); FArrived& F = Batch[Num]; F.bGood = true; F.Want = 0;
 			FMCReader R(Here + Head, Size); if (bPackedIn) { F.Want = R.ReadVarInt(); if (F.Want < 0 || F.Want > LongestPacket) { Wrong = TEXT("a packet says that it is larger than any may be"); break; } }
-			F.From = R.Here(); F.Size = R.Remaining(); At += Head + Size; Bytes += FMath::Max(F.Want, F.Size); ++Num;
+			F.From = R.Here(); F.Size = R.Remaining(); At += Head + Size; F.End = At; Bytes += FMath::Max(F.Want, F.Size); ++Num;
 		}
 		if (Num > 1 && Bytes > 32768) ParallelFor(Num, [](int32 I) { Batch[I].Unpack(); }, EParallelForFlags::Unbalanced); else for (int32 I = 0; I < Num; ++I) Batch[I].Unpack();
 		for (int32 I = 0; I < Num && Attempt == Mine; ++I)
 		{
 			FArrived& F = Batch[I]; if (!F.bGood) { Broken(TEXT("a packet cannot be unpacked")); return; }
-			Dispatch(F.From, F.Size); if (F.Data.Max() > 1 << 19) F.Data.Empty();
+			Dispatch(F.From, F.Size); if (F.Data.Max() > 1 << 19) F.Data.Empty(); if (I + 1 < Num && FPlatformTime::Seconds() > Until) { At = F.End; Num = I + 1; Wrong = nullptr; bLater = true; }
 		}
 		if (Attempt != Mine) return; // the connection has ended or is another one now
 		Rate.Bytes += At - InAt; InAt = At; if (Wrong) { Broken(Wrong); return; }
-		if (!Num) break;
+		if (!Num || bLater || FPlatformTime::Seconds() > Until) break;
 	}
 	if (InAt >= InBuf.Num()) { InBuf.Reset(); InAt = 0; } else if (InAt > 65536) { InBuf.RemoveAt(0, InAt, EAllowShrinking::No); InAt = 0; }
 	if (!InBuf.Num() && InBuf.Max() > 8 << 20) InBuf.Empty();

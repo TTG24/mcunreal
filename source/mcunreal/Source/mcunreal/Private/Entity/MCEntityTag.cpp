@@ -47,7 +47,7 @@ struct FBearer // whoever may have a name over itself
 
 void AMCEntityActor::DrawNameTag(const FMCEntityRecord& R, const FVector& At, float YRot)
 {
-	auto Nothing = [this] { if (TagComp && TagComp->GetNumSections()) TagComp->ClearAllMeshSections(); }; if (Thing && Thing->Hanging && GMCHud.TargetEid != Eid) return Nothing(); FMCVisualCtx X; X.R = &R; X.Type = ShortType; X.At = At; X.YRot = YRot; if (!MCEyes::See(GetWorld(), X)) return; X.Light = MCEyes::LightAt(GetWorld(), At);
+	auto Nothing = [this] { if (TagComp && TagComp->GetNumSections()) TagComp->ClearAllMeshSections(); }; if (Thing && Thing->Hanging && GMCHud.TargetEid != Eid) return Nothing(); FMCVisualCtx X; X.R = &R; X.Type = ShortType; X.At = At; X.YRot = YRot; if (!MCEyes::See(GetWorld(), X)) return;
 	const FBearer B(R, X); FMCRichText Name, Under; if (!B.Shows()) return Nothing(); const bool bName = B.Far < B.Reach(NameFar, Usual), bUnder = B.Far < B.Reach(BelowFar, 10) && B.Below(Under); if ((!bName && !bUnder) || (bName && !B.Name(Name))) return Nothing(); if (!TagComp) TagComp = MakePart(-3);
-	FMCItemMeshes M; MCNameTag_Mesh(Name, bUnder ? &Under : nullptr, MCRiders_NameTag(R.TypeName, R), B.bSneaks, B.Tab && B.Tab->Name == TEXT("deadmau5"), X, M); TagSections = MCItemModels::Upload(TagComp, M, TagSections);
+	X.Light = MCEyes::LightAt(GetWorld(), At); FMCItemMeshes M; MCNameTag_Mesh(Name, bUnder ? &Under : nullptr, MCRiders_NameTag(R.TypeName, R), B.bSneaks, B.Tab && B.Tab->Name == TEXT("deadmau5"), X, M); TagSections = MCItemModels::Upload(TagComp, M, TagSections);
 }

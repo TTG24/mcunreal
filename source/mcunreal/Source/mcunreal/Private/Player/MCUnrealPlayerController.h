@@ -35,7 +35,7 @@ public:
 
 	double McX = 0, McY = 0, McZ = 0; float McYaw = 0, McPitch = 0; int32 McCameraType = 0; FMCActionState Act; FMCCameraFx CamFx; // feet, in blocks; yaw 0 is south, pitch grows downwards
 	bool McShowOwnBody() const { return McCameraType != 0; } AMCEntityActor* FindEntityActor(int32 Eid) const { AMCEntityActor* const* A = EntityActors.Find(Eid); return A ? *A : nullptr; } bool McKeyDown(const FKey& Key, const TCHAR* Name) const; bool McScreenAny() const; bool MCMcGuiMouse(double& X, double& Y, int32& GuiW, int32& GuiH) const;
-	void MCIncrementDropSpam() { McDropSpamCount += 20; } bool MCCanDropItems() const { return McDropSpamCount < 1280; } // the server throws out who drops too much too fast
+	void McZoomKey(float Seconds); void MCIncrementDropSpam() { McDropSpamCount += 20; } bool MCCanDropItems() const { return McDropSpamCount < 1280; } // the server throws out who drops too much too fast
 
 	// what a key or the wheel does; public for the tests as well
 	void MCPressed(); void MCContainerMouse(); void MCWheelTurned(double ScaledY); void MCWheelNotches(double ScaledX, double ScaledY); void MCWheelEventX(double XOffset); void MCWheelEvent(double YOffset); void MCHotbarNext(); void MCHotbarPrev(); void MCMouseWatch(bool bFree);

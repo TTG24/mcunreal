@@ -1,5 +1,6 @@
 // MCTerrainGpu.cpp: see MCTerrainGpu.h.
 #include "MCTerrainGpu.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "MCPlain.h"
 #include "MCMem.h"
 #include "Misc/ConfigCacheIni.h"
@@ -263,6 +264,7 @@ TSharedPtr<FMCGpuColumn> MCTerrainGpu_Pack(int32 ChunkX, int32 ChunkZ, int32 Num
 		const FVector3f A = V[q * 4].Pos, B = V[q * 4 + 1].Pos, C = V[q * 4 + 2].Pos, D = V[q * 4 + 3].Pos, N = ((B - A) ^ (C - A)).GetSafeNormal(); int32 F = 6;
 		// one of the six directions only when the whole quad is flat and looks exactly that way; everything else is always drawn
 		if (FMath::Abs(N | (D - A)) < 0.01f) { if (N.X < -0.9999f) F = 0; else if (N.X > 0.9999f) F = 1; else if (N.Y < -0.9999f) F = 2; else if (N.Y > 0.9999f) F = 3; else if (N.Z < -0.9999f) F = 4; else if (N.Z > 0.9999f) F = 5; }
+		{ const uint16 Up = (uint16)FMath::Clamp(FMath::RoundToInt32((FMath::Max(FMath::Max(A.Y, B.Y), FMath::Max(C.Y, D.Y)) / 16.0f + 64.0f) * 2.0f), 1, 1023); const int32 X0 = FMath::Clamp((int32)(FMath::Min(A.X, C.X) / 64.0f + 0.01f), 0, 3), X1 = FMath::Clamp((int32)(FMath::Max(A.X, C.X) / 64.0f - 0.01f), 0, 3), Z0 = FMath::Clamp((int32)(FMath::Min(A.Z, C.Z) / 64.0f + 0.01f), 0, 3), Z1 = FMath::Clamp((int32)(FMath::Max(A.Z, C.Z) / 64.0f - 0.01f), 0, 3); for (int32 z = Z0; z <= Z1; ++z) for (int32 x = X0; x <= X1; ++x) Out->High[z * 4 + x] = FMath::Max(Out->High[z * 4 + x], Up); }
 		// a face on the edge between two sections belongs to the block behind it
 		Order.Add({ q, FMath::FloorToInt32(((A.Y + C.Y) * 0.5f - N.Y * 0.5f) / 256.0f), F });
 	}
@@ -432,7 +434,7 @@ struct FMCTerrainPool
 {
 	TArray<FMCTerrainList> Shadow; // only while the realistic look is on: 1 MB each
 	FBufferRHIRef Verts, Clusters, Visible, Args; FShaderResourceViewRHIRef VertsSRV, ClustersSRV, VisibleSRV; FUnorderedAccessViewRHIRef VisibleUAV, ArgsUAV, ClustersUAV;
-	FSpanAllocator VertSpans{ true }, ClusterSpans{ true }; TUniquePtr<FRHIGPUBufferReadback> Asked; int32 Drawn = 0, Live = 0; bool bClosed = false; int64 UsedVerts = 0; uint32 Room = GMCPoolVerts; /* vertices it can hold */ // Drawn: clusters in a recent picture, read back from the arguments
+	FSpanAllocator VertSpans{ true }, ClusterSpans{ true }; TUniquePtr<FRHIGPUBufferReadback> Asked; int32 Drawn = 0, Live = 0, Tight = 0; uint32 TightAt = 0; bool bClosed = false; int64 UsedVerts = 0; uint32 Room = GMCPoolVerts; /* vertices it can hold */ // Drawn: clusters in a recent picture, read back from the arguments
 	void Init(FRHICommandListBase& R)
 	{
 		const auto Make = [&R](const TCHAR* Name, uint32 Bytes, uint32 Stride, EBufferUsageFlags Extra) { return R.CreateBuffer(FRHIBufferCreateDesc::CreateStructured(Name, Bytes, Stride).AddUsage(EBufferUsageFlags::ShaderResource | Extra).SetInitialState(ERHIAccess::SRVMask)); };
@@ -458,6 +460,20 @@ struct FMCTerrainSorter // the one list of a scene whose faces are drawn from fa
 		Ind(TEXT("MCTerrain.SortGroups"), 4, Groups, GroupsUAV); Ind(TEXT("MCTerrain.SortArgs"), 5, Args, ArgsUAV);
 	}
 };
+// How high the land lies, 4 x 4 blocks a texel, 4096 blocks round and round, for all chunks that are on the card (render thread). The rays of ULTRA reach 32 chunks; beyond them the sun's shadows of hills and forests come from here
+namespace
+{
+	constexpr int32 GMCHighN = 1024; struct FMCHeights { TArray<uint16> Of; TBitArray<> Dirty; int32 Num = 0, Next = 0; FTextureRHIRef Tex; } GMCHeights;
+	void MCHeights_Set(int64 Key, const uint16 (&H)[16]) { FMCHeights& G = GMCHeights; if (!G.Of.Num()) { G.Of.SetNumZeroed(GMCHighN * GMCHighN); G.Dirty.Init(false, GMCHighN / 4); } const int32 X = ((int32)(Key >> 32) & 255) * 4, Z = ((int32)(uint32)(Key & 0xffffffff) & 255); for (int32 z = 0; z < 4; ++z) for (int32 x = 0; x < 4; ++x) G.Of[(Z * 4 + z) * GMCHighN + X + x] = (uint16)(H[z * 4 + x] * 64); if (!G.Dirty[Z]) { G.Dirty[Z] = true; ++G.Num; } }
+	void MCHeights_Clear() { FMCHeights& G = GMCHeights; if (!G.Of.Num()) return; FMemory::Memzero(G.Of.GetData(), G.Of.Num() * 2); G.Dirty.Init(true, GMCHighN / 4); G.Num = GMCHighN / 4; }
+}
+FRHITexture* MCHeights_Texture(FRHICommandListImmediate& R) // called once a frame by ULTRA: brings some of the rows that have changed, 8 KB each
+{
+	FMCHeights& G = GMCHeights; if (!G.Of.Num()) return nullptr; if (!G.Tex) { G.Tex = R.CreateTexture(FRHITextureCreateDesc::Create2D(TEXT("MCHeights"), GMCHighN, GMCHighN, PF_G16).SetFlags(ETextureCreateFlags::ShaderResource).SetInitialState(ERHIAccess::SRVMask)); G.Dirty.Init(true, GMCHighN / 4); G.Num = GMCHighN / 4; }
+	for (int32 n = 0, Left = 12; n < GMCHighN / 4 && G.Num > 0 && Left > 0; ++n) { G.Next = (G.Next + 1) & (GMCHighN / 4 - 1); if (!G.Dirty[G.Next]) continue; G.Dirty[G.Next] = false; --G.Num; --Left; R.UpdateTexture2D(G.Tex, 0, FUpdateTextureRegion2D(0, G.Next * 4, 0, 0, GMCHighN, 4), GMCHighN * 2, (const uint8*)&G.Of[G.Next * 4 * GMCHighN]); }
+	return G.Tex;
+}
+
 struct FMCTerrainPart : public FMCUltraTerrain // the water or the glass of a scene that holds both, as the rays of ULTRA see it
 {
 	TWeakPtr<class FMCTerrainScene, ESPMode::ThreadSafe> Of; virtual int32 NumPools() const override; virtual bool Pool(int32 i, FRHIBuffer*& V, FRHIBuffer*& C, FRHIShaderResourceView*& SRV) const override;
@@ -477,17 +493,18 @@ public:
 	TAtomic<int32> UploadBudget{ 16 * 1024 * 1024 }; // bytes a frame, against stutter
 	TSharedPtr<FMCTerrainScene, ESPMode::ThreadSafe> Partner; bool bPartner = false; // Partner: water and glass of the same columns, uploaded together with this one; bPartner: it is somebody's partner and uploads when that one does
 	TSharedPtr<FMCTerrainPart, ESPMode::ThreadSafe> Parts[2]; struct FCounts { int32 WaterVerts, WaterClusters, GlassVerts, GlassClusters; }; TMap<int64, FCounts> Counts; TUniquePtr<FMCTerrainSorter> Sorter; // only a scene of MCTerrainGpu_PackClear
-	struct FHeld { FSlot S; uint32 Frame; }; TArray<FHeld> Held; int64 HeldVerts = 0; TSet<int64> Wet; // replaced faces that shapes of the rays may still point to: their places are given back a little later
+	struct FHeld { FSlot S; uint32 Frame; int64 Key; }; TArray<FHeld> Held; int64 HeldVerts = 0; TSet<int64> Wet; // replaced faces that shapes of the rays may still point to: their places are given back a little later
 
+	void NewPools() { TouchAll(); for (const auto& P : Parts) if (P) P->TouchAll(); }
 	void FreeVerts(const FSlot& S) { MCFaces::Uses(S.Half, -1); FMCTerrainPool& P = *Pools[S.Pool]; P.VertSpans.Free(S.Verts, S.NumVerts); --P.Live; P.UsedVerts -= S.NumVerts; SumVerts -= S.NumVerts; }
-	void Free(const FSlot& S, TArray<TPair<int32, FInt32Range>>& Cleared, bool bHold = false)
+	void Free(const FSlot& S, TArray<TPair<int32, FInt32Range>>& Cleared, bool bHold = false, int64 Key = 0)
 	{
 		if (S.Pool < 0) return; Pools[S.Pool]->ClusterSpans.Free(S.Clusters, S.NumClusters); SumClusters -= S.NumClusters; Cleared.Emplace(S.Pool, FInt32Range(S.Clusters, S.Clusters + S.NumClusters)); // no longer drawn from now on
-		if (bHold) { Held.Add({ S, GFrameNumberRenderThread }); HeldVerts += S.NumVerts; } else FreeVerts(S);
+		if (bHold) { Held.Add({ S, GFrameNumberRenderThread, Key }); HeldVerts += S.NumVerts; } else FreeVerts(S);
 	}
 	void LetGo(bool bAll) // 300 pictures or 32 MB
 	{
-		int32 N = 0; while (N < Held.Num() && (bAll || GFrameNumberRenderThread - Held[N].Frame > 300 || HeldVerts > 4 * 1024 * 1024)) { const FSlot& S = Held[N++].S; HeldVerts -= S.NumVerts; Olds.Remove(S.Stamp); for (const auto& P : Parts) if (P) P->Olds.Remove(S.Stamp); FreeVerts(S); } if (N) Held.RemoveAt(0, N, EAllowShrinking::No);
+		int32 N = 0; while (N < Held.Num() && (bAll || GFrameNumberRenderThread - Held[N].Frame > 300 || HeldVerts > 4 * 1024 * 1024)) { const FSlot& S = Held[N++].S; HeldVerts -= S.NumVerts; Olds.Remove(S.Stamp); Touch(Held[N - 1].Key); for (const auto& P : Parts) if (P) { P->Olds.Remove(S.Stamp); P->Touch(Held[N - 1].Key); } FreeVerts(S); } if (N) Held.RemoveAt(0, N, EAllowShrinking::No);
 	}
 	void CheckWater() // ground that says it has water over it, and no water there
 	{
@@ -496,15 +513,15 @@ public:
 	}
 	void Tell(int64 Key, const FSlot* S) // where water and glass of a column lie, for the rays
 	{
-		if (!Parts[0]) return; const FCounts* C = S ? Counts.Find(Key) : nullptr; for (int32 k = 0; k < 2; ++k)
+		Touch(Key); if (!Parts[0]) return; const FCounts* C = S ? Counts.Find(Key) : nullptr; for (int32 k = 0; k < 2; ++k)
 		{
-			const int32 Nv = C ? (k ? C->GlassVerts : C->WaterVerts) : 0, Nc = C ? (k ? C->GlassClusters : C->WaterClusters) : 0; if (!Nc) { Parts[k]->Slots.Remove(Key); continue; }
+			Parts[k]->Touch(Key); const int32 Nv = C ? (k ? C->GlassVerts : C->WaterVerts) : 0, Nc = C ? (k ? C->GlassClusters : C->WaterClusters) : 0; if (!Nc) { Parts[k]->Slots.Remove(Key); continue; }
 			FSlot P = *S; P.NumVerts = Nv; P.NumClusters = Nc; if (k) { P.Verts += C->WaterVerts; P.Clusters += C->WaterClusters; } Parts[k]->Slots.Add(Key, P);
 		}
 	}
 	void Upload(FRHICommandListImmediate& R, const TArray<int64>* First = nullptr, const TMap<int64, TSharedPtr<FMCGpuColumn>>* Later = nullptr) // once a frame, before the culling pass. First: these at once, whatever they weigh; Later: whose turn has not come in the other scene waits here too
 	{
-		for (auto& P : Pools) if (P && P->Shadow.Num() != (bLit ? GMCShadowLists : 0)) { P->Shadow.Reset(); if (bLit) { P->Shadow.SetNum(GMCShadowLists); for (auto& L : P->Shadow) L.Init(R); } }
+		CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCUpload); for (auto& P : Pools) if (P && P->Shadow.Num() != (bLit ? GMCShadowLists : 0)) { P->Shadow.Reset(); if (bLit) { P->Shadow.SetNum(GMCShadowLists); for (auto& L : P->Shadow) L.Init(R); } }
 		if (Parts[0] && !Sorter) { Sorter = MakeUnique<FMCTerrainSorter>(); Sorter->Init(R); } LetGo(false); const bool bHold = MCUltra_WantsModels(); const auto Weight = [](const TSharedPtr<FMCGpuColumn>& C) { return C ? C->Quads.Num() * (int32)GMCFaceBytes + C->Clusters.Num() * 32 : 0; }; MCFaces::Upload(R);
 		TArray<int64> Keys; int32 Left = UploadBudget;
 		if (First) { for (const int64 K : *First) if (Waiting.Contains(K)) Keys.Add(K); for (const auto& W : Waiting) { if (Left <= 0) break; if (!Later->Contains(W.Key)) { Keys.Add(W.Key); Left -= Weight(W.Value); } } }
@@ -516,46 +533,45 @@ public:
 			if (Open > 1) { Pools[Best]->bClosed = true; Moves.Reset(); for (const auto& K : Slots) if (K.Value.Pool == Best) Moves.Add(K.Key); }
 		}
 		TArray<TPair<int32, FInt32Range>> Cleared; int32 Refused = 0; if (Moves.Num()) { bPoolsChanged = true; if (!Move(R, Cleared)) ++Refused; }
-		if (!Keys.Num() && !bPoolsChanged) { FScopeLock Lock(&StatLock); Told.Waiting = Waiting.Num(); return; } bPoolsChanged = false; struct FCopy { int32 Pool; bool bClusters; uint32 Dst, Src, Bytes; }; TArray<FCopy> Copies; TArray<uint8> Data;
+		if (!Keys.Num() && !bPoolsChanged) { FScopeLock Lock(&StatLock); Told.Waiting = Waiting.Num(); return; } bPoolsChanged = false; struct FCopy { int32 Pool; bool bClusters; uint32 Dst, Src, Bytes; const void* From; }; TArray<FCopy> Copies; uint32 Total = 0; TArray<TSharedPtr<FMCGpuColumn>> Alive0; // written once, straight into the memory that the card reads: through an array of our own every byte went three times
 		for (const int64 Key : Keys)
 		{
 			const TSharedPtr<FMCGpuColumn> C = Waiting.FindRef(Key); FSlot S; const bool bFull = C && C->Clusters.Num();
 			if (bFull)
 			{
-				S.NumVerts = C->Quads.Num(); S.Half = C->Half; S.NumClusters = C->Clusters.Num(); S.Stamp = ++LastStamp; int32 Alive = 0; const auto Find = [&] { if (Refused < 64) for (int32 i = 0; i < Pools.Num() && S.Pool < 0; ++i) S.Pool = Pools[i] && !Pools[i]->bClosed && Fits(*Pools[i], S) ? i : -1; }; Find();
+				S.NumVerts = C->Quads.Num(); S.Half = C->Half; S.NumClusters = C->Clusters.Num(); S.Stamp = ++LastStamp; int32 Alive = 0; if (Refused < 64) Find(S);
 				for (const auto& P : Pools) if (P) ++Alive;
-				if (S.Pool < 0 && Alive < FMath::Min(MostPools, Parts[0] ? GMCSortPools : 1 << 20) && Refused < 64) { S.Pool = Pools.IndexOfByPredicate([](const TUniquePtr<FMCTerrainPool>& P) { return !P; }); if (S.Pool < 0) S.Pool = Pools.AddDefaulted(); Pools[S.Pool] = MakeUnique<FMCTerrainPool>(); Pools[S.Pool]->Init(R); }
-				if (S.Pool < 0 && Held.Num()) { LetGo(true); Find(); }
+				if (S.Pool < 0 && Alive < FMath::Min(MostPools, Parts[0] ? GMCSortPools : 1 << 20) && Refused < 64) { int32 At = Pools.IndexOfByPredicate([](const TUniquePtr<FMCTerrainPool>& P) { return !P; }); if (At < 0) At = Pools.AddDefaulted(); Pools[At] = MakeUnique<FMCTerrainPool>(); Pools[At]->Init(R); NewPools(); TryTake(At, S); }
+				if (S.Pool < 0 && Held.Num()) { LetGo(true); for (const auto& P : Pools) if (P) P->TightAt = 0; Find(S); }
 				if (S.Pool < 0) { ++Refused; continue; } // no room: it waits, and what was there before stays
 			}
 			if (const FSlot* Old = Slots.Find(Key))
 			{
 				if (bHold) { Olds.Add(Old->Stamp, *Old); for (const auto& P : Parts) if (P) if (const FSlot* O = P->Slots.Find(Key)) P->Olds.Add(O->Stamp, *O); }
-				Free(*Old, Cleared, bHold); Slots.Remove(Key);
+				Free(*Old, Cleared, bHold, Key); Slots.Remove(Key);
 			}
 			if (bFull)
 			{
-				Take(S); for (FMCGpuCluster& K : C->Clusters) K.A[2] += S.Verts;
-				const auto Add = [&](const void* From, uint32 Bytes, bool bClusters, uint32 Dst) { const int32 At = Data.AddUninitialized(Bytes); FMemory::Memcpy(&Data[At], From, Bytes); Copies.Add({ S.Pool, bClusters, Dst, (uint32)At, Bytes }); };
+				for (FMCGpuCluster& K : C->Clusters) K.A[2] += S.Verts;
+				const auto Add = [&](const void* From, uint32 Bytes, bool bClusters, uint32 Dst) { Copies.Add({ S.Pool, bClusters, Dst, Total, Bytes, From }); Total += Bytes; }; Alive0.Add(C);
 				Add(C->Quads.GetData(), S.NumVerts * GMCFaceBytes, false, S.Verts * GMCFaceBytes); Add(C->Clusters.GetData(), S.NumClusters * 32, true, S.Clusters * 32); Slots.Add(Key, S); if (Parts[0]) Counts.Add(Key, { C->WaterQuads, C->WaterClusters, C->GlassQuads, C->GlassClusters });
 			}
 			else Counts.Remove(Key); if (Partner) { if (bFull && C->bWet) Wet.Add(Key); else Wet.Remove(Key); }
-			Tell(Key, bFull ? &S : nullptr); Waiting.Remove(Key);
+			if (bFull && !Parts[0]) MCHeights_Set(Key, C->High); Tell(Key, bFull ? &S : nullptr); Waiting.Remove(Key);
 		}
 		// places that were given back and not filled again: zero quads, the culling pass passes over them
-		int32 Most = 0; for (const auto& C : Cleared) Most = FMath::Max(Most, C.Value.Size<int32>()); const int32 Zero = Data.AddZeroed(Most * 32); TArray<FCopy> All; for (const auto& C : Cleared) All.Add({ C.Key, true, (uint32)C.Value.GetLowerBoundValue() * 32, (uint32)Zero, (uint32)C.Value.Size<int32>() * 32 }); All.Append(Copies);
+		int32 Most = 0; for (const auto& C : Cleared) Most = FMath::Max(Most, C.Value.Size<int32>()); const uint32 Zero = Total, Size = Total + Most * 32; TArray<FCopy> All; All.Reserve(Cleared.Num() + Copies.Num()); for (const auto& C : Cleared) All.Add({ C.Key, true, (uint32)C.Value.GetLowerBoundValue() * 32, Zero, (uint32)C.Value.Size<int32>() * 32, nullptr }); All.Append(Copies);
 		if (All.Num())
 		{
-			FBufferRHIRef Staging = R.CreateBuffer(FRHIBufferCreateDesc::CreateStructured(TEXT("MCTerrain.Upload"), Data.Num(), 16).AddUsage(EBufferUsageFlags::Volatile | EBufferUsageFlags::ShaderResource).SetInitialState(ERHIAccess::CopySrc));
-			void* To = R.LockBuffer(Staging, 0, Data.Num(), RLM_WriteOnly); FMemory::Memcpy(To, Data.GetData(), Data.Num()); R.UnlockBuffer(Staging);
+			FBufferRHIRef Staging = R.CreateBuffer(FRHIBufferCreateDesc::CreateStructured(TEXT("MCTerrain.Upload"), Align(Size, 16u), 16).AddUsage(EBufferUsageFlags::Volatile | EBufferUsageFlags::ShaderResource).SetInitialState(ERHIAccess::CopySrc));
+			uint8* To = (uint8*)R.LockBuffer(Staging, 0, Align(Size, 16u), RLM_WriteOnly); for (const FCopy& C : Copies) FMemory::Memcpy(To + C.Src, C.From, C.Bytes); FMemory::Memzero(To + Zero, Most * 32); R.UnlockBuffer(Staging);
 			TArray<FRHITransitionInfo> In, Back; for (const auto& P : Pools) if (P) for (FRHIBuffer* B : { P->Verts.GetReference(), P->Clusters.GetReference() }) { In.Emplace(B, ERHIAccess::SRVMask, ERHIAccess::CopyDest); Back.Emplace(B, ERHIAccess::CopyDest, ERHIAccess::SRVMask); }
 			R.Transition(In); for (const FCopy& C : All) R.CopyBufferRegion(C.bClusters ? Pools[C.Pool]->Clusters : Pools[C.Pool]->Verts, C.Dst, Staging, C.Src, C.Bytes); R.Transition(Back);
 		}
-		for (auto& P : Pools) if (P && P->bClosed && !P->Live) P.Reset();
+		for (auto& P : Pools) if (P && P->bClosed && !P->Live) { P.Reset(); NewPools(); }
 		FMCGpuStats S; S.Columns = Slots.Num(); S.Refused = Refused; S.Waiting = Waiting.Num(); if (Parts[0]) { S.WaterColumns = Parts[0]->Slots.Num(); S.GlassColumns = Parts[1]->Slots.Num(); } for (const auto& P : Pools) if (P) { ++S.Pools; if (P->bClosed) ++S.Closed; else S.FreeBytes += ((int64)P->Room - P->UsedVerts) * GMCFaceBytes; S.TotalBytes += FMCTerrainPool::Bytes() - ((int64)GMCPoolVerts - P->Room) * GMCFaceBytes; } S.VertexBytes = SumVerts * GMCFaceBytes; S.Clusters = SumClusters; S.Quads = (int32)SumVerts; FScopeLock Lock(&StatLock); Told = S;
 	}
 private:
-	void Take(FSlot& S) { MCFaces::Uses(S.Half, 1); FMCTerrainPool& P = *Pools[S.Pool]; ++P.Live; P.UsedVerts += S.NumVerts; SumVerts += S.NumVerts; SumClusters += S.NumClusters; S.Verts = P.VertSpans.Allocate(S.NumVerts); S.Clusters = P.ClusterSpans.Allocate(S.NumClusters); }
 
 	// A closed memory block is emptied on the card itself, a few columns a frame; then it is given back. false = there is no room elsewhere: it stays in use.
 	bool Move(FRHICommandListImmediate& R, TArray<TPair<int32, FInt32Range>>& Cleared)
@@ -564,9 +580,9 @@ private:
 		while (Moves.Num() && Todo.Num() < 64 && Bytes < 16 * 1024 * 1024)
 		{
 			const int64 Key = Moves.Last(); FSlot* Old = Slots.Find(Key); if (!Old || !Pools[Old->Pool]->bClosed) { Moves.Pop(); continue; }
-			FSlot S = *Old; S.Pool = -1; for (int32 i = 0; i < Pools.Num() && S.Pool < 0; ++i) S.Pool = Pools[i] && !Pools[i]->bClosed && Fits(*Pools[i], S) ? i : -1;
+			FSlot S = *Old; S.Pool = -1; Find(S);
 			if (S.Pool < 0) { Pools[Old->Pool]->bClosed = false; Moves.Reset(); bRoom = false; break; }
-			Take(S); Todo.Add({ *Old, S }); Bytes += S.NumVerts * GMCFaceBytes; Free(*Old, Cleared); *Old = S; Tell(Key, Old); Moves.Pop();
+			Todo.Add({ *Old, S }); Bytes += S.NumVerts * GMCFaceBytes; Free(*Old, Cleared); *Old = S; Tell(Key, Old); Moves.Pop();
 		}
 		if (!Todo.Num()) return bRoom;
 		TSet<int32> Src, Dst; for (const FMove& M : Todo) { Src.Add(M.From.Pool); Dst.Add(M.To.Pool); } TArray<FRHITransitionInfo> A, B, C;
@@ -578,10 +594,14 @@ private:
 		for (const FMove& M : Todo) { FMCTerrainRebaseCS::FParameters P; P.RWClusters = Pools[M.To.Pool]->ClustersUAV; P.RebaseFirst = M.To.Clusters; P.RebaseCount = M.To.NumClusters; P.RebaseDelta = (uint32)(M.To.Verts - M.From.Verts); FComputeShaderUtils::Dispatch(R, Shader, P, FIntVector(FMath::DivideAndRoundUp(M.To.NumClusters, 64), 1, 1)); }
 		R.Transition(C); return bRoom;
 	}
-	static bool Fits(FMCTerrainPool& P, const FSlot& S) // the allocator grows without an end: try, and give back what lies past the block
+	// Takes a place in block i. A block with too little room, or one that has just refused as much or less, is not asked again: before, all blocks were asked twice for every column, up to 7 ms in a picture while flying
+	bool TryTake(int32 i, FSlot& S)
 	{
-		const int32 V = P.VertSpans.Allocate(S.NumVerts), C = P.ClusterSpans.Allocate(S.NumClusters); const bool bOk = V + S.NumVerts <= (int32)P.Room && C + S.NumClusters <= GMCPoolClusters; P.VertSpans.Free(V, S.NumVerts); P.ClusterSpans.Free(C, S.NumClusters); return bOk;
+		FMCTerrainPool& P = *Pools[i]; if ((int64)P.Room - P.UsedVerts < S.NumVerts || (P.TightAt == GFrameNumberRenderThread && S.NumVerts >= P.Tight)) return false;
+		const int32 V = P.VertSpans.Allocate(S.NumVerts), C = P.ClusterSpans.Allocate(S.NumClusters); if (V + S.NumVerts > (int32)P.Room || C + S.NumClusters > GMCPoolClusters) { P.VertSpans.Free(V, S.NumVerts); P.ClusterSpans.Free(C, S.NumClusters); P.TightAt = GFrameNumberRenderThread; P.Tight = S.NumVerts; return false; } // the allocator grows without an end: what lies past the block is given back
+		S.Pool = i; S.Verts = V; S.Clusters = C; MCFaces::Uses(S.Half, 1); ++P.Live; P.UsedVerts += S.NumVerts; SumVerts += S.NumVerts; SumClusters += S.NumClusters; return true;
 	}
+	bool Find(FSlot& S) { for (int32 i = 0; i < Pools.Num(); ++i) if (Pools[i] && !Pools[i]->bClosed && TryTake(i, S)) return true; return false; }
 };
 
 int32 FMCTerrainPart::NumPools() const { const auto S = Of.Pin(); return S ? S->NumPools() : 0; }
@@ -813,7 +833,7 @@ void UMCTerrainGpuComponent::SetTerrainMaterial(UMaterialInterface* M, int32 W, 
 void UMCTerrainGpuComponent::SetColumn(int64 Key, TSharedPtr<FMCGpuColumn> C, double FadeStart) { if (C) { const float F = FadeStart < 0.0 ? -1.0f : FMath::Max(0.0f, (float)(FadeStart - MCTerrain_Clock0())); for (FMCGpuCluster& K : C->Clusters) FMemory::Memcpy(&K.B[2], &F, 4); } ENQUEUE_RENDER_COMMAND(MCTerrainColumn)([S = Scene, Key, C = MoveTemp(C)](FRHICommandListImmediate& R) mutable { S->Waiting.Add(Key, MoveTemp(C)); }); }
 void UMCTerrainGpuComponent::RemoveColumn(int64 Key) { SetColumn(Key, nullptr); }
 void UMCTerrainGpuComponent::Plain(FMCPlainFrame& F) const { if (Scene) F.Blocks.Add({ Scene, GetComponentLocation(), Kinds, bSorted }); }
-void UMCTerrainGpuComponent::Clear() { ENQUEUE_RENDER_COMMAND(MCTerrainClear)([S = Scene](FRHICommandListImmediate&) { S->Waiting.Reset(); S->Slots.Reset(); S->Wet.Reset(); S->Olds.Reset(); S->Held.Reset(); S->HeldVerts = 0; S->Counts.Reset(); for (const auto& P : S->Parts) if (P) { P->Slots.Reset(); P->Olds.Reset(); } S->Pools.Reset(); S->Moves.Reset(); S->SumVerts = 0; S->SumClusters = 0; S->bPoolsChanged = true; }); }
+void UMCTerrainGpuComponent::Clear() { ENQUEUE_RENDER_COMMAND(MCTerrainClear)([S = Scene](FRHICommandListImmediate&) { S->NewPools(); if (!S->Parts[0]) MCHeights_Clear(); S->Waiting.Reset(); S->Slots.Reset(); S->Wet.Reset(); S->Olds.Reset(); S->Held.Reset(); S->HeldVerts = 0; S->Counts.Reset(); for (const auto& P : S->Parts) if (P) { P->Slots.Reset(); P->Olds.Reset(); } S->Pools.Reset(); S->Moves.Reset(); S->SumVerts = 0; S->SumClusters = 0; S->bPoolsChanged = true; }); }
 void UMCTerrainGpuComponent::SetDrawDistance(float B, float Fade) { ENQUEUE_RENDER_COMMAND(MCTerrainFar)([S = Scene, B, Fade](FRHICommandListImmediate& R) { S->Distance = B; S->FadeSeconds = Fade; if (!S->bPartner) S->Upload(R); if (S->Partner && CVarMCTerrainWater.GetValueOnRenderThread()) S->CheckWater(); }); } // called every frame: also the moment of the upload
 void UMCTerrainGpuComponent::SetOrigin(FIntVector O) { ENQUEUE_RENDER_COMMAND(MCTerrainOrigin)([S = Scene, O](FRHICommandListImmediate&) { S->Origin = O; }); }
 void UMCTerrainGpuComponent::SetPools(int32 Most, bool bClose) { ENQUEUE_RENDER_COMMAND(MCTerrainPools)([S = Scene, Most, bClose](FRHICommandListImmediate&) { S->MostPools = FMath::Max(1, Most); S->bCloseOne |= bClose; }); }

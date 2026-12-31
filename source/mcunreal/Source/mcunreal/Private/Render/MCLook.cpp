@@ -1,5 +1,6 @@
 // MCLook.cpp: see MCLook.h.
 #include "Render/MCLook.h"
+#include "Net/MCServerPacks.h"
 #include "TextureResource.h"
 #include "Render/MCLookLamps.h"
 #include "Render/MCUltraFx.h"
@@ -116,6 +117,7 @@ static void Textures(AMCLitLook& L, bool bStart) // the block atlas of now, and 
 	{
 		Ver = MCAtlasVersion(); const FMCAtlasLayout& A = MCAtlas(); const TArray<uint8>& Raw = MCAtlasPixels(); for (UTexture2D* T : { Classes, Relief }) if (T) T->RemoveFromRoot(); if (Raw.Num() < A.W * A.H * 4) { Ver = -1; return; } const double T0 = FPlatformTime::Seconds();
 		TArray<FMCLitRect> R; R.Reserve(A.Num()); for (int32 i = 0; i < A.Num(); ++i) { FString N = A.Names[i]; int32 At; if (N.FindLastChar(TEXT('/'), At)) N.RightChopInline(At + 1); R.Add({ N, (int32)A.Rects[i].X, (int32)A.Rects[i].Y, (int32)A.Rects[i].W, (int32)A.Rects[i].H }); }
+		for (int32 i = 0; i < A.Num(); ++i) { FString P = MCAtlas_TexturePath(A.Names[i]); P.LeftChopInline(4); const auto Pic = [&P](const TCHAR* End) { const FMCPackTexture* T = GMCServerPackTextures.Num() ? GMCServerPackTextures.Find(P + End) : nullptr; return T && T->BGRA.Num() >= T->W * T->H * 4 ? FMCLitPic{ T->W, T->H, T->BGRA.GetData() } : FMCLitPic(); }; R[i].Normal = Pic(TEXT("_n.png")); R[i].Spec = Pic(TEXT("_s.png")); } MCLit_MakeMade(R, A.W, A.H, (int32)GMCAtlas::GAtlasBleed, 5); // packs in the LabPBR format
 		const TArray<FColor> Px((const FColor*)Raw.GetData(), A.W * A.H); Classes = MCLit_MakeClasses(R, Px, A.W, A.H); Relief = MCLit_MakeRelief(R, Px, A.W, A.H, (int32)GMCAtlas::GAtlasBleed, 5); bStart |= false; UE_LOG(LogMCUnreal, Log, TEXT("LOOK: materials and relief of %d textures, %.0f ms"), R.Num(), (FPlatformTime::Seconds() - T0) * 1000.0);
 		if (!bStart) { L.Atlas(MCLoadBlockAtlas(), Classes, Relief); ++GVersion; Ultra(); return; }
 	}
@@ -167,10 +169,26 @@ const FMCSkinMask* MCLook_Mask(UMaterialInterface* M)
 	FTexture2DMipMap& Mip = D->Mips[0]; const int32 N = Mip.SizeX * Mip.SizeY; if (Mip.BulkData.GetBulkDataSize() < N * 4) return nullptr; if (const FColor* C = (const FColor*)Mip.BulkData.LockReadOnly()) { Out = MakeUnique<FMCSkinMask>(); Out->W = Mip.SizeX; Out->H = Mip.SizeY; Out->Bits.Init(false, N); int32 Holes = 0; for (int32 i = 0; i < N; ++i) { const bool b = C[i].A > 25; Out->Bits[i] = b; Holes += b ? 0 : 1; } if (!Holes) Out.Reset(); } Mip.BulkData.Unlock(); if (Out) Out->Mean = Mean(Tex); return Out.Get();
 }
 
+// The sheet of the skins. Whoever has not been asked for longest gives its place away; larger pictures are made smaller, every second or fourth pixel
+struct FSheetSeat { int32 Cell = 0; uint64 Asked = 0; FVector4f Rect; }; static TMap<TWeakObjectPtr<UTexture2D>, FSheetSeat> GSeats; static TArray<TWeakObjectPtr<UTexture2D>> GSheetNear; void MCLook_SheetForget() { GSeats.Reset(); }
+static FVector4f SheetOf(UTexture2D* Tex)
+{
+	if (!Tex) return FVector4f(0, 0, 0, 0); if (FSheetSeat* S = GSeats.Find(Tex)) { S->Asked = GFrameCounter; return S->Rect; } constexpr int32 Across = GMCSheetW / GMCSheetCell, Cells = Across * (GMCSheetH / GMCSheetCell); FSheetSeat New; New.Asked = GFrameCounter; New.Rect = FVector4f(0, 0, 0, 0); New.Cell = -1;
+	FTexturePlatformData* D = Tex->GetPlatformData(); FTexture2DMipMap* Mip = D && D->Mips.Num() && D->PixelFormat == PF_B8G8R8A8 ? &D->Mips[0] : nullptr; const int32 W = Mip ? Mip->SizeX : 0, H = Mip ? Mip->SizeY : 0; if (!W || !H || W > 1024 || H > 1024 || Mip->BulkData.GetBulkDataSize() < (int64)W * H * 4) return GSeats.Add(Tex, New).Rect;
+	TBitArray<> Used(false, Cells); int32 Num = 0; TWeakObjectPtr<UTexture2D> Old; uint64 Since = MAX_uint64; for (const auto& K : GSeats) if (K.Value.Cell >= 0) { Used[K.Value.Cell] = true; ++Num; if (K.Value.Asked < Since) { Since = K.Value.Asked; Old = K.Key; } } if (Num < Cells) New.Cell = Used.Find(false); else { if (Since + 2 >= GFrameCounter) return FVector4f(0, 0, 0, 0); New.Cell = GSeats[Old].Cell; GSeats.Remove(Old); }
+	int32 By = 1; while (W / By > GMCSheetCell || H / By > GMCSheetCell) By *= 2; const int32 Sw = FMath::Max(1, W / By), Sh = FMath::Max(1, H / By), X = New.Cell % Across * GMCSheetCell, Y = New.Cell / Across * GMCSheetCell; FColor* Px = (FColor*)FMemory::Malloc((SIZE_T)Sw * Sh * 4);
+	if (const FColor* From = (const FColor*)Mip->BulkData.LockReadOnly()) for (int32 y = 0; y < Sh; ++y) for (int32 x = 0; x < Sw; ++x) Px[y * Sw + x] = From[y * By * W + x * By]; Mip->BulkData.Unlock();
+	MCUltra_Sheet()->UpdateTextureRegions(0, 1, new FUpdateTextureRegion2D(X, Y, 0, 0, Sw, Sh), Sw * 4, 4, (uint8*)Px, [](uint8* B, const FUpdateTextureRegion2D* R) { FMemory::Free(B); delete R; }); New.Rect = FVector4f((float)X, (float)Y, (float)Sw, (float)Sh); return GSeats.Add(Tex, New).Rect;
+}
+FVector4f MCLook_Sheet(UMaterialInterface* M)
+{
+	if (!M || !MCUltra_On()) return FVector4f(0, 0, 0, 0); UMaterialInterface* const* Back = GBack.Find(M); const FTwins* T = GTwins.Find(Back ? *Back : M); return SheetOf(T ? T->Of.Get() : nullptr);
+}
+
 static void NearMeshes(UMCWorldManager& WM, const FVector& Eye, bool bAnew) // chests, beds, signs, banners: they have meshes of their own. Looked at ten times a second, handed over when something has changed
 {
 	static double Next = 0.0; static uint32 Was = 0; const double Now = FPlatformTime::Seconds(); if (bAnew) Was = 0; else if (Now < Next) return; Next = Now + 0.1;
-	const int32 CX = FMath::FloorToInt32(Eye.X / 1600.0), CZ = FMath::FloorToInt32(Eye.Y / 1600.0); TArray<UProceduralMeshComponent*> All; uint32 Sum = 1; const auto& Actors = WM.GetChunkActors();
+	for (const auto& N : GSheetNear) if (UTexture2D* X = N.Get()) SheetOf(X); /* they keep their places */ const int32 CX = FMath::FloorToInt32(Eye.X / 1600.0), CZ = FMath::FloorToInt32(Eye.Y / 1600.0); TArray<UProceduralMeshComponent*> All; uint32 Sum = 1; const auto& Actors = WM.GetChunkActors();
 	for (int32 z = -3; z <= 3; ++z) for (int32 x = -3; x <= 3; ++x) if (const TObjectPtr<AMCChunkActor>* A = Actors.Find(((int64)(CX + x) << 32) | (uint32)(CZ + z)); A && IsValid(A->Get())) for (UProceduralMeshComponent* C : { (*A)->SpecialMesh.Get(), (*A)->SpecialMoving.Get() })
 	{
 		if (!C || !C->GetNumSections()) continue; bool bAny = false;
@@ -181,14 +199,14 @@ static void NearMeshes(UMCWorldManager& WM, const FVector& Eye, bool bAnew) // c
 		if (bAny) All.Add(C);
 	}
 	MCUltra_SeesGlass(WM.HasFarGlass());
-	if (Sum == Was) return; Was = Sum; const FIntVector Base(FMath::FloorToInt32(Eye.X / 100.0), FMath::FloorToInt32(Eye.Y / 100.0), FMath::FloorToInt32(Eye.Z / 100.0)); const FMCAtlasLayout& Lay = MCAtlas(); TArray<FMCUltraCorner> Solid;
+	if (Sum == Was) return; Was = Sum; const FIntVector Base(FMath::FloorToInt32(Eye.X / 100.0), FMath::FloorToInt32(Eye.Y / 100.0), FMath::FloorToInt32(Eye.Z / 100.0)); GSheetNear.Reset(); TArray<FMCUltraCorner> Solid;
 	for (const UProceduralMeshComponent* C : All) for (int32 s = 0; s < C->GetNumSections(); ++s)
 	{
-		const FProcMeshSection* S = const_cast<UProceduralMeshComponent*>(C)->GetProcMeshSection(s); if (!S || !S->bSectionVisible) continue; FColor Look = FColor::White;
-		{ UMaterialInterface* const* U = GBack.Find(C->GetMaterial(s)); const FTwins* T = U ? GTwins.Find(*U) : nullptr; if (!T) continue; Look = Mean(T->Of.Get()); } // only what is drawn with light: no beams, portals, cracks
+		const FProcMeshSection* S = const_cast<UProceduralMeshComponent*>(C)->GetProcMeshSection(s); if (!S || !S->bSectionVisible) continue; FColor Look = FColor::White; FVector4f Sheet(0, 0, 0, 0);
+		{ UMaterialInterface* const* U = GBack.Find(C->GetMaterial(s)); const FTwins* T = U ? GTwins.Find(*U) : nullptr; if (!T) continue; Sheet = SheetOf(T->Of.Get()); if (Sheet.Z > 0) GSheetNear.AddUnique(T->Of); else Look = Mean(T->Of.Get()); } // only what is drawn with light: no beams, portals, cracks
 		TArray<FMCUltraCorner>& Out = Solid; if (Out.Num() > 4 * 60000) break; const FTransform& At = C->GetComponentTransform(); const FVector Off(Base.X, Base.Y, Base.Z); const auto Put = [&](uint32 i)
 		{
-			const FProcMeshVertex& V = S->ProcVertexBuffer[i]; FMCUltraCorner& New = Out.AddDefaulted_GetRef(); New.P = FVector3f(At.TransformPosition(V.Position) / 100.0 - Off); New.UV = FVector2f((float)(V.UV0.X + V.UV2.X) * Lay.W, (float)(1.0 - V.UV0.Y - V.UV2.Y) * Lay.H);
+			const FProcMeshVertex& V = S->ProcVertexBuffer[i]; FMCUltraCorner& New = Out.AddDefaulted_GetRef(); New.P = FVector3f(At.TransformPosition(V.Position) / 100.0 - Off); New.UV = Sheet.Z > 0 ? FVector2f(Sheet.X + (float)FMath::Clamp(V.UV0.X + V.UV2.X, 0.0, 1.0) * Sheet.Z, Sheet.Y + (float)FMath::Clamp(V.UV0.Y + V.UV2.Y, 0.0, 1.0) * Sheet.W) : FVector2f(-1, -1);
 			New.Tint = FColor((uint8)(Look.R * V.Color.R / 255), (uint8)(Look.G * V.Color.G / 255), (uint8)(Look.B * V.Color.B / 255)); New.Block = (uint8)FMath::Clamp(V.UV1.X, 0.0, 240.0); New.Sky = (uint8)FMath::Clamp(V.UV1.Y, 0.0, 240.0);
 		};
 		const TArray<uint32>& T = S->ProcIndexBuffer; for (int32 i = 0; i + 2 < T.Num(); i += 3)

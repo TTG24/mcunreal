@@ -12,4 +12,6 @@ UMaterialInterface* MCLook_Terrain(int32 Kind);
 UMaterialInterface* MCLook_For(UMaterialInterface* M, bool bMesh); // the lit material for a material of MCMakeWorldMaterial, or M itself: off, or translucent, or glowing. bMesh: for a ProceduralMesh
 FVector MCLook_LightDirection();
 struct FMCSkinMask { int32 W = 0, H = 0; TBitArray<> Bits; FColor Mean = FColor::White; bool Solid(int32 X, int32 Y) const { return X >= 0 && Y >= 0 && X < W && Y < H && Bits[Y * W + X]; } }; // where a texture is solid, rows as it is stored
+FVector4f MCLook_Sheet(UMaterialInterface* M); // ULTRA: place and size (texels) of the picture of a material in the sheet of the skins (MCUltra.h), brought there when it is not in it; z 0: it has none. For the unlit material or its lit twin
+void MCLook_SheetForget();                      // the pictures have changed (packs, a skin that has arrived)
 const FMCSkinMask* MCLook_Mask(UMaterialInterface* M); // of the texture of a material of MCMakeWorldMaterial; null if it is none of the plain cut-out ones or has no holes

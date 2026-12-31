@@ -1,5 +1,6 @@
 // MCStartNotices.cpp, see MCStartNotices.h.
 #include "Gui/MCStartNotices.h"
+#include "Entity/MCSkins.h"
 #include "Gui/MCConfirmScreens.h"
 #include "Gui/MCGuiDraw.h"
 #include "Gui/MCTooltip.h"     // MCLang
@@ -56,7 +57,9 @@ void MCStartNotices_Begin()
 	});
 	MCSN_Get(MCAccount_SessionHost() + TEXT("/session/minecraft/profile/") + A.Id.ToString(EGuidFormats::Digits).ToLower() + TEXT("?unsigned=false"), false, [](const TSharedPtr<FJsonObject>& J)
 	{
-		J->TryGetStringField(TEXT("name"), GMCSNName); const TArray<TSharedPtr<FJsonValue>>* A = nullptr; if (!J->TryGetArrayField(TEXT("profileActions"), A)) return;
+		J->TryGetStringField(TEXT("name"), GMCSNName); const TArray<TSharedPtr<FJsonValue>>* A = nullptr; FString Skin, Sign;
+		if (J->TryGetArrayField(TEXT("properties"), A)) for (const TSharedPtr<FJsonValue>& V : *A) { const TSharedPtr<FJsonObject>* O = nullptr; FString N; if (V && V->TryGetObject(O) && (*O)->TryGetStringField(TEXT("name"), N) && N == TEXT("textures")) { (*O)->TryGetStringField(TEXT("value"), Skin); (*O)->TryGetStringField(TEXT("signature"), Sign); } }
+		MCSkin_SetMine(Skin, Sign); A = nullptr; if (!J->TryGetArrayField(TEXT("profileActions"), A)) return;
 		for (const TSharedPtr<FJsonValue>& V : *A) { FString T; const TSharedPtr<FJsonObject>* O = nullptr; if (V && V->TryGetObject(O)) (*O)->TryGetStringField(TEXT("updateType"), T); else if (V) V->TryGetString(T); GMCSNNameBan |= T == TEXT("FORCED_NAME_CHANGE"); GMCSNSkinBan |= T == TEXT("USING_BANNED_SKIN"); }
 	});
 }

@@ -40,8 +40,10 @@ void UMCWorldManager::AddFarChunk(FMCChunk&& Chunk)
 bool UMCWorldManager::FarKeep(int64 Key)
 {
 	const int32 R = FarRadius(); const FMCChunk* C = Chunks.Find(Key); if (!R || bFarHold || !C || !FarInside(Key, R + 2)) return false;
-	FarDone.Remove(Key); FarAsked.Remove(Key); FarData.Add(Key, MakeShared<const FMCChunk>(*C)); FarLeft.Add(Key); return true;
+	FarDone.Remove(Key); FarAsked.Remove(Key); FarData.Add(Key, CopyOf(Key)); FarLeft.Add(Key); return true;
 }
+
+TSharedPtr<const FMCChunk> UMCWorldManager::CopyOf(int64 Key) { if (const auto* Has = FlushCopies.Find(Key)) if (*Has) return *Has; const FMCChunk* C = Chunks.Find(Key); if (!C) return nullptr; LastCopy = FPlatformTime::Seconds(); return FlushCopies.Add(Key, MakeShared<const FMCChunk>(*C)); } // one copy for all that need it, until the chunk changes
 
 void UMCWorldManager::FarAround(int64 Key) { const int32 X = (int32)(Key >> 32), Z = (int32)(Key & 0xFFFFFFFF); for (int32 dZ = -1; dZ <= 1; ++dZ) for (int32 dX = -1; dX <= 1; ++dX) FarTry(ChunkKey(X + dX, Z + dZ)); }
 
@@ -51,7 +53,7 @@ void UMCWorldManager::FarTry(int64 Key) // makes the mesh when all neighbours ar
 	if (Near && ChunkAway(Key) <= FMath::Min(NearRadius(), GpuRadius) + 1 && HasAllNeighbors((int32)(Key >> 32), (int32)(Key & 0xFFFFFFFF))) return; // it gets its normal mesh. Farther away that one is taken off again (TickWorld), also if the server still counts the chunk as a normal one: until 2026-12-27 nobody made a mesh then, a hole for good
 	const int32 X = (int32)(Key >> 32), Z = (int32)(Key & 0xFFFFFFFF); TArray<TSharedPtr<const FMCChunk>> N; N.SetNum(9);
 	for (int32 i = 0; i < 9; ++i) { const int64 K = ChunkKey(X + i % 3 - 1, Z + i / 3 - 1); if (!FarData.Contains(K) && !Chunks.Contains(K) && !FarDone.Contains(K)) return; }
-	for (int32 i = 0; i < 9; ++i) { const int64 K = ChunkKey(X + i % 3 - 1, Z + i / 3 - 1); if (const TSharedPtr<const FMCChunk>* D = FarData.Find(K)) N[i] = *D; else if (const FMCChunk* C = Chunks.Find(K)) N[i] = MakeShared<const FMCChunk>(*C); }
+	for (int32 i = 0; i < 9; ++i) { const int64 K = ChunkKey(X + i % 3 - 1, Z + i / 3 - 1); if (const TSharedPtr<const FMCChunk>* D = FarData.Find(K)) N[i] = *D; else N[i] = CopyOf(K); }
 	FarAsked.Add(Key); GMCMeshJobPoolEnqueue(Key, X, Z, FarEpoch, N.GetData(), true);
 }
 
@@ -94,34 +96,47 @@ static FAutoConsoleCommandWithWorld GMCWorldMemory(TEXT("mc.world.memory"), TEXT
 
 void UMCWorldManager::TickFar() // once a frame, before the meshes are taken over
 {
-	const int32 R = FarRadius(); bFarHold = false; static double Next = 0.0; TickGhosts();
+	const int32 R = FarRadius(); bFarHold = false; static double Next = 0.0; TickGhosts(); struct FHole { int32 D, X, Z; const TCHAR* Why; }; static TArray<FHole> Holes; static int32 No = 0, Data2 = 0, Asked = 0, Row = MAX_int32, Hx = 0, Hz = 0, Hr = -1;
 	if (const double Now = FPlatformTime::Seconds(); R && Now >= Next) { Next = Now + 5.0; int64 B = 0; for (const auto& D : FarData) B += FarBytes(*D.Value); const FMCGpuStats W = GpuGlass.IsValid() ? GpuGlass->Stats() : FMCGpuStats(); UE_LOG(LogMCUnreal, Log, TEXT("FARCHUNKS: %d with blocks (%.0f MB), %d asked, %d done, water and glass %d quads in %d columns, %d normal chunks; made: %.1f M walls, %.1f M floors, %.1f M plants"), FarData.Num(), B / 1048576.0, FarAsked.Num(), FarDone.Num(), W.Quads, W.Columns, Chunks.Num(), GFarQuads[0] / 1e6, GFarQuads[1] / 1e6, GFarQuads[2] / 1e6);
 		// What lies inside the distance but is not drawn, nearest first, and why. When nothing has moved for two looks, the server is asked for the missing ones again: whatever lost a chunk, no hole stays.
-		struct FHole { int32 D, X, Z; const TCHAR* Why; }; TArray<FHole> Holes; int32 No = 0, Data2 = 0, Asked = 0;
-		for (int32 z = -R + 2; z <= R - 2; ++z) for (int32 x = -R + 2; x <= R - 2; ++x) if (x * x + z * z <= (R - 2) * (R - 2))
+		Holes.Reset(); No = Data2 = Asked = 0; Row = -R + 2; Hx = PlayerChunkX; Hz = PlayerChunkZ; Hr = R;
+	}
+	if (R && Hr == R && Row <= R - 2) // sixteen rows a picture: all 50,000 places at once were a stutter every five seconds
+	{
+		const int32 First = Row; Row = FMath::Min(Row + 16, R - 1); for (int32 z = First; z < Row; ++z) for (int32 x = -R + 2; x <= R - 2; ++x) if (x * x + z * z <= (R - 2) * (R - 2))
 		{
-			const int64 K = ChunkKey(PlayerChunkX + x, PlayerChunkZ + z); if (FarDone.Contains(K) || Shown.Contains(K)) continue; const bool bAsked = FarAsked.Contains(K), bData = FarData.Contains(K) || Chunks.Contains(K);
+			const int64 K = ChunkKey(Hx + x, Hz + z); if (FarDone.Contains(K) || Shown.Contains(K)) continue; const bool bAsked = FarAsked.Contains(K), bData = FarData.Contains(K) || Chunks.Contains(K);
 			(bAsked ? Asked : bData ? Data2 : No)++; Holes.Add({ x * x + z * z, x, z, bAsked ? TEXT("asked") : bData ? TEXT("blocks") : TEXT("nothing") });
 		}
-		static uint32 Last = 0; static int32 Same = 0; uint32 Hash = 0;
-		if (Holes.Num())
+		static uint32 Last = 0; static int32 Same = 0; uint32 Hash = 0; const bool bAll = Row > R - 2; if (bAll && Holes.Num())
 		{
 			Holes.Sort([](const FHole& A, const FHole& B) { return A.D < B.D; }); FString Some; for (int32 i = 0; i < FMath::Min(12, Holes.Num()); ++i) Some += FString::Printf(TEXT(" (%d,%d %s)"), Holes[i].X, Holes[i].Z, Holes[i].Why);
 			UE_LOG(LogMCUnreal, Log, TEXT("FARMISSING: %d not received, %d with blocks, %d asked, nearest:%s"), No, Data2, Asked, *Some);
-			Hash = HashCombine(HashCombine(GetTypeHash(Holes.Num()), GetTypeHash(FarDone.Num())), HashCombine(GetTypeHash(FarData.Num()), GetTypeHash(ChunkKey(PlayerChunkX, PlayerChunkZ)))); if (!Hash) Hash = 1;
+			Hash = HashCombine(HashCombine(GetTypeHash(Holes.Num()), GetTypeHash(FarDone.Num())), HashCombine(GetTypeHash(FarData.Num()), GetTypeHash(ChunkKey(Hx, Hz)))); if (!Hash) Hash = 1;
 		}
-		Same = Hash && Hash == Last ? Same + 1 : 0; Last = Hash;
-		if (Same >= 2 && MCOwnServer::Linked())
+		if (bAll) { Same = Hash && Hash == Last ? Same + 1 : 0; Last = Hash; }
+		if (bAll && Same >= 2 && MCOwnServer::Linked())
 		{
 			Same = 0; TSet<int64> Need; FString Line = TEXT("@far need");
-			for (const FHole& H : Holes) { for (int32 i = 0; i < 9 && Need.Num() < 400; ++i) { const int32 X = PlayerChunkX + H.X + i % 3 - 1, Z = PlayerChunkZ + H.Z + i / 3 - 1; const int64 K = ChunkKey(X, Z); if (!FarInside(K, R) || FarData.Contains(K) || Chunks.Contains(K) || FarDone.Contains(K) || Need.Contains(K)) continue; Need.Add(K); Line += FString::Printf(TEXT(" %d %d"), X, Z); } if (Need.Num() >= 400) break; }
+			for (const FHole& H : Holes) { for (int32 i = 0; i < 9 && Need.Num() < 400; ++i) { const int32 X = Hx + H.X + i % 3 - 1, Z = Hz + H.Z + i / 3 - 1; const int64 K = ChunkKey(X, Z); if (!FarInside(K, R) || FarData.Contains(K) || Chunks.Contains(K) || FarDone.Contains(K) || Need.Contains(K)) continue; Need.Add(K); Line += FString::Printf(TEXT(" %d %d"), X, Z); } if (Need.Num() >= 400) break; }
 			if (Line.Len() > 1300) Line = TEXT("@far need"); // the console link takes 1460 bytes
-			if (Need.Num()) MCOwnServer::Say(Line); else for (const FHole& H : Holes) FarTry(ChunkKey(PlayerChunkX + H.X, PlayerChunkZ + H.Z));
+			if (Need.Num()) MCOwnServer::Say(Line); else for (const FHole& H : Holes) FarTry(ChunkKey(Hx + H.X, Hz + H.Z));
 			UE_LOG(LogMCUnreal, Log, TEXT("FARMISSING: asked the server for %d chunks again"), Need.Num());
 		} }
 	for (const int64 Key : FarLeft) FarAround(Key); FarLeft.Reset(); // all chunks that were forgotten together are in FarData now
 	MCOwnServer::Far(R); // told to every server anew: FarSaid outlived the server it was said to, and after coming back into a world nothing beyond 32 chunks came until the option was changed
 	if (R == FarPrunedR && PlayerChunkX == FarPrunedX && PlayerChunkZ == FarPrunedZ) return; FarPrunedR = R; FarPrunedX = PlayerChunkX; FarPrunedZ = PlayerChunkZ;
+	// After a step into the next chunk only the edge of the old circle can have come to lie outside: these few hundred places are looked at. All of them (three lists, 90,000 at 128 chunks, 3 ms) after a jump, and now and then
+	static int32 WasX = 0, WasZ = 0, WasR = -1; static double Whole = 0; const int32 Lx = WasX, Lz = WasZ; const double Clock = FPlatformTime::Seconds(); const bool bStep = R > 8 && R == WasR && FMath::Abs(PlayerChunkX - Lx) <= 4 && FMath::Abs(PlayerChunkZ - Lz) <= 4 && Clock < Whole; WasX = PlayerChunkX; WasZ = PlayerChunkZ; WasR = R; if (!bStep) Whole = Clock + 60;
+	if (bStep)
+	{
+		const int32 Q = R + 2; for (int32 z = -Q; z <= Q; ++z)
+		{
+			const int32 Half = (int32)FMath::Sqrt((float)(Q * Q - z * z)) + 1; const auto Look = [&](int32 X) { const int64 K = ChunkKey(X, Lz + z); if (FarInside(K, Q)) return; if (FarDone.Remove(K) && !Shown.Contains(K)) DropColumn(K); if (FarAsked.Remove(K) && !Chunks.Contains(K)) GMCMeshJobPoolPruneChunk(K); if (FarData.Contains(K)) { if (!Chunks.Contains(K)) DropColumn(K); FarData.Remove(K); } };
+			const int32 New = Q * Q - FMath::Square(Lz + z - PlayerChunkZ), In = New < 0 ? -1 : (int32)FMath::Sqrt((float)New), From = PlayerChunkX - In + 1, To = PlayerChunkX + In - 1; for (int32 X = Lx - Half; X <= Lx + Half; ++X) { if (In >= 0 && X >= From && X < To) X = FMath::Min(To, Lx + Half); Look(X); }
+		}
+		return;
+	}
 	const auto Out = [this, R](int64 K) { return !R || !FarInside(K, R + 2); };
 	for (auto It = FarDone.CreateIterator(); It; ++It) if (Out(*It)) { if (!Shown.Contains(*It)) DropColumn(*It); It.RemoveCurrent(); }
 	for (auto It = FarAsked.CreateIterator(); It; ++It) if (Out(*It)) { if (!Chunks.Contains(*It)) GMCMeshJobPoolPruneChunk(*It); It.RemoveCurrent(); }

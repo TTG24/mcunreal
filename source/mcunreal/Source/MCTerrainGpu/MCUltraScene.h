@@ -24,7 +24,7 @@ class FMCUltraScene
 public:
 	static constexpr int32 LampsACell = 64; // with 24, lamps behind a wall drove the one that is seen out of the list, and its light broke off every 8 blocks
 	static constexpr int32 MaxPools = 32, SmallPools = 5, SegmentQuads = 98304;
-	struct FColumn { uint32 Stamp = 0, Asked = 0; int32 Tries = 0; FRayTracingGeometryRHIRef Geometry; int32 OrderAt = -1, OrderNum = 0, NumOpaque = 0, NumCut = 0; TArray<FMCUltraLight> Lights; };
+	struct FColumn { uint32 Stamp = 0, Asked = 0; int32 Tries = 0; FRayTracingGeometryRHIRef Geometry; int32 OrderAt = -1, OrderNum = 0, NumOpaque = 0, NumCut = 0; TArray<FMCUltraLight> Lights; int32 At = INDEX_NONE; /* in Places */ };
 	struct FKey { int32 Terrain; int64 Key; bool operator==(const FKey& O) const { return Terrain == O.Terrain && Key == O.Key; } friend uint32 GetTypeHash(const FKey& K) { return HashCombineFast(::GetTypeHash(K.Key), (uint32)K.Terrain); } };
 
 	TArray<TWeakPtr<FMCUltraTerrain, ESPMode::ThreadSafe>> Terrains; TMap<FKey, FColumn> Columns; FMCUltraStats Stats;
@@ -45,6 +45,10 @@ public:
 
 private:
 	TArray<FMCUltraLight> NearLights; FIntVector NearBase = FIntVector(0, 0, 0);
+	// The columns as the structure over all of them wants them. They stay from picture to picture, and only what the terrain has touched is looked at: to go through some thousand columns three times a picture cost the drawing thread a fifth of its time
+	struct FPlace { FKey Key; FIntPoint P; FRHIRayTracingGeometry* Geo; uint32 Seat, Verts, Base, CutBase; int32 Role; }; TArray<FPlace> Places; TArray<FKey> Fresh, Wanted; TArray<const void*> Known; TMap<FRHIShaderResourceView*, int32> Seats; FRHIShaderResourceView* SeatSRV[MaxPools] = {}; FIntPoint SeatsFor = FIntPoint(MAX_int32, 0), LastAt = FIntPoint(MAX_int32, 0), AskedAt = FIntPoint(MAX_int32, 0); int32 LastReach = 0, AskLeft = 0, Missed = 0; bool bCrowded = false, bTopNew = true;
+	TArray<FUintVector4> TopInst; TArray<FRHIRayTracingGeometry*> TopGeo; FIntVector TopOrigin = FIntVector(MAX_int32, 0, 0); FIntPoint NearGlass = FIntPoint(0, 0); bool bTopGlass = false, bNearGlass = false; int32 TopNum = 0, Fits = 0; uint32 TopMoving = 0; // Fits: pictures since the structure was built from nothing
+	void Follow(); void Place(const FKey& K, FColumn& C); void Unplace(FColumn& C); void NewSeats(); void Again() { AskLeft = Spiral.Num(); }
 	void Ask(FRDGBuilder& G, const FVector& Eye); void Take(); void Build(FRDGBuilder& G, const FVector& Eye); FBufferRHIRef Between, Work; TArray<TUniquePtr<FRHIGPUBufferReadback>> Idle; void Top(FRDGBuilder& G); void Small(FRDGBuilder& G, FSmall& M); void MakeLights(FRDGBuilder& G, const FVector& Eye); void Drop(FColumn& C);
 	TArray<TUniquePtr<FMCUltraFetch>> Fetches; TArray<TSharedPtr<FMCUltraDecoded, ESPMode::ThreadSafe>> Ready; TArray<UE::Tasks::TTask<TSharedPtr<FMCUltraDecoded, ESPMode::ThreadSafe>>> Tasks;
 	FBufferRHIRef Verts, Index, Order; FSpanAllocator OrderSpans{ true }; FRayTracingSceneRHIRef Scene; TRefCountPtr<FRDGPooledBuffer> SceneBuffer; FBufferRHIRef Addresses; uint32 AddressBytes = 0;

@@ -1,4 +1,5 @@
 #include "Gui/MCFriendsScreen.h"
+#include "Entity/MCSkins.h"
 #include "Gui/MCChat.h"
 #include "Gui/MCGameScreens.h"
 #include "Gui/MCGuiDraw.h"
@@ -34,7 +35,11 @@ const TCHAR* Trouble(EMCFriendListState S)
 	switch (S) { case EMCFriendListState::UpgradeNeeded: return TEXT("gui.friends.error.upgrade_needed"); case EMCFriendListState::ConnectionIssue: return TEXT("gui.friends.error.connection_issue"); case EMCFriendListState::TemporaryUnavailable: return TEXT("gui.friends.error.temporary_unavailable"); case EMCFriendListState::UserMayLackActiveProfile: return TEXT("gui.friends.error.user_may_lack_active_profile"); case EMCFriendListState::Unauthorized: return TEXT("gui.friends.error.unauthorized"); default: return TEXT("gui.friends.error.generic"); }
 }
 void Frame(FMCGuiList& L, int32 X, int32 Y, int32 W, int32 H, int32 C) { L.Fill(X, Y, X + W, Y + 1, C); L.Fill(X, Y + H - 1, X + W, Y + H, C); L.Fill(X, Y + 1, X + 1, Y + H - 1, C); L.Fill(X + W - 1, Y + 1, X + W, Y + H - 1, C); }
-void Face(FMCGuiList& L, const FGuid& Id, int32 X, int32 Y) { L.Fill(X, Y, X + FaceSize, Y + FaceSize, (int32)0xFF000000); for (const TCHAR* Skin : { TEXT("head:"), TEXT("hat:") }) L.Texture(Skin + Id.ToString(), X + 1, Y + 1, Skin[1] == 'e' ? 8 : 40, 8, 24, 24, 64, 64); }
+void Face(FMCGuiList& L, const FGuid& Id, int32 X, int32 Y) // a friend is seldom in the player list of this world: then Mojang is asked
+{
+	FString Of = Id.ToString(); if (Id != MyId() && Id.IsValid() && !GMCHud.Tab.Find(Id)) { FMCProfile P; P.Id = Id; P.bId = true; Of = MCSkin_Head(P); }
+	L.Fill(X, Y, X + FaceSize, Y + FaceSize, (int32)0xFF000000); for (const TCHAR* Skin : { TEXT("head:"), TEXT("hat:") }) L.Texture(Skin + Of, X + 1, Y + 1, Skin[1] == 'e' ? 8 : 40, 8, 24, 24, 64, 64);
+}
 void Empty(FMCEditBox& B) { B.Value.Reset(); B.Cursor = B.Highlight = B.DisplayPos = 0; }
 }
 

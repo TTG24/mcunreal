@@ -14,6 +14,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogMCUltra, Log, All);
 static std::atomic<float> GUltraRange{ 0.0f }; float MCUltra_Range() { return GUltraRange; }
 static TAutoConsoleVariable<int32> CVarDistance(TEXT("mc.ultra.rtdistance"), 24, TEXT("chunks round the camera that rays can hit (4..32); beyond them Java's own light says where sun and sky are"), ECVF_RenderThreadSafe);
 static TAutoConsoleVariable<int32> CVarBudget(TEXT("mc.ultra.rtbudget"), 48, TEXT("thousand quads that are built into acceleration structures in one frame at most (one column always)"), ECVF_RenderThreadSafe);
+static TAutoConsoleVariable<int32> CVarFit(TEXT("mc.ultra.rtfit"), 1, TEXT("1: while no column changes the card only fits the structure over all of them to what moves; 0: it makes it anew in every picture"), ECVF_RenderThreadSafe);
 static TAutoConsoleVariable<int32> CVarCompact(TEXT("mc.ultra.rtcompact"), 1, TEXT("1: acceleration structures are made smaller once they are built"), ECVF_RenderThreadSafe);
 TSharedPtr<const FMCUltraTables, ESPMode::ThreadSafe> GMCUltraTables;
 
@@ -73,11 +74,11 @@ END_SHADER_PARAMETER_STRUCT()
 static FBufferRHIRef MakeBuffer(FRHICommandListBase& R, const TCHAR* Name, uint32 Bytes, uint32 Stride, EBufferUsageFlags Extra, ERHIAccess State = ERHIAccess::SRVMask) { return R.CreateBuffer(FRHIBufferCreateDesc::CreateStructured(Name, Bytes, Stride).AddUsage(EBufferUsageFlags::ShaderResource | Extra).SetInitialState(State)); }
 static FIntPoint KeyChunk(int64 K) { return FIntPoint((int32)(K >> 32), (int32)(uint32)(K & 0xffffffff)); }
 
-void FMCUltraScene::Drop(FColumn& C) { if (C.Geometry) { Stats.BlasBytes -= C.Geometry->GetSizeInfo().ResultSize; Stats.Quads -= C.NumOpaque + C.NumCut; } if (C.OrderAt >= 0) { OrderSpans.Free(C.OrderAt, C.OrderNum); OrderUsed -= C.OrderNum; } C.Geometry.SafeRelease(); C.OrderAt = -1; if (C.Lights.Num()) bLightsNew = true; C.Lights.Reset(); C.NumOpaque = C.NumCut = 0; }
+void FMCUltraScene::Drop(FColumn& C) { Unplace(C); if (C.Geometry) { Stats.BlasBytes -= C.Geometry->GetSizeInfo().ResultSize; Stats.Quads -= C.NumOpaque + C.NumCut; } if (C.OrderAt >= 0) { OrderSpans.Free(C.OrderAt, C.OrderNum); OrderUsed -= C.OrderNum; } C.Geometry.SafeRelease(); C.OrderAt = -1; if (C.Lights.Num()) bLightsNew = true; C.Lights.Reset(); C.NumOpaque = C.NumCut = 0; }
 
 void FMCUltraScene::Clear()
 {
-	for (auto& T : Tasks) T.Wait(); Tasks.Reset(); if (LampTask.IsValid()) LampTask.Wait(); LampTask = {}; Lamps.Reset(); SentLamps.Reset(); KeptCells.SafeRelease(); KeptList.SafeRelease(); KeptLights.SafeRelease(); Idle.Reset(); Between.SafeRelease(); Work.SafeRelease(); bLightsNew = true; Fetches.Reset(); Ready.Reset(); Columns.Reset(); OrderSpans.Reset(); Verts.SafeRelease(); Index.SafeRelease(); Order.SafeRelease(); OrderSRV.SafeRelease(); Scene.SafeRelease(); SceneBuffer.SafeRelease(); Addresses.SafeRelease(); AddressBytes = 0; Moving.Reset(); Near.Geometry.SafeRelease(); Near.SRV.SafeRelease(); Near.Places.SafeRelease(); Near.Faces.SafeRelease(); Near.Work.SafeRelease(); Near.bNew = false; Me = FSmall(); Stats = FMCUltraStats(); bLightsNew = true; SpiralAt = 0; NearLights.Reset(); bFull = false; Reach = 0; OrderUsed = 0;
+	for (auto& T : Tasks) T.Wait(); Tasks.Reset(); if (LampTask.IsValid()) LampTask.Wait(); LampTask = {}; Lamps.Reset(); SentLamps.Reset(); KeptCells.SafeRelease(); KeptList.SafeRelease(); KeptLights.SafeRelease(); Idle.Reset(); Between.SafeRelease(); Work.SafeRelease(); bLightsNew = true; Fetches.Reset(); Ready.Reset(); Columns.Reset(); Places.Reset(); Fresh.Reset(); Wanted.Reset(); Known.Reset(); Seats.Reset(); TopInst.Reset(); TopGeo.Reset(); WaterNow.Reset(); GlassNow.Reset(); bTopNew = true; TopNum = 0; LastAt = AskedAt = SeatsFor = FIntPoint(MAX_int32, 0); AskLeft = Missed = 0; bCrowded = false; OrderSpans.Reset(); Verts.SafeRelease(); Index.SafeRelease(); Order.SafeRelease(); OrderSRV.SafeRelease(); Scene.SafeRelease(); SceneBuffer.SafeRelease(); Addresses.SafeRelease(); AddressBytes = 0; Moving.Reset(); Near.Geometry.SafeRelease(); Near.SRV.SafeRelease(); Near.Places.SafeRelease(); Near.Faces.SafeRelease(); Near.Work.SafeRelease(); Near.bNew = false; Me = FSmall(); Stats = FMCUltraStats(); bLightsNew = true; SpiralAt = 0; NearLights.Reset(); bFull = false; Reach = 0; OrderUsed = 0;
 }
 
 // Work memory that is kept and only ever grows. Spares the driver new buffers of some MB for every batch.
@@ -87,21 +88,22 @@ static FBufferRHIRef Keep(FRHICommandListBase& R, FBufferRHIRef& B, const TCHAR*
 	return B;
 }
 
-// Which columns are missing or have changed since they were built: they are copied back from the card, a few MB a frame. Near ones are looked at every frame, the rest in turn.
+// Which columns are missing or have changed since they were built: they are copied back from the card, a few MB a frame. First what the terrain has touched (Wanted), the near ones before the others; all of them once round after every step into another chunk.
 void FMCUltraScene::Ask(FRDGBuilder& G, const FVector& Eye)
 {
 	const int32 R = FMath::Clamp(CVarDistance.GetValueOnRenderThread(), 4, 32); if (Reach <= 0 || SpiralRange != R) Reach = R; Range = Reach * 16.0f; GUltraRange = Range; if (SpiralRange != R) { SpiralRange = R; SpiralAt = 0; Spiral.Reset(); for (int32 y = -R; y <= R; ++y) for (int32 x = -R; x <= R; ++x) if (x * x + y * y <= R * R) Spiral.Add({ x, y }); Spiral.Sort([](const FIntPoint& A, const FIntPoint& B) { const int32 a = A.X * A.X + A.Y * A.Y, b = B.X * B.X + B.Y * B.Y; return a != b ? a < b : A.X != B.X ? A.X < B.X : A.Y < B.Y; }); }
-	if (Fetches.Num() >= 6 || Ready.Num() + Tasks.Num() > 256) return; const FIntPoint C(FMath::FloorToInt32(Eye.X / 16.0), FMath::FloorToInt32(Eye.Y / 16.0)); TUniquePtr<FMCUltraFetch> F = MakeUnique<FMCUltraFetch>(); struct FCopy { FRHIBuffer* From; uint32 Src, Dst, Bytes; }; TArray<FCopy> Copies; constexpr uint32 Most = 2 * 1024 * 1024;
-	const auto Look = [&](int32 i)
+	if (Fetches.Num() >= 6 || Ready.Num() + Tasks.Num() > 256) return; const FIntPoint C(FMath::FloorToInt32(Eye.X / 16.0), FMath::FloorToInt32(Eye.Y / 16.0)); if (C != AskedAt || Reach != LastReach) { AskedAt = C; Again(); } if (AskLeft <= 0 && !Wanted.Num()) return; TUniquePtr<FMCUltraFetch> F = MakeUnique<FMCUltraFetch>(); struct FCopy { FRHIBuffer* From; uint32 Src, Dst, Bytes; }; TArray<FCopy> Copies; constexpr uint32 Most = 2 * 1024 * 1024;
+	const auto Look = [&](FIntPoint Off)
 	{
-		if (Spiral[i].X * Spiral[i].X + Spiral[i].Y * Spiral[i].Y > Reach * Reach) return; const FIntPoint P = C + Spiral[i]; const int64 Key = ((int64)P.X << 32) | (uint32)P.Y;
+		if (Off.X * Off.X + Off.Y * Off.Y > Reach * Reach) return; const FIntPoint P = C + Off; const int64 Key = ((int64)P.X << 32) | (uint32)P.Y;
 		for (int32 t = 0; t < Terrains.Num(); ++t) if (const auto T = Terrains[t].Pin()) if (const FMCGpuSlot* S = T->Slots.Find(Key))
 		{
 			FColumn& Col = Columns.FindOrAdd({ t, Key }); if (Col.Stamp == S->Stamp || Col.Asked == S->Stamp) continue; FRHIBuffer *V, *K; FRHIShaderResourceView* View; if (!T->Pool(S->Pool, V, K, View)) continue;
 			const uint32 Vb = S->NumVerts * sizeof(FMCGpuQuad), Kb = S->NumClusters * 32; Col.Asked = S->Stamp; F->Items.Add({ Key, t, S->Stamp, F->Bytes, F->Bytes + Vb, S->NumVerts, S->NumClusters }); Copies.Add({ V, (uint32)S->Verts * (uint32)sizeof(FMCGpuQuad), F->Bytes, Vb }); Copies.Add({ K, (uint32)S->Clusters * 32, F->Bytes + Vb, Kb }); F->Bytes += Vb + Kb;
 		}
 	};
-	const int32 Close = FMath::Min(81, Spiral.Num()); for (int32 i = 0; i < Close && F->Bytes < Most; ++i) Look(i); for (int32 n = 0; n < 400 && F->Bytes < Most; ++n) { SpiralAt = SpiralAt + 1 < Spiral.Num() ? SpiralAt + 1 : 0; Look(SpiralAt); }
+	for (const bool bNear : { true, false }) for (int32 i = 0; i < Wanted.Num() && F->Bytes < Most;) { const FIntPoint Off = KeyChunk(Wanted[i].Key) - C; if ((Off.X * Off.X + Off.Y * Off.Y <= 26) != bNear) { ++i; continue; } Look(Off); Wanted.RemoveAtSwap(i, EAllowShrinking::No); }
+	if (AskLeft > 0) { const int32 Close = FMath::Min(81, Spiral.Num()); for (int32 i = 0; i < Close && F->Bytes < Most; ++i) Look(Spiral[i]); } for (int32 n = 0; n < 400 && AskLeft > 0 && F->Bytes < Most; ++n) { SpiralAt = SpiralAt + 1 < Spiral.Num() ? SpiralAt + 1 : 0; Look(Spiral[SpiralAt]); --AskLeft; }
 	if (!F->Items.Num()) return;
 	F->Back = Idle.Num() ? Idle.Pop(EAllowShrinking::No) : MakeUnique<FRHIGPUBufferReadback>(TEXT("MCUltra.Fetch")); FRHIGPUBufferReadback* Back = F->Back.Get(); if (!Between || Between->GetSize() < F->Bytes) Between = MakeBuffer(G.RHICmdList, TEXT("MCUltra.FetchCopy"), FMath::Max(Align(F->Bytes + F->Bytes / 4, 65536u), Most * 2), 16, EBufferUsageFlags::Static | EBufferUsageFlags::SourceCopy, ERHIAccess::CopySrc); const uint32 Bytes = Between->GetSize(); /* always the same size, so nothing is made anew */ Fetches.Add(MoveTemp(F)); TArray<TRefCountPtr<FRHIBuffer>> Hold; for (const FCopy& K : Copies) Hold.AddUnique(K.From);
 	AddPass(G, RDG_EVENT_NAME("MCUltraFetch"), [Copies = MoveTemp(Copies), Hold = MoveTemp(Hold), Mid = Between, Back, Bytes](FRHICommandListImmediate& L)
@@ -115,7 +117,7 @@ void FMCUltraScene::Take()
 {
 	if (Fetches.Num() && Fetches[0]->Back->IsReady()) // one a frame
 	{
-		TUniquePtr<FMCUltraFetch> F = MoveTemp(Fetches[0]); Fetches.RemoveAt(0); const uint8* D = (const uint8*)F->Back->Lock(F->Bytes); if (!D) { F->Back->Unlock(); for (const FMCUltraFetch::FItem& I : F->Items) if (FColumn* K = Columns.Find({ I.Terrain, I.Key })) K->Asked = 0; return; }
+		TUniquePtr<FMCUltraFetch> F = MoveTemp(Fetches[0]); Fetches.RemoveAt(0); const uint8* D = (const uint8*)F->Back->Lock(F->Bytes); if (!D) { F->Back->Unlock(); for (const FMCUltraFetch::FItem& I : F->Items) if (FColumn* K = Columns.Find({ I.Terrain, I.Key })) K->Asked = 0; Again(); return; }
 		for (FMCUltraFetch::FItem I : F->Items)
 		{
 			const auto T = Terrains.IsValidIndex(I.Terrain) ? Terrains[I.Terrain].Pin() : nullptr; if (!T) continue; TArray<uint8> Own(D + I.VertsAt, I.NumVerts * sizeof(FMCGpuQuad) + I.NumClusters * 32); I.ClustersAt -= I.VertsAt; I.VertsAt = 0;
@@ -141,13 +143,13 @@ void FMCUltraScene::Build(FRDGBuilder& G, const FVector& Eye)
 	const double Start = FPlatformTime::Seconds(); for (; Done < Ready.Num() && Jobs.Num() < 48 && (!Jobs.Num() || FPlatformTime::Seconds() - Start < 0.0008); ++Done)
 	{
 		const auto& D = Ready[Done]; const int32 N = FMath::Min(D->NumOpaque, SegmentQuads) + FMath::Min(D->NumCut, SegmentQuads); if (Quads && Quads + N > Budget) break; if (Quads + N > RoomQuads) break; FColumn* C = Columns.Find({ D->Terrain, D->Key }); if (!C || C->Asked != D->Stamp) continue; // changed again meanwhile, or out of reach
-		if (D->bShort && C->Tries < 6) { ++C->Tries; C->Asked = 0; continue; } /* came back before it was on the card: once more, and what is there stays until then */ Drop(*C); C->Tries = 0; C->Stamp = D->Stamp; if (D->Lights.Num()) { C->Lights = MoveTemp(D->Lights); bLightsNew = true; } if (!N) continue; const int32 Num = D->Order.Num(), At = OrderSpans.Allocate(Num); if (At + Num > OrderMost) // full: the rays reach less far from now on, and the farthest columns make room. Until 2026-12-27 whoever came last stayed out for good, also right beside the player: chunks without water
+		if (D->bShort && C->Tries < 6) { ++C->Tries; C->Asked = 0; Wanted.Add({ D->Terrain, D->Key }); continue; } /* came back before it was on the card: once more, and what is there stays until then */ Drop(*C); C->Tries = 0; C->Stamp = D->Stamp; if (D->Lights.Num()) { C->Lights = MoveTemp(D->Lights); bLightsNew = true; } if (!N) continue; const int32 Num = D->Order.Num(), At = OrderSpans.Allocate(Num); if (At + Num > OrderMost) // full: the rays reach less far from now on, and the farthest columns make room. Until 2026-12-27 whoever came last stayed out for good, also right beside the player: chunks without water
 		{
 			OrderSpans.Free(At, Num); C->Stamp = C->Asked = 0; const FIntPoint Here(FMath::FloorToInt32(Eye.X / 16.0), FMath::FloorToInt32(Eye.Y / 16.0)); if (Reach > 8) --Reach; UE_LOG(LogMCUltra, Log, TEXT("ULTRA: no room for more faces, the rays reach %d chunks now"), Reach);
-			for (auto& K : Columns) { const FIntPoint P = KeyChunk(K.Key.Key) - Here; if (P.X * P.X + P.Y * P.Y > Reach * Reach) { Drop(K.Value); K.Value.Stamp = K.Value.Asked = 0; } } ++Stats.Dropped; bFull = true; continue;
+			for (auto& K : Columns) { const FIntPoint P = KeyChunk(K.Key.Key) - Here; if (P.X * P.X + P.Y * P.Y > Reach * Reach) { Drop(K.Value); K.Value.Stamp = K.Value.Asked = 0; } } bFull = true; Again(); continue;
 		}
 		OrderUsed += Num;
-		C->OrderAt = At; C->OrderNum = Num; C->NumOpaque = D->NumOpaque; C->NumCut = D->NumCut;
+		C->OrderAt = At; Fresh.Add({ D->Terrain, D->Key }); C->OrderNum = Num; C->NumOpaque = D->NumOpaque; C->NumCut = D->NumCut;
 		FRayTracingGeometryInitializer I; I.DebugName = FDebugName(FName(TEXT("MCUltra.Column"))); I.IndexBuffer = Index; I.IndexBufferStride = 4; I.GeometryType = RTGT_Triangles; I.bFastBuild = false; I.bAllowUpdate = false; I.bAllowCompaction = CVarCompact.GetValueOnRenderThread() != 0;
 		const auto Seg = [&](int32 First, int32 Count, bool bOpaque) { if (!Count) return; FRayTracingGeometrySegment& S = I.Segments.AddDefaulted_GetRef(); Count = FMath::Min(Count, SegmentQuads); S.VertexBuffer = Verts; S.VertexBufferElementType = VET_Float3; S.VertexBufferStride = 12; S.VertexBufferOffset = (Quads + First) * 48; S.MaxVertices = Count * 4; S.NumPrimitives = Count * 2; S.bForceOpaque = bOpaque; S.bAllowDuplicateAnyHitShaderInvocation = true; I.TotalPrimitiveCount += Count * 2; };
 		Seg(0, D->NumOpaque, true); Seg(D->NumOpaque, D->NumCut, false); C->Geometry = R.CreateRayTracingGeometry(I); const FRayTracingAccelerationStructureSize Size = C->Geometry->GetSizeInfo(); Stats.BlasBytes += Size.ResultSize; Stats.Quads += D->NumOpaque + D->NumCut; Scratch = Align(Scratch + Size.BuildScratchSize, (uint64)GRHIRayTracingScratchBufferAlignment);
@@ -180,40 +182,73 @@ void FMCUltraScene::Small(FRDGBuilder& G, FSmall& M)
 	});
 }
 
-// The structure over all columns, new every frame: a finished column may be moved in memory when it is made smaller, and with some thousand instances it costs next to nothing.
+// ---- the columns that the structure over all of them holds ----
+void FMCUltraScene::Unplace(FColumn& C) { if (C.At < 0) return; const int32 I = C.At; C.At = INDEX_NONE; Places.RemoveAtSwap(I, EAllowShrinking::No); if (Places.IsValidIndex(I)) if (FColumn* O = Columns.Find(Places[I].Key)) O->At = I; bTopNew = true; }
+
+void FMCUltraScene::Place(const FKey& K, FColumn& C) // a changed column keeps its old shape for the few frames until the new one is built: colours in a mirror can be wrong that long, but no light leaks in
+{
+	const auto T = C.Geometry && Terrains.IsValidIndex(K.Terrain) ? Terrains[K.Terrain].Pin() : nullptr; const FMCGpuSlot* S = T ? T->Shape(K.Key, C.Stamp) : nullptr; FRHIBuffer *V, *Cl; FRHIShaderResourceView* View; if (!S || S->Pool < 0 || !T->Pool(S->Pool, V, Cl, View)) { Unplace(C); return; }
+	const int32* Seat = Seats.Find(View); if (!Seat && Seats.Num() < MaxPools - SmallPools) { const int32 N = Seats.Num(); SeatSRV[N] = View; Seat = &Seats.Add(View, N); bTopNew = true; } if (!Seat) { bCrowded = true; ++Missed; Unplace(C); return; } // every component counts its memory blocks from 0: here all have their own seat
+	const FPlace N{ K, KeyChunk(K.Key), C.Geometry, (uint32)*Seat, (uint32)S->Verts, C.NumOpaque ? (uint32)C.OrderAt : (uint32)(C.OrderAt + C.NumOpaque), (uint32)(C.OrderAt + C.NumOpaque), T->Role };
+	if (C.At < 0) { C.At = Places.Add(N); bTopNew = true; return; } FPlace& O = Places[C.At]; if (O.Geo != N.Geo || O.Seat != N.Seat || O.Verts != N.Verts || O.Base != N.Base || O.CutBase != N.CutBase) { O = N; bTopNew = true; }
+}
+
+// The memory blocks get their seats by how near their chunks are. At 128 chunks there were more of them than seats, and whichever came last stayed out: the ground of a chunk was missing for the rays while its water was there (dark patches in the sea with straight edges)
+void FMCUltraScene::NewSeats()
+{
+	TMap<FRHIShaderResourceView*, int32> Closest; const FIntPoint Here(Origin.X >> 4, Origin.Y >> 4); SeatsFor = Here; Seats.Reset(); for (FRHIShaderResourceView*& V : SeatSRV) V = nullptr;
+	for (const auto& K : Columns) if (K.Value.Geometry) { const auto T = Terrains[K.Key.Terrain].Pin(); const FMCGpuSlot* S = T ? T->Shape(K.Key.Key, K.Value.Stamp) : nullptr; FRHIBuffer *V, *Cl; FRHIShaderResourceView* View; if (!S || S->Pool < 0 || !T->Pool(S->Pool, V, Cl, View)) continue; const FIntPoint P = KeyChunk(K.Key.Key) - Here; const int32 D = P.X * P.X + P.Y * P.Y; int32& Best = Closest.FindOrAdd(View, MAX_int32); Best = FMath::Min(Best, D); }
+	bCrowded = Closest.Num() > MaxPools - SmallPools; Closest.ValueSort([](int32 A, int32 B) { return A < B; }); for (const auto& N : Closest) { const int32 Seat = Seats.Num(); if (Seat >= MaxPools - SmallPools) break; Seats.Add(N.Key, Seat); SeatSRV[Seat] = N.Key; }
+}
+
+void FMCUltraScene::Follow()
+{
+	TArray<const void*> Now; bool bAll = bCrowded && SeatsFor != FIntPoint(Origin.X >> 4, Origin.Y >> 4); for (const auto& W : Terrains) { const auto T = W.Pin(); Now.Add(T.Get()); bAll |= T && T->bAllTouched; } if (Now != Known) { Known = MoveTemp(Now); bAll = true; }
+	if (bAll) // a memory block has come or gone, or a whole terrain
+	{
+		Fresh.Reset(); Missed = 0; bTopNew = true; for (const auto& W : Terrains) if (const auto T = W.Pin()) { T->bAllTouched = false; T->Touched.Reset(); }
+		for (auto It = Columns.CreateIterator(); It; ++It) { const auto T = Terrains.IsValidIndex(It.Key().Terrain) ? Terrains[It.Key().Terrain].Pin() : nullptr; if (!T || !T->Slots.Contains(It.Key().Key)) { Drop(It.Value()); It.RemoveCurrent(); } }
+		NewSeats(); for (auto& K : Columns) Place(K.Key, K.Value); Again(); return;
+	}
+	for (int32 t = 0; t < Terrains.Num(); ++t) if (const auto T = Terrains[t].Pin(); T && T->Touched.Num())
+	{
+		for (const int64 Key : T->Touched) { const FKey K{ t, Key }; const FMCGpuSlot* S = T->Slots.Find(Key); FColumn* C = Columns.Find(K); if (S && (!C || C->Stamp != S->Stamp)) { const FIntPoint P = KeyChunk(Key) - AskedAt; if (P.X * P.X + P.Y * P.Y <= Reach * Reach) { Wanted.Add(K); if (Wanted.Num() > 4096) { Wanted.Reset(); Again(); } } } if (!C) continue; if (S) Place(K, *C); else { Drop(*C); Columns.Remove(K); } } T->Touched.Reset();
+	}
+	for (const FKey& K : Fresh) if (FColumn* C = Columns.Find(K)) Place(K, *C); Fresh.Reset();
+}
+
+// The structure over all columns. The card makes it anew only when a column has come, gone or changed, and now and then besides; in between it only fits it to what moves (mobs, the own body), which is a fraction of the work.
 void FMCUltraScene::Top(FRDGBuilder& G)
 {
-	TArray<FUintVector4> Inst; TArray<FRHIRayTracingGeometry*> Geo; TMap<FRHIShaderResourceView*, int32> Seats; for (FRHIShaderResourceView*& V : PoolSRV) V = nullptr; Stats.Dropped = 0; WaterNow.Reset(); GlassNow.Reset(); bGlass = false;
-	{ // the memory blocks get their seats by how near their chunks are. At 128 chunks there were more of them than seats, and whichever came last stayed out: the ground of a chunk was missing for the rays while its water was there (dark patches in the sea with straight edges)
-		TMap<FRHIShaderResourceView*, int32> Closest; const FIntPoint Here(Origin.X >> 4, Origin.Y >> 4);
-		for (const auto& K : Columns) if (K.Value.Geometry) { const auto T = Terrains[K.Key.Terrain].Pin(); const FMCGpuSlot* S = T ? T->Shape(K.Key.Key, K.Value.Stamp) : nullptr; FRHIBuffer *V, *Cl; FRHIShaderResourceView* View; if (!S || S->Pool < 0 || !T->Pool(S->Pool, V, Cl, View)) continue; const FIntPoint P = KeyChunk(K.Key.Key) - Here; const int32 D = P.X * P.X + P.Y * P.Y; int32& Best = Closest.FindOrAdd(View, MAX_int32); Best = FMath::Min(Best, D); }
-		Closest.ValueSort([](int32 A, int32 B) { return A < B; }); for (const auto& N : Closest) { const int32 Seat = Seats.Num(); if (Seat >= MaxPools - SmallPools) break; Seats.Add(N.Key, Seat); PoolSRV[Seat] = N.Key; }
-	}
-	for (const auto& K : Columns) if (const FColumn& C = K.Value; C.Geometry)
+	const bool bNew = bTopNew || TopOrigin != Origin; if (bNew)
 	{
-		const auto T = Terrains[K.Key.Terrain].Pin(); const FMCGpuSlot* S = T ? T->Shape(K.Key.Key, C.Stamp) : nullptr; FRHIBuffer *V, *Cl; FRHIShaderResourceView* View; if (!S || S->Pool < 0 || !T->Pool(S->Pool, V, Cl, View)) continue; const int32* Sat = Seats.Find(View); if (!Sat) { ++Stats.Dropped; continue; } const int32 Seat = *Sat; // every component counts its memory blocks from 0: here all have their own seat; // a changed column keeps its old shape for the few frames until the new one is built: colours in a mirror can be wrong that long, but no light leaks in
-		const FIntPoint P = KeyChunk(K.Key.Key); const uint32 Base = (uint32)C.OrderAt; Inst.Add(FUintVector4((uint32)Seat | (uint32)T->Role << 8, (uint32)S->Verts, C.NumOpaque ? Base : Base + C.NumOpaque, Base + C.NumOpaque)); Inst.Add(FUintVector4((uint32)(P.X * 16 - Origin.X), (uint32)(P.Y * 16 - Origin.Y), (uint32)-Origin.Z, 0)); Geo.Add(C.Geometry); if (T->Role == 2) WaterNow.Add(P); else if (T->Role == 4) { GlassNow.Add(P); bGlass = true; }
+		bTopNew = false; TopOrigin = Origin; TopInst.Reset(); TopGeo.Reset(); WaterNow.Reset(); GlassNow.Reset(); bTopGlass = false; for (const FPlace& K : Places)
+		{
+			TopInst.Add(FUintVector4(K.Seat | (uint32)K.Role << 8, K.Verts, K.Base, K.CutBase)); TopInst.Add(FUintVector4((uint32)(K.P.X * 16 - Origin.X), (uint32)(K.P.Y * 16 - Origin.Y), (uint32)-Origin.Z, 0)); TopGeo.Add(K.Geo); if (K.Role == 2) WaterNow.Add(K.P); else if (K.Role == 4) { GlassNow.Add(K.P); bTopGlass = true; }
+		}
 	}
+	TArray<FUintVector4>& Inst = TopInst; TArray<FRHIRayTracingGeometry*>& Geo = TopGeo; Inst.SetNum(Places.Num() * 2, EAllowShrinking::No); Geo.SetNum(Places.Num(), EAllowShrinking::No); /* what moves is put behind them in every picture */ FMemory::Memcpy(PoolSRV, SeatSRV, sizeof(PoolSRV)); Stats.Dropped = Missed; bGlass = bTopGlass; bNearGlass = false; uint32 MovingNow = 0;
 	int32 SmallSeat = MaxPools - SmallPools; // seats of their own
 	const auto Put = [&](const FSmall& M, bool bMob, bool bMe = false) // solid quads count as 8, glass as 4; rays always ask for 1 and 4 together
 	{
-		if (!M.Geometry || SmallSeat >= MaxPools) return; const int32 Seat = SmallSeat++; PoolSRV[Seat] = M.SRV; Inst.Add(FUintVector4((uint32)Seat | (bMe ? 32u : bMob ? 8u : 5u) << 8 | 8u << 16 | 4u << 20 | 0x80000000u, 0, M.NumSolid ? 1 : 0, (uint32)M.NumSolid)); Inst.Add(FUintVector4((uint32)(M.Base.X - Origin.X), (uint32)(M.Base.Y - Origin.Y), (uint32)(M.Base.Z - Origin.Z), 0)); Geo.Add(M.Geometry);
-	}; for (const auto& M : Moving) Put(M.Value, true); Put(Me, true, true); { const int32 Before = Geo.Num(); Put(Near, false); if (Geo.Num() > Before && Near.Num > Near.NumSolid) { bGlass = true; const int32 X = FMath::FloorToInt32(Near.Base.X / 16.0f), Y = FMath::FloorToInt32(Near.Base.Y / 16.0f); for (int32 y = -3; y <= 3; ++y) for (int32 x = -3; x <= 3; ++x) GlassNow.Add(FIntPoint(X + x, Y + y)); } }
+		if (!M.Geometry || SmallSeat >= MaxPools) return; const int32 Seat = SmallSeat++; MovingNow = MovingNow * 4 + (bMe ? 1 : bMob ? 2 : 3); PoolSRV[Seat] = M.SRV; Inst.Add(FUintVector4((uint32)Seat | (bMe ? 32u : bMob ? 8u : 5u) << 8 | 8u << 16 | 4u << 20 | 0x80000000u, 0, M.NumSolid ? 1 : 0, (uint32)M.NumSolid)); Inst.Add(FUintVector4((uint32)(M.Base.X - Origin.X), (uint32)(M.Base.Y - Origin.Y), (uint32)(M.Base.Z - Origin.Z), 0)); Geo.Add(M.Geometry);
+	}; for (const auto& M : Moving) Put(M.Value, true); Put(Me, true, true); { const int32 Before = Geo.Num(); Put(Near, false); if (Geo.Num() > Before && Near.Num > Near.NumSolid) { bGlass = bNearGlass = true; NearGlass = FIntPoint(FMath::FloorToInt32(Near.Base.X / 16.0f), FMath::FloorToInt32(Near.Base.Y / 16.0f)); } }
 	FRHIShaderResourceView* Any = nullptr; for (FRHIShaderResourceView* V : PoolSRV) if (V) Any = V; for (FRHIShaderResourceView*& V : PoolSRV) if (!V) V = Any; Stats.Instances = Geo.Num(); if (!Geo.Num() || !Any) { Tlas = nullptr; return; }
-	const int32 Num = Geo.Num(), Room = Align(Num, 1024); if (!Scene || Scene->GetInitializer().MaxNumInstances < (uint32)Num) { FRayTracingSceneInitializer I; I.DebugName = FName(TEXT("MCUltra.Top")); I.MaxNumInstances = Room; I.BuildFlags = ERayTracingAccelerationStructureFlags::FastTrace; Scene = RHICreateRayTracingScene(MoveTemp(I)); SceneBuffer.SafeRelease(); }
+	const int32 Num = Geo.Num(), Room = Align(Num, 1024); if (!Scene || Scene->GetInitializer().MaxNumInstances < (uint32)Num) { FRayTracingSceneInitializer I; I.DebugName = FName(TEXT("MCUltra.Top")); I.MaxNumInstances = Room; I.BuildFlags = ERayTracingAccelerationStructureFlags::FastTrace | ERayTracingAccelerationStructureFlags::AllowUpdate; TopNum = 0; Scene = RHICreateRayTracingScene(MoveTemp(I)); SceneBuffer.SafeRelease(); }
 	const FRayTracingAccelerationStructureSize Size = Scene->GetSizeInfo(); if (!SceneBuffer) { FRDGBufferDesc D = FRDGBufferDesc::CreateBufferDesc(1, (uint32)Size.ResultSize); D.Usage = EBufferUsageFlags::AccelerationStructure; SceneBuffer = AllocatePooledBuffer(D, TEXT("MCUltra.TopBuffer")); Stats.TlasBytes = Size.ResultSize; }
-	const FRDGBufferRef TopB = G.RegisterExternalBuffer(SceneBuffer); Tlas = G.CreateSRV(FRDGBufferSRVDesc(TopB, Scene, 0)); FRDGBufferDesc Sd; Sd.Usage = EBufferUsageFlags::RayTracingScratch | EBufferUsageFlags::StructuredBuffer; Sd.BytesPerElement = GRHIRayTracingScratchBufferAlignment; Sd.NumElements = (uint32)FMath::DivideAndRoundUp<uint64>(Size.BuildScratchSize, GRHIRayTracingScratchBufferAlignment);
-	const FRDGBufferRef Descs = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(64, Num), TEXT("MCUltra.Descs")), InstB = CreateStructuredBuffer(G, TEXT("MCUltra.Instances"), sizeof(FUintVector4), Inst.Num(), Inst.GetData(), Inst.Num() * sizeof(FUintVector4)); Instances = G.CreateSRV(InstB);
+	const bool bFit = CVarFit.GetValueOnRenderThread() && !bNew && TopNum == Num && TopMoving == MovingNow && ++Fits < 90; if (!bFit) Fits = 0; TopNum = Num; TopMoving = MovingNow;
+	const FRDGBufferRef TopB = G.RegisterExternalBuffer(SceneBuffer); Tlas = G.CreateSRV(FRDGBufferSRVDesc(TopB, Scene, 0)); FRDGBufferDesc Sd; Sd.Usage = EBufferUsageFlags::RayTracingScratch | EBufferUsageFlags::StructuredBuffer; Sd.BytesPerElement = GRHIRayTracingScratchBufferAlignment; Sd.NumElements = (uint32)FMath::DivideAndRoundUp<uint64>(bFit ? FMath::Max<uint64>(Size.UpdateScratchSize, 1) : Size.BuildScratchSize, GRHIRayTracingScratchBufferAlignment);
+	const FRDGBufferRef Descs = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(64, Num), TEXT("MCUltra.Descs")), InstB = CreateStructuredBuffer(G, TEXT("MCUltra.Instances"), sizeof(FUintVector4), Inst.Num(), Inst.GetData(), Inst.Num() * sizeof(FUintVector4), ERDGInitialDataFlags::NoCopy); Instances = G.CreateSRV(InstB);
 	if (AddressBytes < (uint32)Room * 8) { AddressBytes = Room * 8; Addresses = MakeBuffer(G.RHICmdList, TEXT("MCUltra.Addresses"), AddressBytes, 8, EBufferUsageFlags::Volatile | EBufferUsageFlags::MultiGPUAllocate); }
 	auto* P = G.AllocParameters<FMCUltraInstancesCS::FParameters>(); P->Inst = Instances; P->RWDescs = G.CreateUAV(Descs); P->NumInstances = Num; TShaderMapRef<FMCUltraInstancesCS> S(GetGlobalShaderMap(GMaxRHIFeatureLevel));
-	G.AddPass(RDG_EVENT_NAME("MCUltraInstances %d", Num), P, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, [P, S, Geo, A = Addresses, Num](FRHICommandList& L)
+	G.AddPass(RDG_EVENT_NAME("MCUltraInstances %d", Num), P, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, [P, S, Geo = MakeConstArrayView(Geo), A = Addresses, Num](FRHICommandList& L)
 	{
 		L.WriteResourceGPUAddresses(MakeConstArrayView((FRHIResource* const*)Geo.GetData(), Geo.Num()), A); P->InstAddresses = L.CreateShaderResourceView(A, FRHIViewDesc::CreateBufferSRV().SetTypeFromBuffer(A)); FComputeShaderUtils::Dispatch(L, S, *P, FIntVector(FMath::DivideAndRoundUp(Num, 64), 1, 1));
 	});
 	auto* T = G.AllocParameters<FMCUltraTopPass>(); T->Scratch = G.CreateBuffer(Sd, TEXT("MCUltra.TopScratch")); T->Descs = Descs; T->Top = TopB;
-	G.AddPass(RDG_EVENT_NAME("MCUltraTop"), T, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, [T, Sc = Scene, Geo = MoveTemp(Geo), Num](FRHICommandList& L)
+	G.AddPass(RDG_EVENT_NAME("MCUltraTop %s", bFit ? TEXT("fit") : TEXT("new")), T, ERDGPassFlags::Compute | ERDGPassFlags::NeverCull, [T, Sc = Scene, Geo = MakeConstArrayView(Geo), Num, bFit](FRHICommandList& L)
 	{
-		FRayTracingSceneBuildParams B; B.Scene = Sc; B.ScratchBuffer = T->Scratch->GetRHI(); B.InstanceBuffer = T->Descs->GetRHI(); B.NumInstances = Num; B.ReferencedGeometries = L.AllocArray(MakeConstArrayView(Geo)); L.BindAccelerationStructureMemory(Sc, T->Top->GetRHI(), 0); L.BuildAccelerationStructure(B);
+		FRayTracingSceneBuildParams B; B.BuildMode = bFit ? EAccelerationStructureBuildMode::Update : EAccelerationStructureBuildMode::Build; B.Scene = Sc; B.ScratchBuffer = T->Scratch->GetRHI(); B.InstanceBuffer = T->Descs->GetRHI(); B.NumInstances = Num; B.ReferencedGeometries = L.AllocArray(MakeConstArrayView(Geo)); L.BindAccelerationStructureMemory(Sc, T->Top->GetRHI(), 0); L.BuildAccelerationStructure(B);
 	});
 }
 
@@ -259,13 +294,16 @@ void FMCUltraScene::MakeLights(FRDGBuilder& G, const FVector& Eye)
 
 void FMCUltraScene::WaterColumns(TArray<uint8>& Map) const
 {
-	for (const FIntPoint& P : WaterNow) Map[(P.Y & 127) * 128 + (P.X & 127)] |= 1; for (const FIntPoint& P : GlassNow) Map[(P.Y & 127) * 128 + (P.X & 127)] |= 2; // 1 water, 2 ice and glass: exactly what the rays can hit in this picture. A chunk that is just being sent anew has a shape but no place: neither the rays nor the other water drew it, and for a moment it was dry
+	for (const FIntPoint& P : WaterNow) Map[(P.Y & 127) * 128 + (P.X & 127)] |= 1; for (const FIntPoint& P : GlassNow) Map[(P.Y & 127) * 128 + (P.X & 127)] |= 2; if (bNearGlass) for (int32 y = -3; y <= 3; ++y) for (int32 x = -3; x <= 3; ++x) Map[((NearGlass.Y + y) & 127) * 128 + ((NearGlass.X + x) & 127)] |= 2; // 1 water, 2 ice and glass: exactly what the rays can hit in this picture. A chunk that is just being sent anew has a shape but no place: neither the rays nor the other water drew it, and for a moment it was dry
 }
 
 void FMCUltraScene::Update(FRDGBuilder& G, const FVector& Eye, float)
 {
-	const double T0 = FPlatformTime::Seconds(); Origin = FIntVector(FMath::FloorToInt32(Eye.X / 64.0) * 64, FMath::FloorToInt32(Eye.Y / 64.0) * 64, 0); Terrains.RemoveAll([](const auto&) { return false; });
+	const double T0 = FPlatformTime::Seconds(); Origin = FIntVector(FMath::FloorToInt32(Eye.X / 64.0) * 64, FMath::FloorToInt32(Eye.Y / 64.0) * 64, 0); 
 	Take(); const double T1 = FPlatformTime::Seconds(); Stats.TakeMs = (float)((T1 - T0) * 1000); Ask(G, Eye); const double T2 = FPlatformTime::Seconds(); Build(G, Eye); Stats.BuildMs = (float)((FPlatformTime::Seconds() - T2) * 1000);
-	const FIntPoint C(FMath::FloorToInt32(Eye.X / 16.0), FMath::FloorToInt32(Eye.Y / 16.0)); if (bFull && Reach < SpiralRange && OrderUsed < 11 * 1024 * 1024 && ++Calm > 240) { Calm = 0; ++Reach; } /* room again: slowly farther */ const int32 Keep = Reach + 2; int32 Num = 0; for (auto It = Columns.CreateIterator(); It; ++It) { const FIntPoint P = KeyChunk(It.Key().Key) - C; const auto T = Terrains[It.Key().Terrain].Pin(); if (P.X * P.X + P.Y * P.Y > Keep * Keep || !T || !T->Slots.Contains(It.Key().Key)) { Drop(It.Value()); It.RemoveCurrent(); } else if (It.Value().Geometry) ++Num; }
-	Stats.Columns = Num; Stats.Waiting = Ready.Num() + Tasks.Num(); for (const auto& F : Fetches) Stats.Waiting += F->Items.Num(); for (auto& M : Moving) Small(G, M.Value); Small(G, Me); Small(G, Near); Top(G); MakeLights(G, Eye); Stats.FrameMs = (float)((FPlatformTime::Seconds() - T0) * 1000);
+	const FIntPoint C(FMath::FloorToInt32(Eye.X / 16.0), FMath::FloorToInt32(Eye.Y / 16.0)); if (bFull && Reach < SpiralRange && OrderUsed < 11 * 1024 * 1024 && ++Calm > 240) { Calm = 0; ++Reach; } /* room again: slowly farther */ if (C != LastAt || Reach != LastReach) // what is too far goes when one has come into another chunk
+	{
+		LastAt = C; LastReach = Reach; const int32 Keep = Reach + 2; for (auto It = Columns.CreateIterator(); It; ++It) { const FIntPoint P = KeyChunk(It.Key().Key) - C; if (P.X * P.X + P.Y * P.Y > Keep * Keep) { Drop(It.Value()); It.RemoveCurrent(); } }
+	}
+	Follow(); Stats.Columns = Places.Num(); Stats.Waiting = Ready.Num() + Tasks.Num(); for (const auto& F : Fetches) Stats.Waiting += F->Items.Num(); for (auto& M : Moving) Small(G, M.Value); Small(G, Me); Small(G, Near); Top(G); MakeLights(G, Eye); Stats.FrameMs = (float)((FPlatformTime::Seconds() - T0) * 1000);
 }

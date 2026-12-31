@@ -1,4 +1,6 @@
 #include "MCUnrealPlayerController.h"
+#include "ProfilingDebugging/CsvProfiler.h"
+#include "Slate/SceneViewport.h"
 #include "Net/MCShadow.h"
 #include "MCMem.h"
 #include "Render/MCEnter.h"
@@ -695,7 +697,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 	if (MCShadow_Wanted()) { static bool bAsked = false; if (!bAsked) { bAsked = true; MCShadow_Start(); } MCShadow_Tick(*this, Connection); }
 	if (Connection)
 	{
-		FMCZone Z(TEXT("scheduledPacketProcessing")); Connection->TickConnection();
+		FMCZone Z(TEXT("scheduledPacketProcessing")); CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCPackets); Connection->TickConnection();
 	}
 	// 20Hz MC game tick: movement sim + position packets + block interaction FSM.
 	if (Connection && Connection->IsInPlay())
@@ -710,7 +712,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		int32 Guard = 0;
 		while (McTickAccum >= 0.05 && Guard++ < 10)
 		{
-			McTickAccum -= 0.05; FMCZone Zt(TEXT("tick"));
+			McTickAccum -= 0.05; FMCZone Zt(TEXT("tick")); CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCTick);
 			{ FMCZone Z(TEXT("level")); TickMcGame(); }
 
 			if (GMCBootState == EMCBootState::Playing) { FMCZone Z(TEXT("gui")); GMCHud.bPaused = false; GMCHud.Tick(*Connection, GetWorld()->GetSubsystem<UMCWorldManager>()); }
@@ -724,7 +726,7 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 		}
 		if (McTickAccum > 0.5) McTickAccum = 0.5;
 		GMCTickPartial = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0);
-		FMCZone Zf(TEXT("frame"));
+		FMCZone Zf(TEXT("frame")); CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCFrame);
 		{ FMCZone Z(TEXT("update")); UpdateMcView(); }
 		const float PtLive = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0);
 		const float Pt = GMCPace.RunsNormally() ? PtLive : 1.0f; FMCEnvironment::Get().PartialTick = Pt;
@@ -784,12 +786,13 @@ void AMCUnrealPlayerController::Tick(float DeltaSeconds)
 			|| GMCGameScreens.Kind != FMCGameScreens::EKind::None || GMCGameScreens.bDisconnected || GMCPauseSilent;
 		SetShowMouseCursor(bUICapture || GMCMouseAway);
 		static bool bMcFreePrev = false; static const bool bMcGrab = !FParse::Param(FCommandLine::Get(), TEXT("mcnoinput")) && !FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
+		static bool bMcLate = false; if (bUICapture != bMcFreePrev && FSlateApplication::IsInitialized() && !FSlateApplication::Get().IsActive()) bMcLate = true; // a page that opened while another program was in front does not put the pointer in the middle
 		if (bUICapture != bMcFreePrev && (bUICapture || !GMCMouseAway) && FSlateApplication::IsInitialized() && (!bMcGrab || FSlateApplication::Get().IsActive()))
 		{
-			bMcFreePrev = bUICapture; ULocalPlayer* const LP = Cast<ULocalPlayer>(Player);
+			bMcFreePrev = bUICapture; const bool bLate = bMcLate; bMcLate = false; ULocalPlayer* const LP = Cast<ULocalPlayer>(Player);
 			if (!bMcGrab) { if (!bUICapture) FSlateApplication::Get().SetAllUserFocusToGameViewport(); }
 			else if (!bUICapture) SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
-			else if (int32 Vw = 0, Vh = 0; LP && GMCBootState == EMCBootState::Playing) { GetViewportSize(Vw, Vh); if (Vw > 0 && Vh > 0) SetMouseLocation(Vw / 2, Vh / 2); }
+			else if (int32 Vw = 0, Vh = 0; !bLate && LP && GMCBootState == EMCBootState::Playing) { GetViewportSize(Vw, Vh); if (Vw > 0 && Vh > 0) SetMouseLocation(Vw / 2, Vh / 2); }
 		}
 		MCMouseWatch(bUICapture);
 		// The viewport takes the mouse at the start and whenever the window becomes active, also over a screen. With a button down it lets go by itself when that comes up.
@@ -1125,6 +1128,16 @@ void AMCUnrealPlayerController::MCRebuildKeyBindings()
 
 // The mouse over an open screen after the window was away: reported by the user on 2026-12-26, no button of the pause menu took a click any more. When the window comes back the viewport is put into the state it has after
 // opening a screen. And a press that Windows saw inside the window but that never got here is carried out all the same, with a line in the log that says what the engine thought.
+static bool GMCTestOldMouse = false;
+static FAutoConsoleCommandWithWorldAndArgs MCTestFrontCmd(TEXT("mc.test.front"), TEXT("mc.test.front [old] - without a window only: another program comes to the front and is minimized again. Does the game take the mouse? old: without our own part"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld*)
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) || !GEngine || !GEngine->GameViewport) return; GMCTestOldMouse = A.Num() > 0; FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([N = 0](float) mutable
+	{
+		FSlateApplication& S = FSlateApplication::Get(); UGameViewportClient* G = GEngine->GameViewport; const TSharedPtr<SViewport> V = G->GetGameViewportWidget(); const TSharedPtr<SWindow> W = G->GetWindow(); if (!V || !W) return false; const auto Say = [&](const TCHAR* When) { UE_LOG(LogMCUnreal, Log, TEXT("AWAY%s %s: the game has the mouse: %d"), GMCTestOldMouse ? TEXT(" (old)") : TEXT(""), When, V->HasMouseCapture() ? 1 : 0); };
+		if (N == 0) { S.OnApplicationActivationChanged(true); G->SetMouseCaptureMode(EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown); S.ProcessWindowActivatedEvent(FWindowActivateEvent(FWindowActivateEvent::EA_Activate, W.ToSharedRef())); } if (N == 5) { Say(TEXT("playing")); S.ProcessWindowActivatedEvent(FWindowActivateEvent(FWindowActivateEvent::EA_Deactivate, W.ToSharedRef())); S.OnApplicationActivationChanged(false); }
+		if (N == 12) { S.ReleaseAllPointerCapture(); Say(TEXT("other program in front")); S.OnApplicationActivationChanged(true); S.ProcessWindowActivatedEvent(FWindowActivateEvent(FWindowActivateEvent::EA_Activate, W.ToSharedRef())); Say(TEXT("other program minimized")); GMCTestOldMouse = false; return false; } ++N; return true;
+	})); 
+}));
 void AMCUnrealPlayerController::MCMouseWatch(bool bFree)
 {
 #if PLATFORM_WINDOWS
@@ -1135,6 +1148,10 @@ void AMCUnrealPlayerController::MCMouseWatch(bool bFree)
 		G->SetIgnoreInput(false); G->SetMouseCaptureMode(EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown); if (PlayerInput) PlayerInput->FlushPressedKeys();
 		if (ULocalPlayer* const LP = Cast<ULocalPlayer>(Player)) LP->GetSlateOperations().ReleaseMouseCapture().ReleaseMouseLock(); FSlateApplication::Get().SetAllUserFocusToGameViewport();
 	};
+	if (!bActive && bWasActive && !GMCTestOldMouse) // The engine remembers that it had the mouse, and takes it again by itself as soon as the window is in front without a click: when another program is minimized or closed (FSceneViewport::OnViewportActivated). It has to forget that
+	{
+		G->SetMouseCaptureMode(EMouseCaptureMode::NoCapture); if (FSceneViewport* const View = G->GetGameViewport()) View->OnFocusLost(FFocusEvent(EFocusCause::Cleared, FSlateApplication::Get().GetUserIndexForKeyboard()));
+	}
 	if (bActive && !bWasActive && bFree) Repair(); bWasActive = bActive; if (!bReal) return;
 	static bool bClipped = false; const TSharedPtr<SViewport> Own = G->GetGameViewportWidget(); const HWND W0 = G->GetWindow() && G->GetWindow()->GetNativeWindow() ? (HWND)G->GetWindow()->GetNativeWindow()->GetOSWindowHandle() : nullptr;
 	if (bFree) GMCMouseAway = false;
@@ -1144,6 +1161,7 @@ void AMCUnrealPlayerController::MCMouseWatch(bool bFree)
 		POINT At; const bool bPress = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) != 0; RECT Rc;
 		if (bPress && GetCursorPos(&At) && W0 && WindowFromPoint(At) == W0 && GetClientRect(W0, &Rc) && ScreenToClient(W0, &At) && PtInRect(&Rc, At)) { GMCMouseAway = false; UE_LOG(LogMCUnreal, Log, TEXT("MOUSE: a click into the game, taken again")); }
 	}
+	if (GMCMouseAway && Own && Own->HasMouseCapture()) if (ULocalPlayer* const LP = Cast<ULocalPlayer>(Player)) { LP->GetSlateOperations().ReleaseMouseCapture().ReleaseMouseLock(); UE_LOG(LogMCUnreal, Log, TEXT("MOUSE: the engine took it, given back")); }
 	if (bActive && !bFree && !GMCMouseAway && Own)
 	{
 		static double Next = 0.0; if (const double T = FPlatformTime::Seconds(); !Own->HasMouseCapture() && T >= Next && FSlateApplication::Get().GetPressedMouseButtons().Num() == 0)

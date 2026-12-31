@@ -17,6 +17,8 @@ struct FMCProfile
 };
 
 FMCSkin MCSkin_OfPlayer(const FGuid& Id);                     // a player of the tab list: the default skin until the real one is here
+void MCSkin_SetMine(const FString& Textures, const FString& Signature); // the own profile, asked for once at the start
+bool MCSkin_Mine(FString& Textures, FString& Signature);      // false while it is not here
 FMCSkin MCSkin_OfProfile(const FMCProfile& P);                // heads and mannequins, the same
 FString MCSkin_Head(const FMCProfile& P);                     // a picture name for a head that stays the same when the real skin arrives
 FString MCSkin_ProfileName(const FMCProfile& P);

@@ -1,4 +1,6 @@
 #include "Entity/MCEntityRender.h"
+#include "Gui/MCProfiler.h"
+#include "Entity/MCSkin3D.h"
 #include "Algo/Find.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
@@ -143,21 +145,21 @@ void FMCLivingVisual::Emit(const mcm::RenderState& S, const FMCPose& P, FVector2
 
 FVector FMCLivingVisual::Render(UProceduralMeshComponent* Mesh, float Pt, const FVector2D& Light, FMCItemMeshes* Flames)
 {
-	mcm::RenderState S; Show(Pt, S); const UMCConnection* C = MCSound_Connection(); FVector At = Place(Pt) + MCBody_Offset(Type, S, Rec); if (Rec.Vehicle && C) At += C->EntityStore.CartOffset(Rec.Vehicle, Pt); const FVector There = FVector(At.X, At.Z, At.Y) * 100; const bool bGpu = MCGpuModels::On() && !Mesh->bRenderCustomDepth; int32 Section = 0, Skins = 0; FMCItemMeshes Meshes;
-	EachCopy(S, Pt, [&](const FMCPose& P)
+	FMCZone Zr(TEXT("render")); mcm::RenderState S; { FMCZone Z(TEXT("show")); Show(Pt, S); } const UMCConnection* C = MCSound_Connection(); FVector At = Place(Pt) + MCBody_Offset(Type, S, Rec); if (Rec.Vehicle && C) At += C->EntityStore.CartOffset(Rec.Vehicle, Pt); const FVector There = FVector(At.X, At.Z, At.Y) * 100; const bool bGpu = MCGpuModels::On() && !Mesh->bRenderCustomDepth; int32 Section = 0, Skins = 0; FMCItemMeshes Meshes; const bool bPerson = Is(MCTrait::Person); const APlayerController* Watcher = Mesh->GetWorld() ? Mesh->GetWorld()->GetFirstPlayerController() : nullptr; const bool bClose = !Watcher || !Watcher->PlayerCameraManager || FVector::DistSquared(There, Watcher->PlayerCameraManager->GetCameraLocation()) < 2400.0 * 2400.0; // raised pixels of a skin: nobody sees them further away
+	{ FMCZone Ze(TEXT("emit")); EachCopy(S, Pt, [&](const FMCPose& P)
 	{
 		Emit(S, P, Light, [&](mcm::Model& M, const FString& Texture, const FColor& Tint, bool bClear, const FVector2D& Lit, uint8 Overlay)
 		{
-			UMaterialInterface* Mat = MCMob_Material(Texture, bClear); if (!Mat) return; M.Animate(S); const double Lift = Skins++ * Layer; if (bGpu && !bClear) return MCGpuModels::Model(*M.root, P, Tint, Overlay, Lift, Lit, Mat, There);
+			UMaterialInterface* Mat; { FMCZone Z(TEXT("material")); Mat = MCMob_Material(Texture, bClear); } if (!Mat) return; const FMCSkin3D Raised(bPerson ? TEXT("mob/") + Texture : FString(), bClose); { FMCZone Z(TEXT("animate")); M.Animate(S); } FMCZone Zm(TEXT("model")); const double Lift = Skins++ * Layer; if (bGpu && !bClear) return MCGpuModels::Model(*M.root, P, Tint, Overlay, Lift, Lit, Mat, There);
 			FMCModelMesh O; MCModel_Emit(*M.root, P, Tint, Overlay, Lift, O); if (!O.P.Num()) return; TArray<FVector2D> Lights; Lights.Init(Lit, O.P.Num()); Mesh->CreateMeshSection(Section, O.P, O.T, O.N, O.UV, Lights, {}, {}, O.C, TArray<FProcMeshTangent>(), false); Mesh->SetMaterial(Section++, MCLook_For(Mat, true));
 		}, Meshes);
-	});
+	}); }
 	UWorld* World = Mesh->GetWorld(); const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr; if (const APlayerCameraManager* Camera = Player ? Player->PlayerCameraManager : nullptr)
 	{
-		const FVector Eye = Camera->GetCameraLocation() / 100; if (ShadowRadius > 0 && !S.isInvisible) { const float Size = Is(MCTrait::Cube) ? (float)FMath::Max(1, Int(MCKey::AbstractCubeMob::ID_SIZE, 1)) : Type == TEXT("pufferfish") ? (float)Int(MCKey::Pufferfish::PUFF_STATE) : S.scale * (S.isBaby ? MCBabyDims_AgeScale(Type) : 1); MCEntityShadow_Draw(World, At, FVector(Eye.X, Eye.Z, Eye.Y), MCEntityShadow_Radius(Type, S.isBaby, Size), 1, Meshes.FindOrAdd(TEXT("misc/shadow|a"))); }
+		const FVector Eye = Camera->GetCameraLocation() / 100; if (ShadowRadius > 0 && !S.isInvisible) { FMCZone Z(TEXT("shadow")); const float Size = Is(MCTrait::Cube) ? (float)FMath::Max(1, Int(MCKey::AbstractCubeMob::ID_SIZE, 1)) : Type == TEXT("pufferfish") ? (float)Int(MCKey::Pufferfish::PUFF_STATE) : S.scale * (S.isBaby ? MCBabyDims_AgeScale(Type) : 1); MCEntityShadow_Draw(World, At, FVector(Eye.X, Eye.Z, Eye.Y), MCEntityShadow_Radius(Type, S.isBaby, Size), 1, Meshes.FindOrAdd(TEXT("misc/shadow|a"))); }
 		FMCVisualCtx Now; Now.R = &Rec; Now.Type = Type; Now.At = At; Now.Age = S.ageInTicks; Now.Partial = Pt; if (MCFlame_Display(Now)) { const FVector2f Box = MCEntity_Box(Rec); MCFlame_Emit(Now, Box.X, Box.Y, Camera->GetCameraRotation().Yaw - 90, Flames ? *Flames : Meshes); }
 	}
-	Sections = MCItemModels::Upload(Mesh, Meshes, Sections, Section, bGpu ? &There : nullptr); return At;
+	FMCZone Zu(TEXT("upload")); Sections = MCItemModels::Upload(Mesh, Meshes, Sections, Section, bGpu ? &There : nullptr); return At;
 }
 
 bool FMCLivingVisual::EmitTo(const FMCPose& Outer, float Pt, const FVector2D& Light, FMCItemMeshes& Out, const float* Portrait)
@@ -167,7 +169,7 @@ bool FMCLivingVisual::EmitTo(const FMCPose& Outer, float Pt, const FVector2D& Li
 	{
 		const FMCPose P = Inside(Outer, Inner); Emit(S, P, Light, [&](mcm::Model& M, const FString& Texture, const FColor& Tint, bool bClear, const FVector2D& Lit, uint8 Overlay)
 		{
-			M.Animate(S); FMCModelMesh& To = Out.FindOrAdd(TEXT("mob/") + Texture + (bClear ? TEXT("|t") : TEXT(""))); MCModel_Emit(*M.root, P, Tint, Overlay, Skins++ * Layer, To); while (To.L.Num() < To.P.Num()) To.L.Add(Lit);
+			const FMCSkin3D Raised(TEXT("mob/") + Texture, Portrait != nullptr); M.Animate(S); FMCModelMesh& To = Out.FindOrAdd(TEXT("mob/") + Texture + (bClear ? TEXT("|t") : TEXT(""))); MCModel_Emit(*M.root, P, Tint, Overlay, Skins++ * Layer, To); while (To.L.Num() < To.P.Num()) To.L.Add(Lit);
 		}, Out);
 	}); return true;
 }

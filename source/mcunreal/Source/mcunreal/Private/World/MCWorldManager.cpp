@@ -1,4 +1,5 @@
 #include "MCWorldManager.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -247,11 +248,11 @@ void W::CullFar(int32 R) // only after a step into another column or with anothe
 
 void W::TickWorld(float Seconds)
 {
-	UWorld* const World = GetWorld(); if (!World) return; const double Begin = FPlatformTime::Seconds(); FlushDirtyChunks(); const double Flushed = FPlatformTime::Seconds(); Age += Seconds; APlayerController* const PC = World->GetFirstPlayerController(); if (!bPrepared && PC && Age >= 0.1) { bPrepared = true; Prepare(PC); }
+	UWorld* const World = GetWorld(); if (!World) return; const double Begin = FPlatformTime::Seconds(); { CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCFlush); FlushDirtyChunks(); } const double Flushed = FPlatformTime::Seconds(); Age += Seconds; APlayerController* const PC = World->GetFirstPlayerController(); if (!bPrepared && PC && Age >= 0.1) { bPrepared = true; Prepare(PC); }
 	TickRemoteCracks(PC && PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector);
 	static const bool bTest = FParse::Param(FCommandLine::Get(), TEXT("mcnoinput")); if (UGameViewportClient* V = bTest && GEngine ? GEngine->GameViewport : nullptr) { FVector2D Size(0, 0); V->GetViewportSize(Size); if (Size.X < 426 || Size.Y < 240) { const FIntPoint Usual(1280, 720); V->SetDisplayConfiguration(&Usual, EWindowMode::Windowed); } } // the window of a test must not get lost; the player's keeps its size
 
-	TickFar();
+	{ CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCFar); TickFar(); } CSV_SCOPED_TIMING_STAT_EXCLUSIVE(MCWorld);
 	GMCMeshJobPoolDrainResults(2.0, [this](int64 Key, int32 Version, FMCChunkMeshData&& M) { if (M.bFar) FarApply(Key, Version, MoveTemp(M)); else if (ChunkVersions.FindRef(Key) == Version) FinishMeshApply(Key, MoveTemp(M)); }); // an older one than the last asked for is left
 	TickGpuTerrain(1); CullFar(FMath::Min(NearRadius(), GpuRadius)); if (UMCTerrainGpuComponent::FacesFull()) { RemeshAll(); FarAgain(); } // the tables of shapes and shades (MCTerrainFaces.h), after a very long way through ever new land
 	int32 Waiting, Running, Ready, Dropped, Built; if (Begin >= HealAt) { HealAt = Begin + 2; GMCMeshJobPoolStats(Waiting, Running, Ready, Dropped, Built); if (Waiting + Ready < 200) MeshMissing(); } // a hole never stays, whatever made it
