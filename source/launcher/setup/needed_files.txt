@@ -22,6 +22,7 @@ Data/mclight.bin
 Data/mcmodels.bin
 Data/mcmodels.txt
 Data/mcownserver.jar
+Data/mcshadow.jar
 Data/mcparticlelooks.bin
 Data/mcparticles.txt
 Data/mcphysics.bin

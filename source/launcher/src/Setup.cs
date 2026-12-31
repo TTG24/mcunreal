@@ -11,7 +11,7 @@ static class Setup
     /// What still keeps the game from starting; empty = ready.
     public static List<string> Lacking()
     {
-        var no = new List<string>(); var content = Paths.Content; int lost = 0; string first = null; if (Paths.Installed && !Game.HasPackage) no.Add("the game itself is missing"); var list = Path.Combine(Paths.Launcher, "setup", "needed_files.txt");
+        var no = new List<string>(); var content = Paths.Content; int lost = 0; string first = null; if (Paths.Installed && !Game.HasPackage) no.Add("the game itself is missing"); if (Paths.Installed && Pack.Due != null) no.Add("the last update is not finished"); var list = Path.Combine(Paths.Launcher, "setup", "needed_files.txt");
         foreach (var l in File.Exists(list) ? File.ReadLines(list) : Encoding.UTF8.GetString(Paths.Own("needed_files.txt")).Split('\n').Select(l => l.Trim()))
         {
             if (l.Length == 0 || l[0] == '#') continue; var p = l.Split('|'); var f = Path.Combine(content, p[0].Replace('/', '\\'));      // "folder|number" or a file

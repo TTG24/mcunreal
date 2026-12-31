@@ -24,7 +24,11 @@ static class Pack
     static void Note(string key, string value) { var o = Mark(); o[key] = value; Paths.Write(HomeFile, JsonSerializer.SerializeToUtf8Bytes(o, new JsonSerializerOptions { WriteIndented = true })); }
     /// The same version can come out again with other files: then the build differs. A folder made by a launcher that did not note the build yet is told by the version text as it stands in mcunreal.json.
     public static bool IsNew(Release r) { var m = Mark(); if ((string)m["build"] is { } b) return b != r.Build; if ((string)m["version"] != r.Version) return true; Note("build", r.Build); return false; }
-    public static void FilesMade(string files) => Note("files", files);
+    /// An update has two halves: the new program, then Minecraft's files made anew for it. "due" stands in the folder from the first half on until the second is done, so an update that was paused or closed in between is finished and not played with the old files (that happened with 1.0.8).
+    public static string Due => (string)Mark()["due"];
+    public static void FilesMade(string files) { var o = Mark(); o["files"] = files; o.Remove("due"); Paths.Write(HomeFile, JsonSerializer.SerializeToUtf8Bytes(o, new JsonSerializerOptions { WriteIndented = true })); }
+    /// The newest version is here, but its files were made for another one: a launcher before 1.0.9 has left an update half done.
+    public static bool HalfDone(Release r) { if (IsNew(r) || r.Files == "" || HaveFiles == r.Files) return false; if (Due != r.Files) Note("due", r.Files); return true; }
 
     /// GitHub sends a download on to its file servers; only those are followed.
     static async Task<HttpResponseMessage> Get(string url, long from, CancellationToken stop)
@@ -99,7 +103,7 @@ static class Pack
             var made = Path.Combine(game, "MCUnreal", "Content", "MCUnreal"); if (Directory.Exists(made)) { var keep = Path.Combine(fresh, "MCUnreal", "Content", "MCUnreal"); if (Directory.Exists(keep)) Directory.Delete(keep, true); Directory.CreateDirectory(Path.GetDirectoryName(keep)); Directory.Move(made, keep); }
             if (Directory.Exists(game)) Directory.Delete(game, true); Directory.Move(fresh, game); if (Directory.Exists(tools)) Directory.Delete(tools, true); Directory.Move(toolsNew, tools);
         }
-        Note("version", r.Version); Note("build", r.Build); try { File.Delete(zip); } catch (IOException) { }
+        if (r.Files != "" && r.Files != HaveFiles) Note("due", r.Files); Note("version", r.Version); Note("build", r.Build); try { File.Delete(zip); } catch (IOException) { }
     }
     /// A newer launcher takes the place of this one; it runs from the next start on. False = this one is the newest.
     public static async Task<bool> NewLauncher(Release r, Action<Step> tell, CancellationToken stop)

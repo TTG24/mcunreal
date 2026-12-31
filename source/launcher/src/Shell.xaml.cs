@@ -236,7 +236,7 @@ partial class Shell : UserControl
     Release newest;
     async Task LookForNew()
     {
-        if (!Paths.Installed || who is null) return; newest ??= await Task.Run(() => Pack.Newest(CancellationToken.None)); if (newest == null || !Pack.IsNew(newest) || playing || main != (Action)Play || Status.Text != "") return;
+        if (!Paths.Installed || who is null) return; newest ??= await Task.Run(() => Pack.Newest(CancellationToken.None)); if (newest != null && !playing && main == (Action)Play && Pack.HalfDone(newest)) { GetAgain(); return; } if (newest == null || !Pack.IsNew(newest) || playing || main != (Action)Play || Status.Text != "") return;
         if (later == newest.Build) StatusSay($"MCUnreal {newest.Name} is out.", "Update", Renew); else ShowNews(newest);
     }
     string later;                                                                       // "Later" was pressed for this version: only the small line until the next start
@@ -274,7 +274,7 @@ partial class Shell : UserControl
         if (files)
         {
             Hold("You can close the launcher, it goes on where it stopped."); await Task.Run(() => new GameFiles(Tell, MinecraftFolder.Find(set)).Run(stop), stop);
-            Hold("All files are from Mojang and checked. This takes about a minute."); gaps = await Task.Run(() => Setup.Build(Tell, stop), stop); Busy("Putting it together"); await Task.Run(Setup.Install, stop); if (gaps.Count == 0 && Paths.Installed && made != null) Pack.FilesMade(made);
+            Hold("All files are from Mojang and checked. This takes about a minute."); gaps = await Task.Run(() => Setup.Build(Tell, stop), stop); Busy("Putting it together"); await Task.Run(Setup.Install, stop); if (gaps.Count == 0 && Paths.Installed && (made ?? Pack.Due) is { } now) Pack.FilesMade(now);
         }
         var no = await Task.Run(Setup.Lacking, stop); if (no.Count == 0) { Ready(wanted != null ? $"MCUnreal {wanted.Name} is ready" : Paths.Installed ? "Everything is ready. Have fun!" : gaps.Count == 0 ? "The files are complete and checked" : ""); return; }
         Button("Check again", GetAgain); StatusSay("");
