@@ -26,14 +26,23 @@ void MCGpuModels::Who(uint64 Id, int32 Layer) { GWho = FellFor = Id; GNth = 0; G
 uint64 MCGpuModels::FellFor = 0; struct FFellOn { FVector3f Up; double When; }; static TMap<uint64, FFellOn> GFell; static constexpr float GFellTime = 7.0f; // seconds
 static uint32 PackWay(FVector3f U) { U /= FMath::Max(FMath::Abs(U.X) + FMath::Abs(U.Y) + FMath::Abs(U.Z), 1e-6f); float X = U.X, Y = U.Y; if (U.Z < 0) { X = (1 - FMath::Abs(U.Y)) * (U.X < 0 ? -1.0f : 1.0f); Y = (1 - FMath::Abs(U.X)) * (U.Y < 0 ? -1.0f : 1.0f); } const auto B = [](float V) { return (uint32)FMath::Clamp(FMath::RoundToInt32(V * 127.0f) + 128, 1, 255); }; return B(X) | B(Y) << 8; }
 static FVector3f OpenWay(uint32 W) { const float X = ((int32)(W & 255) - 128) / 127.0f, Y = ((int32)(W >> 8 & 255) - 128) / 127.0f, Z = 1 - FMath::Abs(X) - FMath::Abs(Y); FVector3f V(X, Y, Z); if (Z < 0) { V.X = (1 - FMath::Abs(Y)) * (X < 0 ? -1.0f : 1.0f); V.Y = (1 - FMath::Abs(X)) * (Y < 0 ? -1.0f : 1.0f); } return V.GetSafeNormal(); }
-uint32 MCGpuModels::Fell(const void* Part, const FMCPose& Ps)
+static bool GFellAny = false; static FVector3f GFellFrom(0, 1, 0); static double GFellNow = 0, GFellLast = -1e9; static float GFellDt = 0;
+static void FellNow() // once a picture: what falls, and from where
 {
-	static uint64 Frame = 0; static bool bAny = false; static FVector3f From(0, 1, 0); static double Now = 0, Last = -1e9; if (Frame != GFrameCounter) // once a picture: what falls, and from where
+	static uint64 Frame = 0; bool& bAny = GFellAny; FVector3f& From = GFellFrom; double &Now = GFellNow, &Last = GFellLast; if (Frame != GFrameCounter)
 	{
-		Frame = GFrameCounter; Now = FPlatformTime::Seconds(); const FVector4f* A = MCUltra_Fx().Air; if (A[0].X + A[0].Y + A[0].Z > 0.01f) Last = Now; bAny = MCUltra_On() && Now - Last < 90.0; if (!bAny) GFell.Reset(); const float Down = A[0].X > A[0].Y ? FMath::Max(A[3].Z, 4.0f) : 3.0f; From = FVector3f(-A[3].X, Down, -A[3].Y).GetSafeNormal(); // the game's axes, y up
+		Frame = GFrameCounter; const double Was = Now; Now = FPlatformTime::Seconds(); GFellDt = (float)FMath::Clamp(Now - Was, 0.0, 0.2); const FVector4f* A = MCUltra_Fx().Air; if (A[0].X + A[0].Y + A[0].Z > 0.01f) Last = Now; bAny = MCUltra_On() && Now - Last < 90.0; if (!bAny) GFell.Reset(); const float Down = A[0].X > A[0].Y ? FMath::Max(A[3].Z, 4.0f) : 3.0f; From = FVector3f(-A[3].X, Down, -A[3].Y).GetSafeNormal(); // the game's axes, y up
 		if (GFell.Num() > 4000) for (auto It = GFell.CreateIterator(); It; ++It) if (Now - It->Value.When > 2.0) It.RemoveCurrent();
 	}
-	if (!bAny || !FellFor) return 0; FVector3f U; for (int32 c = 0; c < 3; ++c) { const FVector3f Axis((float)Ps.M[0][c], (float)Ps.M[1][c], (float)Ps.M[2][c]); U[c] = (Axis | From) / FMath::Max(Axis.Size(), 1e-6f); }
+}
+bool MCGpuModels::Falling(FVector3f& From, float& Dt) { FellNow(); From = GFellFrom; Dt = GFellNow - GFellLast < 1.0 ? GFellDt : 0.0f; return GFellAny; }
+void MCGpuModels::FellFace(FMCModelMesh& M, const void* Part, const FMCPose& Ps, const FVector& N)
+{
+	if (M.F.Num() != M.P.Num()) return; const uint32 Way = Fell(Part, Ps); if (!Way) return; float L[3]; for (int32 c = 0; c < 3; ++c) { const FVector Axis(Ps.M[0][c], Ps.M[1][c], Ps.M[2][c]); L[c] = (float)((Axis | N) / FMath::Max(Axis.Size(), 1e-6)); } const uint8 On = FellOn(Way, L); for (int32 I = 0; I < 4; ++I) M.F.Add(On);
+}
+uint32 MCGpuModels::Fell(const void* Part, const FMCPose& Ps)
+{
+	FellNow(); const bool bAny = GFellAny; const FVector3f From = GFellFrom; const double Now = GFellNow, Last = GFellLast; if (!bAny || !FellFor) return 0; FVector3f U; for (int32 c = 0; c < 3; ++c) { const FVector3f Axis((float)Ps.M[0][c], (float)Ps.M[1][c], (float)Ps.M[2][c]); U[c] = (Axis | From) / FMath::Max(Axis.Size(), 1e-6f); }
 	FFellOn& K = GFell.FindOrAdd(FellFor * 0x9E3779B97F4A7C15ull ^ (uint64)(UPTRINT)Part, FFellOn{ U, Now }); const double Dt = Now - K.When; if (Dt > 0) { K.When = Now; if (Dt > 3.0) K.Up = U; else if (Now - Last < 1.0) K.Up += (U - K.Up) * (1 - FMath::Exp(-(float)Dt / GFellTime)); } return PackWay(K.Up);
 }
 uint8 MCGpuModels::FellOn(uint32 Way, const float* N) { return Way ? (uint8)FMath::Clamp(FMath::RoundToInt32((OpenWay(Way) | FVector3f(N[0], N[1], N[2])) * 127.0f) + 128, 1, 255) : 0; }
@@ -68,17 +77,17 @@ static const FFixedPart& Fixed(const mcm::PartDef& D)
 	GNumFixed += F.Quads * 4; return GFixed.Add(&D, F);
 }
 
-static int32 GFur = 0; static float GFurStep = 0.0f; // layers of fur on what is made now, and Unreal units between them
+static uint32 GFurWool = 0; static int32 GFur = 0; static float GFurStep = 0.0f; // layers of fur on what is made now, and Unreal units between them
 static void FurOf(UMaterialInterface* M, const FVector& At, const FVector& Cam) // by the name of the skin; only near by
 {
 	GFur = 0; if (!MCUltra_On() || FVector::DistSquared(At, Cam) > 1500.0 * 1500.0) return; const FMCOption* O = GMCOptions.Find(TEXT("ultraFur")); if (O && O->Value <= 0.0) return;
-	struct FKind { uint8 Layers; float Long; }; static TMap<TWeakObjectPtr<UMaterialInterface>, FKind> Known; const FKind* K = Known.Find(M); if (!K)
+	struct FKind { uint8 Layers; float Long; bool bWool = false; }; static TMap<TWeakObjectPtr<UMaterialInterface>, FKind> Known; const FKind* K = Known.Find(M); if (!K)
 	{
 		const FString N = M->GetName().ToLower(); const auto Has = [&N](std::initializer_list<const TCHAR*> L) { for (const TCHAR* X : L) if (N.Contains(X)) return true; return false; }; FKind V{ 0, 0 }; if (!N.Contains(TEXT("mob_")) || Has({ TEXT("eyes"), TEXT("collar"), TEXT("armor"), TEXT("saddle"), TEXT("decor"), TEXT("harness") })) V = { 0, 0 };
-		else if (Has({ TEXT("sheep_wool"), TEXT("sheep_fur") })) V = { 6, 7.0f }; else if (Has({ TEXT("polar_bear"), TEXT("polarbear"), TEXT("panda"), TEXT("llama"), TEXT("yak") })) V = { 5, 4.2f }; else if (Has({ TEXT("wolf"), TEXT("fox"), TEXT("goat"), TEXT("hoglin") })) V = { 5, 3.2f }; else if (Has({ TEXT("cat"), TEXT("ocelot"), TEXT("rabbit"), TEXT("bat"), TEXT("bee") }) && !Has({ TEXT("cattle"), TEXT("beehive") })) V = { 4, 2.0f }; else if (Has({ TEXT("cow"), TEXT("mooshroom"), TEXT("camel"), TEXT("donkey"), TEXT("mule") })) V = { 3, 1.4f };
+		else if (Has({ TEXT("sheep_wool"), TEXT("sheep_fur") })) V = { 12, 6.0f, true }; else if (Has({ TEXT("polar_bear"), TEXT("polarbear"), TEXT("panda"), TEXT("llama"), TEXT("yak") })) V = { 11, 4.2f }; else if (Has({ TEXT("wolf"), TEXT("fox"), TEXT("goat"), TEXT("hoglin") })) V = { 10, 3.2f }; else if (Has({ TEXT("cat"), TEXT("ocelot"), TEXT("rabbit"), TEXT("bat"), TEXT("bee") }) && !Has({ TEXT("cattle"), TEXT("beehive") })) V = { 8, 2.0f }; else if (Has({ TEXT("cow"), TEXT("mooshroom"), TEXT("camel"), TEXT("donkey"), TEXT("mule") })) V = { 7, 1.3f };
 		K = &Known.Add(M, V);
 	}
-	GFur = K->Layers; GFurStep = K->Layers ? K->Long / K->Layers : 0.0f;
+	const double Away = FVector::Dist(At, Cam); GFur = K->Layers && Away > 500.0 ? FMath::Max(4, K->Layers * 2 / 3) : K->Layers; GFurStep = GFur ? K->Long / GFur : 0.0f; GFurWool = K->bWool ? 1u << 24 : 0u;
 }
 static void Part(FMCGpuModelFrame& F, TArray<FUintVector2>& Quads, const mcm::ModelPart& P, FMCPose Ps, uint32 Tint, uint32 Light, float Lift, const FVector& At)
 {
@@ -89,7 +98,7 @@ static void Part(FMCGpuModelFrame& F, TArray<FUintVector2>& Quads, const mcm::Mo
 	{
 		const FFixedPart& S = Fixed(Def); const int32 Index = F.Parts.Num(); FMCGpuModelPart& O = F.Parts.AddDefaulted_GetRef(); const auto Row = [&Ps](int32 r, double Move) { return FVector4f((float)(Ps.M[r][0] * 6.25), (float)(Ps.M[r][1] * 6.25), (float)(Ps.M[r][2] * 6.25), (float)(Ps.M[r][3] * 100.0 + Move)); }; // 1/16 block to Unreal units
 		O.X = Row(0, At.X); O.Y = Row(2, At.Y); O.Z = Row(1, At.Z); if (GHeads.Num() && GWho && P.Def->Name == "head") if (FHeadAt* Hd = GHeads.Find(GWho)) { Hd->X = FVector4(O.X); Hd->Y = FVector4(O.Y); Hd->Z = FVector4(O.Z); Hd->At = F.Origin; Hd->bSeen = true; } O.Tint = Tint; O.Light = Light | MCGpuModels::Fell(P.Def, Ps) << 16; O.Lift = Lift; if (MCLook_On()) { O.Pad = GHue | (Hollow(Def) ? 256u : 0u); GTrails[GLayer].Parts.Add(NextKey()); } for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)Index));
-		if (GFur > 0) { const FMCGpuModelPart Skin = F.Parts[Index]; for (int32 k = 1; k <= GFur; ++k) { const int32 At2 = F.Parts.Add(Skin); F.Parts[At2].Lift = Lift + GFurStep * k; F.Parts[At2].Pad |= (uint32)(k | GFur << 4) << 16; GTrails[GLayer].Parts.Add(NextKey()); for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)At2)); } } // layers of fur over the skin
+		if (GFur > 0) { const FMCGpuModelPart Skin = F.Parts[Index]; F.Parts[Index].Pad |= (uint32)(GFur << 4) << 16; /* the skin below the hairs lies in their shadow */ for (int32 k = 1; k <= GFur; ++k) { const int32 At2 = F.Parts.Add(Skin); F.Parts[At2].Lift = Lift + GFurStep * k; F.Parts[At2].Pad |= (uint32)(k | GFur << 4) << 16 | GFurWool; GTrails[GLayer].Parts.Add(NextKey()); for (int32 q = 0; q < S.Quads; ++q) Quads.Add(FUintVector2((uint32)(S.First + q * 4), (uint32)At2)); } } // layers of fur over the skin
 	}
 	for (mcm::ModelPart& C : P.Kids()) Part(F, Quads, C, Ps, Tint, Light, Lift, At);
 }

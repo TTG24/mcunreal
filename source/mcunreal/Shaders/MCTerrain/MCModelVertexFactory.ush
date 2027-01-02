@@ -61,7 +61,7 @@ FVertexFactoryIntermediates MCModelFetch(uint VertexId)
 	const float4 Tint = MCBytes(M.Tint); const float Li = min(1.0, (max(0.0, dot(ModelLight0, N)) + max(0.0, dot(ModelLight1, N))) * 0.6 + 0.4);
 	I.Color = float4(floor(Tint.rgb * 255.0 * Li + 0.5) / 255.0, Tint.a); I.UV = V.UV; I.Light = float2(M.Light & 0xff, (M.Light >> 8) & 0xff);
 #if MC_LIT
-	I.Fell = M.Light >> 16 ? dot(normalize(Nm), MCWay(M.Light >> 16)) : -2.0; I.Color = Tint; I.Normal = N; I.LightColor = MCLightColor(M.Pad & 127); { const uint Fu = M.Pad >> 16 & 255; if (Fu) I.Mark = 8.0 + (Fu & 15) / (float)max(Fu >> 4, 1u); } // a layer of fur (MCGpuModels.cpp Part)
+	I.Fell = M.Light >> 16 ? dot(normalize(Nm), MCWay(M.Light >> 16)) : -2.0; I.Color = Tint; I.Normal = N; I.LightColor = MCLightColor(M.Pad & 127); { const uint Fu = M.Pad >> 16 & 255; if (Fu) I.Mark = 8.0 + 0.96 * (Fu & 15) / (float)max(Fu >> 4, 1u) + (M.Pad >> 24 & 1 ? 1.0 : 0.0); } // a layer of fur (MCGpuModels.cpp Part)
 #endif
 	return I;
 }

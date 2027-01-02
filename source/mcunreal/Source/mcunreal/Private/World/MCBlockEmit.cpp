@@ -1,4 +1,5 @@
 #include "World/MCBlockEmit.h"
+#include "Entity/MCGpuModels.h"
 #include "MCUnreal.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -25,6 +26,6 @@ void MCBlock_Emit(uint32 State, const FMCPose& Pose, const FVector2D& Light, FMC
 	{
 		const int32 Side = FMath::Min<int32>(Q.Dir, 5), Axis = Side < 2 ? 1 : Side < 4 ? 2 : 0; FVector To = FVector::ZeroVector; To[Axis] = Side & 1 ? 1 : -1; const FVector N = Pose.Normal(To.X, To.Y, To.Z); auto Lit = [&N](int32 I) { return FMath::Max(0.0, GMCModelLight[I] | N); }; const double Shade = Shades ? Shades[Side] : FMath::Min(1.0, (Lit(0) + Lit(1)) * 0.6 + 0.4);
 		FColor C = Q.Tint == 0 || Q.Tint == 1 ? TintOf(S.Tint[Q.Tint]) : FColor::White; for (uint8* V : { &C.R, &C.G, &C.B }) *V = (uint8)(*V * Shade + 0.5); C.A = Overlay; const double Glow = Q.Emission * 16.0; const FVector2D L(FMath::Max3(Light.X, Own, Glow), FMath::Max(Light.Y, Glow));
-		FMCModelMesh& M = Out.FindOrAdd(Q.Layer == 2 ? TEXT("mcblocks|t") : TEXT("mcblocks")); const int32 B = M.P.Num(); for (int32 I = 0; I < 4; ++I) { const FVector P = Pose.Point(Q.Pos[I * 3], Q.Pos[I * 3 + 1], Q.Pos[I * 3 + 2]); M.P.Add(FVector(P.X, P.Z, P.Y) * 100); M.N.Add(FVector(N.X, N.Z, N.Y)); M.UV.Add(FVector2D(Q.AU[I], 1 - Q.AV[I])); M.C.Add(C); M.L.Add(L); } M.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
+		FMCModelMesh& M = Out.FindOrAdd(Q.Layer == 2 ? TEXT("mcblocks|t") : TEXT("mcblocks")); MCGpuModels::FellFace(M, TEXT("block"), Pose, N); const int32 B = M.P.Num(); for (int32 I = 0; I < 4; ++I) { const FVector P = Pose.Point(Q.Pos[I * 3], Q.Pos[I * 3 + 1], Q.Pos[I * 3 + 2]); M.P.Add(FVector(P.X, P.Z, P.Y) * 100); M.N.Add(FVector(N.X, N.Z, N.Y)); M.UV.Add(FVector2D(Q.AU[I], 1 - Q.AV[I])); M.C.Add(C); M.L.Add(L); } M.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
 	}
 }

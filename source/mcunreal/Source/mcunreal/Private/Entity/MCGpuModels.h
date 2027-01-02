@@ -16,7 +16,8 @@ namespace MCGpuModels
 	void Who(uint64 Id, int32 Layer = 0);
 	// Snow and wetness lie where they fell. Each part of a body remembers from which side the weather came in the last seconds, in its own space: an arm that swings up for a moment does not turn white at once, and what is turned to the wind gets more.
 	// FellFor: whose parts MCModel_Emit works on (0: nobody's); Who sets it too. Fell: that way, packed; 0 = nothing falls. FellOn: what it means for a face, 1 (from below) .. 255 (right on it), 0 = not known
-	extern uint64 FellFor; uint32 Fell(const void* Part, const FMCPose& Ps); uint8 FellOn(uint32 Way, const float* Normal);
+	extern uint64 FellFor; uint32 Fell(const void* Part, const FMCPose& Ps); uint8 FellOn(uint32 Way, const float* Normal); bool Falling(FVector3f& From, float& Dt); // From: where it comes from now, the game's axes, Dt: seconds since the last picture in which it fell, 0 if it has stopped; false: nothing lies anywhere
+	void FellFace(FMCModelMesh& M, const void* Part, const FMCPose& Ps, const FVector& Normal); // for the four corners that come next into M
 	bool OnHead(uint64 Who, const FVector& Sixteenths, FVector& Out); // a point of the head as it was drawn last (Unreal units), in the head's own 1/16 blocks. The first question only orders it: the answer comes with the next picture
 	void Each(const TArray<TPair<uint64, int32>>* Of); // for the next Mesh: it holds many small things, each with its key and its number of corners, in their order
 	void Me(const FMCModelMesh& M, UMaterialInterface* Material, const FVector& At); // a mesh of the own body, only for the rays of ULTRA

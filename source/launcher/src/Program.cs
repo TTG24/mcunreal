@@ -11,7 +11,7 @@ namespace MCUnrealLauncher;
 
 static class Program
 {
-    public const string Version = "1.0.13"; public static bool Removing;
+    public const string Version = "1.0.14"; public static bool Removing;
     public static bool Hidden;                                     // everything stays off the screen and nothing takes the focus
     [STAThread] static int Main(string[] args)
     {

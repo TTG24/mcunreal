@@ -33,6 +33,7 @@ void ForRays(FMCLivingVisual& V, const UWorld* World, float Partial) // ULTRA: o
 }
 
 uint32 MCOwnBody_TickCount() { return Ticks; } int32 MCOwnBody_Pose() { return Pose; } bool MCOwnBody_Shown() { return bIsShown; }
+void MCOwnBody_Legs(float Partial, float& At, float& Speed, float& Yaw) { if (Ticks && Body()) Body()->Legs(Partial, At, Speed, Yaw); }
 bool MCOwnBody_Portrait(const FMCPose& Outer, const float Rot[3], FMCItemMeshes& Out) { return Ticks && Body() && Body()->EmitTo(Outer, 1, FVector2D(240, 240), Out, Rot); }
 void MCOwnBody_Tick(UMCConnection& C)
 {

@@ -28,7 +28,8 @@ MCTERRAINGPU_API void MCUltra_Shines(FIntVector Base, TArray<FMCUltraShine>&& La
 
 struct FMCUltraStats { int32 Columns = 0, Waiting = 0, Lights = 0, Instances = 0, Dropped = 0; int64 Quads = 0, BlasBytes = 0, TlasBytes = 0, OtherBytes = 0; float BuildMs = 0, FrameMs = 0, WorstMs = 0, TakeMs = 0, WorstTake = 0, WorstBuild = 0; }; // WorstMs: since the last question
 MCTERRAINGPU_API FMCUltraStats MCUltra_Stats();
-MCTERRAINGPU_API void MCUltra_TrackRows(const uint16* Map, int32 Row, int32 Rows); // game thread, tracks in snow and sand: 1024 x 1024 of depth | (height in blocks & 255) << 8, 16 a block, x and z & 1023
+MCTERRAINGPU_API void MCUltra_TrackTile(const FColor* Map, int32 X, int32 Y); // game thread, prints in snow, sand and leaves: 2048 x 2048, 32 pixels a block, R how deep, G height & 255, B raised; X, Y: the piece of 64 x 64 (Render/MCTracks.cpp)
+MCTERRAINGPU_API void MCUltra_LooseRow(const FVector4f* Map, int32 Row); // 128 loose leaves: the whole map is 128 x 288 (MCUltraPile.ush, Render/MCLeaves.cpp)
 MCTERRAINGPU_API void MCUltra_LitterRows(const FColor* Map, int32 Row, int32 Rows); // leaves on the ground, 128 x 128 blocks
 MCTERRAINGPU_API void MCUltra_PileRows(const FColor* Map, int32 Row, int32 Rows); // what gathers on the ground, 128 x 128 (MCUltraPile.ush)
 MCTERRAINGPU_API float MCUltra_SnowLies(); // 0..1

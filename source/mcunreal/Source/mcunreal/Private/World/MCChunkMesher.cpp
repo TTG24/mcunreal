@@ -123,6 +123,12 @@ ESort SortOf(uint32 State)
 	}(); return T.IsValidIndex((int32)State) ? (ESort)T[State] : Empty;
 }
 
+// Grass far away: what is made of two or four blocks shows the picture of its side once for every block, and earth below the uppermost ones. One picture drawn over all of it had its green rim four times as high
+uint32 EarthOf(uint32 State) // 0: no block with a top of its own
+{
+	static uint32 Earth = 0; static const TBitArray<> T = [] { using namespace MCBlk; const FKinds& K = FKinds::Get(); TBitArray<> A(false, K.Of.Num()); for (int32 I = 1; I < A.Num(); ++I) { const FString& N = FB{ (uint32)I }.Name(); A[I] = N == TEXT("grass_block") || N == TEXT("podzol") || N == TEXT("mycelium"); if (N == TEXT("dirt")) Earth = I; } return A; }(); return T.IsValidIndex((int32)State) && T[State] ? Earth : 0;
+}
+
 struct FLod
 {
 	const FMCChunk& Chunk; const TArray<TSharedPtr<const FMCChunk>>& Around; const FMCWorldAccess& World; FFaces& Faces; FMCTints& Tints; const bool bSky; const int32 X0, Z0; int32 Floor[24][24]; /* the highest full block of every place, four beyond each edge */ int32 Top = MIN_int32, Bottom = MAX_int32;
@@ -168,6 +174,11 @@ struct FLod
 			for (const int32 K : { 0, 1, 2, 0, 2, 3 }) Tris.Add(Base + K); if (!bAtSide || bCover) return; // one picture of a slab or of snow is enough; grass has two on its sides, one over the other
 		}
 	}
+	void Side(uint32 State, uint32 Earth, int32 Way, int32 L, int32 X, int32 Y, int32 Z, uint8 Sky, uint8 Lamp, TArray<FMCVertex>& Verts, TArray<int32>& Tris) // block by block
+	{
+		const int32 In = Way & 1 ? L - 1 : 0; for (int32 K = 0; K < L; ++K) { const int32 A = X + (Way < 4 ? K : In), B = Z + (Way < 4 ? In : K); Face(State, Way, 1, A, Y + L - 1, B, Sky, Lamp, Verts, Tris); for (int32 H = L == 2 ? 0 : L - 2; H < L - 1; ++H) Face(Earth, Way, 1, A, Y + H, B, Sky, Lamp, Verts, Tris); }
+		if (L > 2) { const int32 First = Verts.Num(); Face(Earth, Way, L, X, Y, Z, Sky, Lamp, Verts, Tris); for (int32 I = First; I < Verts.Num(); ++I) Verts[I].Pos.Y = FMath::Min(Verts[I].Pos.Y, (Y + L - 2) * 16.0f); } // the lower half of four is far enough for one picture
+	}
 	void Build(int32 L, TArray<FMCVertex>& Verts, TArray<int32>& Tris)
 	{
 		const int32 N = 16 / L, Low = FMath::FloorToInt32((float)Bottom / L) * L - L, High = FMath::FloorToInt32((float)(Top + L) / L) * L, Nh = (High - Low) / L + 1, Wide = N + 2; if (Nh <= 0 || Nh > 400) return; TArray<FCell> Cells; Cells.SetNum(Wide * Wide * Nh); TBitArray<> Known(false, Cells.Num());
@@ -183,7 +194,7 @@ struct FLod
 					if (!bEdge) { const FCell& Beside = At(Nx, Nh1, Nz); if (Beside.bFull) continue; } // the edge of a chunk keeps its upper walls: the land beside it may be the whole one, which lies a block lower
 					const int32 Cx = X * L + L / 2, Cz = Z * L + L / 2; int32 Sky = 0, Lamp = 0; const auto Take = [&](int32 A, int32 B, int32 D) { Sky = FMath::Max<int32>(Sky, World.GetSkyLight(X0 + A, B, Z0 + D)); Lamp = FMath::Max<int32>(Lamp, World.GetBlockLight(X0 + A, B, Z0 + D)); };
 					if (W < 2) { const int32 B = W ? Y + L : Y - 1; Take(Cx, B, Cz); if (Sky < 15) { Take(Cx - 1, B, Cz - 1); Take(Cx, B + (W ? 1 : -1), Cz); } } else { const int32 A = W == 4 ? X * L - 1 : W == 5 ? X * L + L : Cx, D = W == 2 ? Z * L - 1 : W == 3 ? Z * L + L : Cz; Take(A, Y + L - 1, D); if (Sky < 15) { Take(A, Y + L / 2, D); Take(A, Y + L, D); } }
-					if (!bSky) Sky = 0; else if (!Sky && Y + L <= Least) continue; /* a cave */ else Sky = FMath::Max(Sky, 5); /* never quite black: below a dark forest one saw black holes */ Face(W == 1 && C.Over ? C.Over : C.Of, W, L, X * L, Y, Z * L, (uint8)(Sky << 4), (uint8)(Lamp << 4), Verts, Tris);
+					if (!bSky) Sky = 0; else if (!Sky && Y + L <= Least) continue; /* a cave */ else Sky = FMath::Max(Sky, 5); /* never quite black: below a dark forest one saw black holes */ const uint32 Earth = W > 1 ? EarthOf(C.Of) : 0; if (Earth && bOpen) Side(C.Of, Earth, W, L, X * L, Y, Z * L, (uint8)(Sky << 4), (uint8)(Lamp << 4), Verts, Tris); else Face(Earth ? Earth : W == 1 && C.Over ? C.Over : C.Of, W, L, X * L, Y, Z * L, (uint8)(Sky << 4), (uint8)(Lamp << 4), Verts, Tris);
 				}
 			}
 		}

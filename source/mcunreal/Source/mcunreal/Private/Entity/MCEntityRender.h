@@ -16,6 +16,7 @@ public:
 	FVector Render(UProceduralMeshComponent* Mesh, float Partial, const FVector2D& Light, FMCItemMeshes* Flames = nullptr);                                                              // gives where it stands now, in blocks
 	bool EmitTo(const FMCPose& Outer, float Partial, const FVector2D& Light, FMCItemMeshes& Out, const float* PortraitRot = nullptr);                 // into meshes of others. PortraitRot: turns of body, head and view of a picture in the menus
 	FVector Place(float Pt) const { return FMath::Lerp(PosO, Pos, (double)Pt); } bool ShulkerRenderPosition(FVector& Out) const { return State && State->Shift(Rec.Scale(), Out); }
+	void Legs(float Pt, float& At, float& Speed, float& Yaw) const { At = Walked - Pace.Now * (1 - Pt); Speed = Pace.Now; Yaw = Body.Now; } // how far the swing of its legs has come
 	float ShadowRadius = 0.5f;
 
 private:

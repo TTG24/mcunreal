@@ -126,8 +126,8 @@ void FMCPlayerPhysics::Move(FVector Way, bool bPiston)
 }
 void FMCPlayerPhysics::Sound(const FVector& Went) // a step for about every block it has gone
 {
-	if (bFlying || (bOnGround && K.bShift)) return; auto Holds = [](const FMCPhysState& S) { return S.Has(MCPHYS_CLIMBABLE) || S.Special == MCSP_POWDER_SNOW; }; const FIntVector On = Under(1e-5f), Near = Under(0.2f); const FMCPhysState& S = MCBody::At(*W, On); Walked += 0.6f * (float)(Holds(S) ? Went.Size() : Flat(Went)); if (Walked <= NextStep || S.Has(MCPHYS_AIR)) return;
-	auto Treads = [&](const FMCPhysState& T) { return !T.Has(MCPHYS_AIR) && !bSwimming && (bOnGround || Holds(T) || (bCrouching && Went.Y == 0)); }; const bool bNear = Treads(MCBody::At(*W, Near)), bWalks = bNear || (On != Near && Treads(S)); if (!bWalks && !bInWater) return; NextStep = FMath::FloorToFloat(Walked) + 1; if (bNear || !bWalks) StepSounds.Add({ Near, !bWalks, (float)FMath::Sqrt((Delta * Delta) | FVector(0.2, 1, 0.2)) });
+	const bool bStep = bLegsSound ? bTrod : false; bTrod = false; if (bFlying || (bOnGround && K.bShift)) return; auto Holds = [](const FMCPhysState& S) { return S.Has(MCPHYS_CLIMBABLE) || S.Special == MCSP_POWDER_SNOW; }; const FIntVector On = Under(1e-5f), Near = Under(0.2f); const FMCPhysState& S = MCBody::At(*W, On); Walked += 0.6f * (float)(Holds(S) ? Went.Size() : Flat(Went)); if ((bLegsSound ? !bStep : Walked <= NextStep) || S.Has(MCPHYS_AIR)) return;
+	auto Treads = [&](const FMCPhysState& T) { return !T.Has(MCPHYS_AIR) && !bSwimming && (bOnGround || Holds(T) || (bCrouching && Went.Y == 0)); }; const bool bNear = Treads(MCBody::At(*W, Near)), bWalks = bNear || (On != Near && Treads(S)); if (!bWalks && !bInWater) return; NextStep = FMath::FloorToFloat(Walked) + 1; if (bNear || !bWalks) UE_LOG(LogMCUnreal, Verbose, TEXT("STEP sound %.3f at %.2f %.2f"), FPlatformTime::Seconds(), Pos.X, Pos.Z); if (bNear || !bWalks) StepSounds.Add({ Near, !bWalks, (float)FMath::Sqrt((Delta * Delta) | FVector(0.2, 1, 0.2)) });
 }
 void FMCPlayerPhysics::HopAhead(const FVector& Went) // jumps up a block by itself, for those who have it switched on
 {

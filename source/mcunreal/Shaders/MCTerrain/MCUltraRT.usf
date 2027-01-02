@@ -659,7 +659,11 @@ void FinalCS(uint2 P : SV_DispatchThreadID)
 	{
 		const float Ez = WorldBlocks(Eye).z; if (Ez > SkyS[3].z) { const float Till = length(RelAt(Px, C.a)); const float4 Cd = MCBoxCloudsTo(Dir, SkyS[3].z, SkyS[4].z, SkyS[4].w, lerp(lerp(0.70, 0.60, SkyS[0].w), 0.30, SkyS[2].x), SkyS[0].z > -0.05 ? SkyS[0].xyz : SkyS[1].xyz, SunColor / PI * 0.85 * (1.0 - 0.80 * SkyS[2].y), (Zenith + Horizon) * 0.25 * 1.1 * (1.0 - 0.45 * SkyS[2].y), (int)SkyS[4].y, Till); C.rgb = lerp(C.rgb, Cd.rgb, Cd.a); }
 	}
-	C.rgb += Air.rgb; if (bVeil) { C.a = 2400.0; Wet = 1; Moves = float4(2, 0, 0, 0); } Out[P] = float4(min(max(C.rgb, 0), 200.0) * View.PreExposure, C.a); Out2[P] = Wet > 0.5 ? Moves : 0;
+	C.rgb += Air.rgb; if (bVeil) { C.a = 2400.0;
+	#if MC_RAYS
+	const FHit Hg = TraceGlass(Eye, Dir, 0.0008, (RtRange + 1.0) / max(length(Dir.xy), 0.01)); if (Hg.T > 0) C.a = clamp(Hg.T * dot(Dir, View.ViewForward) * 100.0, 20.0, 1.8e6); /* where it really is: with a depth of 24 blocks for all, ice at the end of the land counted as near and shone bright blue out of haze and night */
+	#endif
+	Wet = 1; Moves = float4(2, 0, 0, 0); } Out[P] = float4(min(max(C.rgb, 0), 200.0) * View.PreExposure, C.a); Out2[P] = Wet > 0.5 ? Moves : 0;
 }
 
 // ---- the surface of water that is stirred: waves on a grid, a step of 1/60 s ----

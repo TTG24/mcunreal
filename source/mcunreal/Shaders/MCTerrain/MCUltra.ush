@@ -86,9 +86,10 @@ float2 MCUltraRelief(Texture2D Relief, Texture2D Atlas, float2 T, float2 Way, in
 	Down = At; return Tile + float2(Cell & 15) + clamp(P + Way * At - Cell, 0.02, 0.98);
 }
 
-// Tracks in snow and sand (Render/MCLook.cpp): 16 pixels a block, R how deep, G the height they were made at. A look into them goes in steps from pixel to pixel. Deep: depth of a whole one in blocks
-float MCTrackAt(Texture2D Tracks, float2 P, int Level) { const float2 T = Tracks.Load(int3(int2(floor(P * 16.0)) & 1023, 0)).rg; return ((int)(T.g * 255.0 + 0.5)) == Level ? T.r : 0.0; }
-float MCTrackSoft(Texture2D Tracks, float2 P, int Level) { const float2 Q = P * 16.0 - 0.5, F = frac(Q), I = (floor(Q) + 0.5) / 16.0; const float E = 1.0 / 16.0; return lerp(lerp(MCTrackAt(Tracks, I, Level), MCTrackAt(Tracks, I + float2(E, 0), Level), F.x), lerp(MCTrackAt(Tracks, I + float2(0, E), Level), MCTrackAt(Tracks, I + E, Level), F.x), F.y); }
+// Tracks in snow and sand (Render/MCTracks.cpp): 32 pixels a block, R how deep, G the height they were made at, B what was pushed up there, 255 = a quarter of a block. A look into them goes in steps from pixel to pixel. Deep: depth of a whole one in blocks
+float2 MCTrackBoth(Texture2D Tracks, float2 P, int Level) { const float3 T = Tracks.Load(int3(int2(floor(P * 32.0)) & 2047, 0)).rgb; return ((int)(T.g * 255.0 + 0.5)) == Level ? T.rb : 0.0; }
+float2 MCTrackSoft2(Texture2D Tracks, float2 P, int Level) { const float2 Q = P * 32.0 - 0.5, F = frac(Q), I = (floor(Q) + 0.5) / 32.0; const float E = 1.0 / 32.0; return lerp(lerp(MCTrackBoth(Tracks, I, Level), MCTrackBoth(Tracks, I + float2(E, 0), Level), F.x), lerp(MCTrackBoth(Tracks, I + float2(0, E), Level), MCTrackBoth(Tracks, I + E, Level), F.x), F.y); }
+float MCTrackSoft(Texture2D Tracks, float2 P, int Level) { return MCTrackSoft2(Tracks, P, Level).x; }
 #if PIXELSHADER
 // B place, R way of the eye, ToSun. Returns how deep the ground lies there; the look goes on into the print until it meets its wall or floor. Lit: what is left of the sun behind the edge
 float MCTracks(Texture2D Tracks, float3 B, float3 R, float3 ToSun, float Deep, out float2 Slope, out float Lit)

@@ -7,6 +7,7 @@
 #include "Render/MCLook.h"
 #include "Render/MCPlainView.h"
 #include "Render/MCTextureUtil.h"
+#include "Entity/MCGpuModels.h"
 #include "World/MCBlockFx.h"
 #include "World/MCItemForms.h"
 #include "World/MCPackItems.h"
@@ -51,7 +52,7 @@ struct FPainter // puts faces into the meshes, one mesh for each picture
 	template<typename F> void Add(FMCModelMesh& M, const F& Q, const FVector& N, uint32 Tint) const
 	{
 		const double L = FMath::Min((FMath::Max(GMCModelLight[0] | N, 0.0) + FMath::Max(GMCModelLight[1] | N, 0.0)) * 0.6 + 0.4, 1.0), Glow = Q.Emission * 16; const auto Lit = [L](uint32 C) { return (uint8)((C & 255) * L + 0.5); }; // two lamps, and some light from everywhere
-		AddFace(M, Pose, Q.P, N, FColor(Lit(Tint >> 16), Lit(Tint >> 8), Lit(Tint), Overlay), FVector2D(FMath::Max(Light.X, Glow), FMath::Max(Light.Y, Glow)), Origin); for (int32 K = 0; K < 4; ++K) M.UV.Add(FVector2D(Q.U[K], 1 - Q.V[K]));
+		MCGpuModels::FellFace(M, TEXT("item"), Pose, N); AddFace(M, Pose, Q.P, N, FColor(Lit(Tint >> 16), Lit(Tint >> 8), Lit(Tint), Overlay), FVector2D(FMath::Max(Light.X, Glow), FMath::Max(Light.Y, Glow)), Origin); for (int32 K = 0; K < 4; ++K) M.UV.Add(FVector2D(Q.U[K], 1 - Q.V[K]));
 	}
 	void Remember(const FString& Key, int32 Dir, const float* P) const { if (MCItemModels::DecalUV) for (int32 K = 0; K < 4; ++K) MCItemModels::DecalUV->FindOrAdd(Key).Add(Unfolded(FMath::Min(Dir, 5), P + K * 3) / 64); }
 	FVector Out_(int32 Dir) const { const FVector N = Outward(Dir); return Pose.Normal(N.X, N.Y, N.Z); }

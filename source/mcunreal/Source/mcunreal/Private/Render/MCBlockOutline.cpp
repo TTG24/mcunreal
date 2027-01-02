@@ -1,4 +1,5 @@
 // The thin black lines around the block one looks at.
+#include "Render/MCPiles.h"
 #include "World/MCBlockFx.h"
 #include "Engine/World.h"
 #include "MCUltra.h"
@@ -36,7 +37,7 @@ void SetOutline(const FIntVector& At, uint32 Id)
 void DrawOutline(UWorld* W)
 {
 	constexpr double TwoTicks = 0.11; static bool bShown = false; const bool bOn = State && FPlatformTime::Seconds() - When < TwoTicks; if (!bOn) { if (bShown && W) FMCGizmoDraw::Hide(W, EMCGizmo::Outline); bShown = false; return; } FMCGizmoDraw G; if (!G.Begin(W)) return; bShown = true;
-	const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCVoxelShape& S = D.Outline(State); const FMCPhysState& P = D.State(State); const FVector Off = FVector(Block) + (P.Has(MCPHYS_OUTLINE_OFFSET) ? FMCPhysicsData::ShapeOffset(P, Block.X, Block.Z) : FVector::ZeroVector); auto Corner = [&](const FIntVector& I) { return Off + FVector(S.C[0][I.X], S.C[1][I.Y], S.C[2][I.Z]); };
+	const FMCPhysicsData& D = FMCPhysicsData::Get(); const FMCVoxelShape& S = D.Outline(State); const FMCPhysState& P = D.State(State); const FVector Off = FVector(Block) + (P.Has(MCPHYS_OUTLINE_OFFSET) ? FMCPhysicsData::ShapeOffset(P, Block.X, Block.Z) : FVector::ZeroVector); double Top = 0; for (int32 Y = S.IsEmpty() ? -1 : S.C[1].Num() - 2; Y >= 0 && Top == 0; --Y) for (int32 X = 0; X + 1 < S.C[0].Num(); ++X) for (int32 Z = 0; Z + 1 < S.C[2].Num(); ++Z) if (S.IsFull(X, Y, Z)) Top = S.C[1][Y + 1]; /* the list of heights may go on over the last full one */ const bool bSnow = Top > 0 && Top < 1; const double Lift = S.IsEmpty() ? 0 : MCPiles::Over(Block.X, bSnow ? Block.Y : Block.Y + 1, Block.Z); /* what lies on it would hide the upper edges */ auto Corner = [&](const FIntVector& I) { const double Y = S.C[1][I.Y]; return Off + FVector(S.C[0][I.X], Y + (Lift > 0 && Y >= Top ? Lift + 0.005 : 0), S.C[2][I.Z]); };
 	const double Water = WaterOver(W, G.Eye); TFunction<bool(const FIntVector&, int32, int32)> Seen; if (Water != Dry)
 	{
 		G.Bend = [High = (G.Eye.Y - Water) * 100](const FVector& Q) { return Bent(Q, High); }; Seen = [&](const FIntVector& I, int32 Axis, int32 Around) { if (FMath::CountBits((uint64)Around) != 1) return true; const FVector To = G.Eye - Corner(I); return !(To[(Axis + 1) % 3] * (Around & 5 ? -1 : 1) <= 0 && To[(Axis + 2) % 3] * (Around & 3 ? -1 : 1) <= 0); }; // bent lines lie on the water, where nothing hides those behind the block

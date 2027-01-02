@@ -25,6 +25,8 @@
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionIf.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionPreviousFrameSwitch.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionShadingModel.h"
 #include "Materials/MaterialExpressionSingleLayerWaterMaterialOutput.h"
@@ -84,7 +86,7 @@ static TAutoConsoleVariable<float> CVarUFill(TEXT("mc.ultra.fill"), 0.12f, TEXT(
 static TAutoConsoleVariable<int32> CVarUGlass(TEXT("mc.ultra.glassshadows"), 1, TEXT("ULTRA: 1: the engine's shadow maps stay on for what one can see through (ice, glass, slime): the rays do not light those"));
 float GUltraWet = 0.0f;
 static FAutoConsoleCommand GUltraWetNow(TEXT("mc.ultra.wetnow"), TEXT("sets how wet the ground is, 0..1 (for tests)"), FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { if (A.Num()) GUltraWet = FMath::Clamp(FCString::Atof(*A[0]), 0.0f, 1.0f); }));
-extern UTexture2D* MCUltra_Rain(); extern UTexture2D* MCUltra_Ready(); extern UTexture2D* MCUltra_Tracks(); extern UTexture2D* MCUltra_Open(); extern UTexture2D* MCUltra_Litter(); extern UTexture2D* MCUltra_PileMap();
+extern UTexture2D* MCUltra_Rain(); extern UTexture2D* MCUltra_Ready(); extern UTexture2D* MCUltra_Tracks(); extern UTexture2D* MCUltra_Loose(); extern UTexture2D* MCUltra_Open(); extern UTexture2D* MCUltra_Litter(); extern UTexture2D* MCUltra_PileMap();
 float MCUltra_SnowLies() { extern float GUltraSnow; return GUltraSnow; }
 float MCUltra_Lying() { extern float GUltraSnow, GUltraWet; return FMath::Max(GUltraSnow, GUltraWet); }
 
@@ -107,7 +109,7 @@ static void SendValues(const FVector4f (&V)[GNumValues])
 	static FUpdateTextureRegion2D All(0, 0, 0, 0, GNumValues + GNumMore, 1); uint8* Copy = (uint8*)FMemory::Malloc(sizeof(V) + sizeof(GMore)); FMemory::Memcpy(Copy, V, sizeof(V)); FMemory::Memcpy(Copy + sizeof(V), GMore, sizeof(GMore)); Values()->UpdateTextureRegions(0, 1, &All, sizeof(V) + sizeof(GMore), sizeof(FVector4f), Copy, [](uint8* D, const FUpdateTextureRegion2D*) { FMemory::Free(D); });
 }
 
-static MCMat::FSlot GSlotValues(TEXT("Values"), []() -> UTexture* { return Values(); }), GSlotRain(TEXT("RainMap"), []() -> UTexture* { return MCUltra_Rain(); }), GSlotTracks(TEXT("Tracks"), []() -> UTexture* { return MCUltra_Tracks(); }),
+static MCMat::FSlot GSlotValues(TEXT("Values"), []() -> UTexture* { return Values(); }), GSlotRain(TEXT("RainMap"), []() -> UTexture* { return MCUltra_Rain(); }), GSlotTracks(TEXT("Tracks"), []() -> UTexture* { return MCUltra_Tracks(); }), GSlotLoose(TEXT("Loose"), []() -> UTexture* { return MCUltra_Loose(); }),
 	GSlotOpen(TEXT("OpenMap"), []() -> UTexture* { return MCUltra_Open(); }), GSlotLeaf(TEXT("LeafMap"), []() -> UTexture* { return MCUltra_Litter(); }), GSlotPile(TEXT("PileMap"), []() -> UTexture* { return MCUltra_PileMap(); }), GSlotReady(TEXT("Ready"), []() -> UTexture* { return MCUltra_Ready(); });
 
 #if WITH_EDITOR
@@ -126,6 +128,7 @@ namespace
 		}
 		UMaterialExpression* Tex(const TCHAR* Name, UTexture2D* T, EMaterialSamplerType Type) { auto* P = Add<UMaterialExpressionTextureObjectParameter>(); P->ParameterName = Name; P->Texture = T; P->SamplerType = Type; return P; }
 		UMaterialExpression* Place(EWorldPositionIncludedOffsets Offsets = WPT_CameraRelative) { auto* W = Add<UMaterialExpressionWorldPosition>(); W->WorldPositionShaderOffset = Offsets; return W; }
+		UMaterialExpression* Before() { auto* S = Add<UMaterialExpressionPreviousFrameSwitch>(); auto *Now = Add<UMaterialExpressionConstant>(), *Was = Add<UMaterialExpressionConstant>(); Now->R = 0.0f; Was->R = 1.0f; S->CurrentFrame.Expression = Now; S->PreviousFrame.Expression = Was; return S; } // 1 where the engine asks for the place in the last picture
 		UMaterialExpressionCustom* Hlsl(const TCHAR* File, ECustomMaterialOutputType Out, const TCHAR* Code)
 		{
 			auto* C = Add<UMaterialExpressionCustom>(); C->Inputs.Reset(); C->OutputType = Out; C->IncludeFilePaths.Add(FString(TEXT("/MCTerrain/")) + File);
@@ -164,12 +167,23 @@ namespace
 	{
 		FMaker K(TEXT("MCUltra_Pile")); K.M->BlendMode = BLEND_Masked; K.M->OpacityMaskClipValue = 0.5f; K.M->bTangentSpaceNormal = false; FString Files; for (const TCHAR* F : { TEXT("MCUltra.ush"), TEXT("MCUltraPile.ush") }) { FString S; FFileHelper::LoadFileToString(S, *(FPaths::ProjectDir() / TEXT("Shaders/MCTerrain") / F)); Files += S; } const FString Sum = FString::Printf(TEXT("// %08x\n"), FCrc::StrCrc32(*Files));
 		const auto Maps = [&K](UMaterialExpressionCustom* C) { FMaker::In(C, TEXT("PileMap"), K.Tex(TEXT("PileMap"), MCUltra_PileMap(), SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Tracks"), K.Tex(TEXT("Tracks"), MCUltra_Tracks(), SAMPLERTYPE_LinearColor)); };
-		auto* C = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("#if PIXELSHADER\nconst FMCLitOut O = MCPileSurface(Rel, PileMap, Tracks, LeafMap, Atlas, More, MC_MORE, W1, U0, U1, U4, float3(1.0, 0.62, 0.32));\n"
+		auto* C = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("#if PIXELSHADER\nconst FMCLitOut O = MCPileSurface(Rel, PileMap, Tracks, LeafMap, Atlas, More, MC_MORE, W1, U0, U1, U4, float3(1.0, 0.62, 0.32), W3.xyz);\n"
 			"Normal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; return float3(0.5, 0.5, 0.5);\n#endif"))); C->Code.ReplaceInline(TEXT("MC_MORE"), *FString::FromInt(GNumValues), ESearchCase::CaseSensitive);
-		FMaker::In(C, TEXT("Rel"), K.Place()); Maps(C); FMaker::In(C, TEXT("LeafMap"), K.Tex(TEXT("LeafMap"), MCUltra_Litter(), SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Atlas"), K.Tex(TEXT("Atlas"), Atlas, SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("More"), K.Tex(TEXT("Values"), Values(), SAMPLERTYPE_LinearColor)); for (const TCHAR* V : { TEXT("W1"), TEXT("U0"), TEXT("U1"), TEXT("U4") }) FMaker::In(C, V, K.Vec(V));
+		FMaker::In(C, TEXT("Rel"), K.Place()); Maps(C); FMaker::In(C, TEXT("LeafMap"), K.Tex(TEXT("LeafMap"), MCUltra_Litter(), SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Atlas"), K.Tex(TEXT("Atlas"), Atlas, SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("More"), K.Tex(TEXT("Values"), Values(), SAMPLERTYPE_LinearColor)); for (const TCHAR* V : { TEXT("W1"), TEXT("W3"), TEXT("U0"), TEXT("U1"), TEXT("U4") }) FMaker::In(C, V, K.Vec(V));
 		FMaker::Out(C, { { TEXT("Normal"), CMOT_Float3 }, { TEXT("Rough"), CMOT_Float1 }, { TEXT("Spec"), CMOT_Float1 }, { TEXT("Glow"), CMOT_Float3 }, { TEXT("AO"), CMOT_Float1 }, { TEXT("Mask"), CMOT_Float1 } });
 		K.Set(MP_BaseColor, C, 0); K.Set(MP_Normal, C, 1); K.Set(MP_Roughness, C, 2); K.Set(MP_Specular, C, 3); K.Set(MP_EmissiveColor, C, 4); K.Set(MP_AmbientOcclusion, C, 5); K.Set(MP_OpacityMask, C, 6);
-		auto* H = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("return MCPilePlace(PileMap, Tracks, Off, At, Rel0);"))); FMaker::In(H, TEXT("Off"), K.Coord(0)); FMaker::In(H, TEXT("At"), K.Coord(1)); FMaker::In(H, TEXT("Rel0"), K.Place(WPT_CameraRelativeNoOffsets)); Maps(H); K.Set(MP_WorldPositionOffset, H); return K.Done();
+		auto* H = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("return MCPilePlace(PileMap, Tracks, Off, At, Rel0, Before);"))); FMaker::In(H, TEXT("Off"), K.Coord(0)); FMaker::In(H, TEXT("At"), K.Coord(1)); FMaker::In(H, TEXT("Rel0"), K.Place(WPT_CameraRelativeNoOffsets)); FMaker::In(H, TEXT("Before"), K.Before()); Maps(H); K.Set(MP_WorldPositionOffset, H); return K.Done();
+	}
+
+	UMaterial* MakeLeaves() // leaves that lie loose on the ground and fly when somebody walks through them (MCUltraPile.ush)
+	{
+		FMaker K(TEXT("MCUltra_Leaves")); K.M->BlendMode = BLEND_Masked; K.M->OpacityMaskClipValue = 0.5f; K.M->TwoSided = true; K.M->bTangentSpaceNormal = false; FString Files; for (const TCHAR* F : { TEXT("MCUltra.ush"), TEXT("MCUltraPile.ush") }) { FString S; FFileHelper::LoadFileToString(S, *(FPaths::ProjectDir() / TEXT("Shaders/MCTerrain") / F)); Files += S; } const FString Sum = FString::Printf(TEXT("// %08x\n"), FCrc::StrCrc32(*Files)); const auto State = [&K](UMaterialExpressionCustom* C) { FMaker::In(C, TEXT("Loose"), K.Tex(TEXT("Loose"), MCUltra_Loose(), SAMPLERTYPE_LinearColor)); };
+		auto* C = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("#if PIXELSHADER\nconst int I = (int)(Index.x + 0.5); const FMCLitOut O = MCLooseSurface(Rel, At, Loose.Load(int3(I & 127, I >> 7, 0)).w, PileMap, W1, U0, U1, U4, float3(1.0, 0.62, 0.32));\n"
+			"Normal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; return float3(0.5, 0.5, 0.5);\n#endif")));
+		FMaker::In(C, TEXT("Rel"), K.Place()); FMaker::In(C, TEXT("Index"), K.Coord(0)); FMaker::In(C, TEXT("At"), K.Coord(1)); State(C); FMaker::In(C, TEXT("PileMap"), K.Tex(TEXT("PileMap"), MCUltra_PileMap(), SAMPLERTYPE_LinearColor)); for (const TCHAR* V : { TEXT("W1"), TEXT("U0"), TEXT("U1"), TEXT("U4") }) FMaker::In(C, V, K.Vec(V));
+		FMaker::Out(C, { { TEXT("Normal"), CMOT_Float3 }, { TEXT("Rough"), CMOT_Float1 }, { TEXT("Spec"), CMOT_Float1 }, { TEXT("Glow"), CMOT_Float3 }, { TEXT("AO"), CMOT_Float1 }, { TEXT("Mask"), CMOT_Float1 } });
+		K.Set(MP_BaseColor, C, 0); K.Set(MP_Normal, C, 1); K.Set(MP_Roughness, C, 2); K.Set(MP_Specular, C, 3); K.Set(MP_EmissiveColor, C, 4); K.Set(MP_AmbientOcclusion, C, 5); K.Set(MP_OpacityMask, C, 6);
+		auto* H = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("return MCLoosePlace(Loose, Index.x, At, Rel0, Before);"))); FMaker::In(H, TEXT("Index"), K.Coord(0)); FMaker::In(H, TEXT("At"), K.Coord(1)); FMaker::In(H, TEXT("Rel0"), K.Place(WPT_CameraRelativeNoOffsets)); FMaker::In(H, TEXT("Before"), K.Before()); State(H); K.Set(MP_WorldPositionOffset, H); return K.Done();
 	}
 
 	UMaterial* MakeUltra(UTexture2D* Atlas, UTexture2D* Classes, UTexture2D* Relief) // the blocks of ULTRA: the light comes from MCUltraRT.usf
@@ -194,7 +208,7 @@ namespace
 		FMaker K(bMesh ? TEXT("MCLit_Mesh") : TEXT("MCLit_Model")); K.M->BlendMode = BLEND_Masked; K.M->OpacityMaskClipValue = 0.5f; K.M->SetShadingModel(MSM_DefaultLit); K.M->bTangentSpaceNormal = false; K.M->TwoSided = true;
 		auto* Cut = K.Add<UMaterialExpressionScalarParameter>(); Cut->ParameterName = TEXT("Cutout"); Cut->DefaultValue = 0.1f;
 		auto* C = K.Hlsl(TEXT("MCLit.ush"), CMOT_Float3, bMesh ? TEXT("#if PIXELSHADER\nconst FMCLitOut O = MCLitSkin(UV + UV2, Light, float4(VC, VCA), float3(1.0, 0.62, 0.32), normalize(cross(ddx(Rel), ddy(Rel))), Rel, Atlas, Cutout, W0, W1, A0, A1, U4.w * lerp(1.0, U5.x, Living), 0.0, W2.x, U5, -2.0);\nNormal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; Metal = Living > 0.5 ? 2.0 / 255.0 : 0.0; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; Metal = 0; return 0.5;\n#endif")
-			: TEXT("#if PIXELSHADER\nconst float Fur = UV3.x > 7.5 ? UV3.x - 8.0 : 0.0; if (Fur > 0.0) MCFurCut(UV, Fur, Atlas); FMCLitOut O = MCLitSkin(UV, Light, float4(VC, VCA), float3(UV2, UV3.y), N, Rel, Atlas, Cutout, W0, W1, A0, A1, U4.w * lerp(1.0, U5.x, Living), Fur > 0.0 ? 0.0 : UV3.x, W2.x, Living > 0.5 ? U5 : float4(0, 0, 0, 0), UV4.x); if (Fur > 0.0) { O.Base *= lerp(0.62, 1.12, Fur); O.Rough = 0.95; O.Spec = 0.12; }\nNormal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; Metal = Living > 0.5 ? 2.0 / 255.0 : 0.0; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; Metal = 0; return 0.5;\n#endif"));
+			: TEXT("#if PIXELSHADER\nconst bool bFur = UV3.x > 7.5; const float Fur = bFur ? saturate(frac(UV3.x + 0.001) / 0.96) : 0.0; float2 Root = UV, Hair = 0; float Tone = 1.0; if (bFur) Root = MCFurCut(UV, Fur < 0.01 ? 0.0 : Fur, UV3.x > 8.99, Atlas, Hair, Tone); FMCLitOut O = MCLitSkin(Root, Light, float4(VC, VCA), float3(UV2, UV3.y), N, Rel, Atlas, Cutout, W0, W1, A0, A1, bFur ? 0.0 : U4.w * lerp(1.0, U5.x, Living), bFur ? 0.0 : UV3.x, W2.x, Living > 0.5 ? U5 : float4(0, 0, 0, 0), UV4.x); if (bFur) { O.Base *= Tone; O.Rough = 0.72; O.Spec = 0.22; const float2 Du = ddx(UV), Dv = ddy(UV); const float Dt = Du.x * Dv.y - Du.y * Dv.x; if (abs(Dt) > 1e-14) { const float3 Px = ddx(Rel), Py = ddy(Rel); const float3 Along = ((Px * Dv.y - Py * Du.y) * Hair.x + (Py * Du.x - Px * Dv.x) * Hair.y) / Dt; O.Normal = normalize(O.Normal + normalize(Along + 1e-5) * 0.35 * Fur); } }\nNormal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; Metal = Living > 0.5 ? 2.0 / 255.0 : 0.0; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; Metal = 0; return 0.5;\n#endif"));
 		FMaker::In(C, TEXT("UV"), K.Coord(0)); FMaker::In(C, TEXT("Light"), K.Coord(1)); FMaker::In(C, TEXT("UV2"), K.Coord(2)); if (!bMesh) { FMaker::In(C, TEXT("UV3"), K.Coord(3)); FMaker::In(C, TEXT("UV4"), K.Coord(4)); FMaker::In(C, TEXT("N"), K.Add<UMaterialExpressionVertexNormalWS>()); } K.VertexColor(C); FMaker::In(C, TEXT("Rel"), K.Place()); FMaker::In(C, TEXT("Cutout"), Cut);
 		FMaker::In(C, TEXT("W0"), K.Vec(TEXT("W0"))); FMaker::In(C, TEXT("W1"), K.Vec(TEXT("U2"))); /* W1, but in ULTRA the rays bring the light */ { auto* Lv = K.Add<UMaterialExpressionScalarParameter>(); Lv->ParameterName = TEXT("Living"); Lv->DefaultValue = 0.0f; FMaker::In(C, TEXT("Living"), Lv); FMaker::In(C, TEXT("U5"), K.Vec(TEXT("U5"))); }
 		FMaker::In(C, TEXT("U4"), K.Vec(TEXT("U4"))); FMaker::In(C, TEXT("W2"), K.Vec(TEXT("W2"))); FMaker::In(C, TEXT("A0"), K.Vec(TEXT("A0"))); FMaker::In(C, TEXT("A1"), K.Vec(TEXT("A1"))); FMaker::In(C, TEXT("Atlas"), K.Tex(TEXT("Atlas"), Any, SAMPLERTYPE_LinearColor));
@@ -233,7 +247,7 @@ namespace
 
 	UMaterial* MakeGlass(UTexture2D* Atlas, UTexture2D* Classes, UTexture2D* Relief) // ice, stained glass, slime, honey
 	{
-		FMaker K(TEXT("MCLit_Glass")); K.M->BlendMode = BLEND_Translucent; K.M->SetShadingModel(MSM_DefaultLit); K.M->bTangentSpaceNormal = false; K.M->TranslucencyLightingMode = TLM_SurfacePerPixelLighting; K.M->bScreenSpaceReflections = true;
+		FMaker K(TEXT("MCLit_Glass")); K.M->BlendMode = BLEND_Translucent; K.M->TranslucencyPass = MTP_BeforeDOF; /* else it is laid over the picture after the haze (MCUltraMelt.usf): ice beyond the rays would stay as bright as near by */ K.M->SetShadingModel(MSM_DefaultLit); K.M->bTangentSpaceNormal = false; K.M->TranslucencyLightingMode = TLM_SurfacePerPixelLighting; K.M->bScreenSpaceReflections = true;
 		auto* C = K.Hlsl(TEXT("MCLit.ush"), CMOT_Float3, TEXT("#if PIXELSHADER\nconst float3 Hue = float3(UV2, UV3.y);\n[branch] if (W4.w > 0.5 && max(abs(Rel.x), abs(Rel.y)) < 96000.0) { const int2 Ch = int2(floor((MCBlocks(Rel) - N * 0.02).xy / 16.0)) & 127; if ((uint)(Ready.Load(int3(Ch, 0)).r * 255.0 + 0.5) & 2) if (W4.w > 1.5 || length(Rel.xy) * 0.01 < MCGoes(U6.z, Parameters.SvPosition.xy)) clip(-1); } /* ULTRA: the rays draw it */\nconst FMCLitOut O = MCLitSolid(UV, Light, float4(VC, VCA), Hue, N, Rel, Atlas, AtlasSampler, Classes, Relief, ReliefSampler, W0, W1, W2, 0.0, 0.0, Made);\nconst float F = pow(1.0 - saturate(abs(dot(normalize(Rel), N))), 4.0);\n"
 			"Normal = O.Normal; Rough = 0.12; Glow = O.Glow + O.Base * O.AO * W3.w * 1.6 * (0.10 + pow(saturate(dot(normalize(Rel), W3.xyz)), 3.0)); Opac = saturate(Atlas.SampleLevel(AtlasSampler, UV, 0).a + F * 0.5); return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Glow = 0; Opac = 1; return 0.5;\n#endif"));
 		FMaker::In(C, TEXT("UV"), K.Coord(0)); FMaker::In(C, TEXT("Light"), K.Coord(1)); FMaker::In(C, TEXT("UV2"), K.Coord(2)); FMaker::In(C, TEXT("UV3"), K.Coord(3)); K.VertexColor(C); FMaker::In(C, TEXT("N"), K.Add<UMaterialExpressionVertexNormalWS>()); FMaker::In(C, TEXT("Rel"), K.Place());
@@ -266,6 +280,7 @@ namespace
 	UMaterial* MakeSolid(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCLit_Solid")); }
 	UMaterial* MakeUltra(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCUltra_Solid")); }
 	UMaterial* MakePile(UTexture2D*) { return MCMat::Baked(TEXT("MCUltra_Pile")); }
+	UMaterial* MakeLeaves() { return MCMat::Baked(TEXT("MCUltra_Leaves")); }
 	UMaterial* MakeSkin(UTexture2D*, bool bMesh) { return MCMat::Baked(bMesh ? TEXT("MCLit_Mesh") : TEXT("MCLit_Model")); }
 	UMaterial* MakeWater() { return MCMat::Baked(TEXT("MCLit_Water")); }
 	UMaterial* MakeGlass(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCLit_Glass")); }
@@ -305,6 +320,8 @@ UMaterialInterface* AMCLitLook::Pile()
 {
 	static UMaterial* Base = nullptr; if (!Base) { Base = MakePile(AtlasNow); if (!Base) return nullptr; Base->AddToRoot(); } if (!PileMat) { auto* I = MCMat::Use(Base, this); I->SetTextureParameterValue(TEXT("Atlas"), AtlasNow); PileMat = I; } return PileMat;
 }
+
+UMaterialInterface* AMCLitLook::Leaves() { static UMaterialInterface* One = nullptr; if (!One) { One = MCMat::Use(MakeLeaves()); if (One) One->AddToRoot(); } return One; }
 
 void AMCLitLook::Atlas(UTexture2D* A, UTexture2D* Classes, UTexture2D* Relief)
 {

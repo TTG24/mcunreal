@@ -87,7 +87,7 @@ public:
 
 	// what one tick leaves for others to do
 	bool bAbilitiesChanged = false, bSendStartFallFlying = false;
-	struct FStepSound { FIntVector At; bool bSwim; float SwimSpeed; }; TArray<FStepSound> StepSounds; double LandedFall = 0; FIntVector LandedOn = FIntVector::ZeroValue; float SplashSpeed = -1; // LandedFall: 0: did not land; SplashSpeed: -1: did not fall into water
+	bool bLegsSound = false, bTrod = false; /* ULTRA in snow, sand and leaves: a step is heard when the foot leaves its print (Render/MCTracks.cpp), not after every so many blocks */ struct FStepSound { FIntVector At; bool bSwim; float SwimSpeed; }; TArray<FStepSound> StepSounds; double LandedFall = 0; FIntVector LandedOn = FIntVector::ZeroValue; float SplashSpeed = -1; // LandedFall: 0: did not land; SplashSpeed: -1: did not fall into water
 
 	void Tick(const FMCKeys& Keys, const FMCPhysWorld& World);
 	void RideTick();                                               // instead of Tick while it sits on something

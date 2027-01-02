@@ -1,4 +1,15 @@
-**New in 1.0.13** (all of it in ULTRA)
+**New in 1.0.14** (ULTRA, except for the far land)
+
+- **Single footprints instead of a trail:** left and right, set down when that leg stands on the ground, and the sound of your step comes with them. Animals and other players leave theirs too. Seen from the side they have real depth.
+- **Snow and sand are pushed aside:** what you tread down rises round the print, and deep drifts go to both sides when you walk through.
+- **Loose leaves under trees:** whoever walks through kicks them up. They fly, rock down and stay where they land.
+- **Real fur:** animals up close have strands of hair instead of dots, and the wool of sheep curls.
+- **Fixed: snow, sand and leaves were blurry and grainy** while you moved.
+- **Fixed: ice far away stayed bright blue** in the haze.
+- **Snow and wetness stay on capes and on held things** as they do on the body.
+- **Far land, in every look:** hills of grass show earth with a green edge again, no longer stretched green.
+
+**New in 1.0.13** (the version before, all of it in ULTRA)
 
 - **Snow, sand and fallen leaves lie in piles.** They drift against walls and smooth the steps between layers of snow. Your feet sink in, and footprints and trails stay for a while. It only looks that way, the blocks and the way you move stay the same. "Snow Drifts & Leaves" in Advanced Graphics switches it off.
 - **Puddles** grow while it rains, mirror the sky and dry up slowly afterwards. Steps and jumps throw rings.
@@ -9,7 +20,7 @@
 - **Fixed: a blurry pane with straight edges** over far land when you looked down from high up.
 - **Finer details up close** on snow, sand and leaves, also on players and mobs. The earth of grass blocks no longer looks like grass, and frost at the edge of the screen looks like ice.
 
-**New in 1.0.12** (the version before)
+**New in 1.0.12**
 
 - **ULTRA is much faster where many things glow:** in a cave full of glow berries the light needs less than half the time on the graphics card, at night in a village and in a forest it is faster too. It looks the same. Counts from 3 rays per pixel on the most.
 - **No more dark or bright lines in the sky** when you look around, after the time of day was set, or after lightning.

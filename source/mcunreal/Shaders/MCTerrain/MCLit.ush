@@ -132,11 +132,21 @@ float3 MCEnchant(float2 T, float3 N, float3 Rel, float Time)
 	return lerp(float3(0.42, 0.06, 1.0), float3(0.08, 0.42, 1.0), saturate(Veil * 1.6 - 0.3)) * (B1 * 0.75 + B2 * 0.55 + 0.10 * Veil + 0.55 * Rim) + float3(0.85, 0.70, 1.0) * Sp * 1.4;
 }
 
-// One layer of fur, H 0..1 of its length: hairs on a grid of six to a pixel of the skin, each as long as it likes, thinner towards its tip. Farther away the hairs would only flicker: there the layers are cut by whole pixels
-void MCFurCut(float2 UV, float H, Texture2D Skin)
+// One layer of fur, H 0..1 of its length. Every hair has its root in a cell of the skin and bends down the body, those of wool curl; in this layer one sees the piece of it between the last layer and this one, so that the layers join into strands.
+// Gives the place of the root: a hair has one colour from end to end. Way: where it points in the skin, Tint: how light it is there
+float2 MCFurCut(float2 UV, float H, bool bWool, Texture2D Skin, out float2 Way, out float Tint)
 {
-	uint W, Hh; Skin.GetDimensions(W, Hh); const float2 T = frac(UV) * float2(W, Hh); if (Skin.Load(int3(int2(T), 0)).a < 0.5) clip(-1); const float2 S = T * 6.0, C = floor(S), F = frac(S) - 0.5; const float Foot = max(length(ddx(S)), length(ddy(S))), Long = 0.40 + 0.60 * MCHash(C + 0.7), Thick = 0.62 * (1.0 - H / Long); const float2 Lean = (float2(MCHash(C + 3.1), MCHash(C + 6.7)) - 0.5) * (0.42 + 0.75 * H); /* no hair stands exactly in the middle of its cell */ const float Fine = saturate(1.8 - Foot);
-	const float2 Cp = floor(T * 2.0); const float LongP = 0.45 + 0.55 * MCHash(Cp + 1.9); if (Fine > 0.5 ? H > Long || length(F - Lean) > Thick : H > LongP) clip(-1);
+	uint W, Hh; Skin.GetDimensions(W, Hh); const float2 T = frac(UV) * float2(W, Hh); Way = float2(0, 1); Tint = 1.0; if (Skin.Load(int3(int2(T), 0)).a < 0.5) clip(-1); if (H <= 0.0) { Tint = bWool ? 0.55 : 0.50; return UV; }
+	const float Foot = max(length(ddx(T)), length(ddy(T))), Den = Foot < 0.14 ? 7.0 : Foot < 0.30 ? 4.0 : 2.0; const float2 S = T * Den, Ce = floor(S); const float H0 = max(0.0, H - 0.15); float Best = 1.0; float2 Root = T; float Of = 0;
+	[loop] for (int i = 0; i < 12; ++i)
+	{
+		const float2 C = Ce + (bWool ? float2(i % 3 - 1, i / 3 - 1) : float2(i % 3 - 1, -(i / 3))); if (bWool && i > 8) break; const float R0 = MCHash(C + 0.7), R1 = MCHash(C + 3.1), R2 = MCHash(C + 6.7), Long = 0.55 + 0.45 * R0; if (H > Long) continue;
+		const float2 Ro = C + 0.5 + (float2(R1, R2) - 0.5) * 0.8, Tuft = (floor(C / 4.0) + 0.5) * 4.0 - C; float2 A, B; // the hairs of a tuft lean together
+		if (bWool) { const float Th = R1 * 6.28, K = 0.75 * sqrt(H), K0 = 0.75 * sqrt(H0); A = Ro + K0 * float2(cos(Th + H0 * 6.0), sin(Th + H0 * 6.0)); B = Ro + K * float2(cos(Th + H * 6.0), sin(Th + H * 6.0)); }
+		else { const float2 Fall = float2((R2 - 0.5) * 1.1 + Tuft.x * 0.12, 2.3 * (0.7 + 0.6 * R1) + Tuft.y * 0.10); A = Ro + Fall * H0 * (0.35 + 0.65 * H0); B = Ro + Fall * H * (0.35 + 0.65 * H); }
+		const float2 Ab = B - A, Ap = S - A; const float Q = length(Ap - Ab * saturate(dot(Ap, Ab) / max(dot(Ab, Ab), 1e-4))) / ((bWool ? 0.46 : 0.40) * (1.0 - 0.85 * Pow2(H / Long)) + 0.03); if (Q < Best) { Best = Q; Root = Ro / Den; Of = R0 * 0.5 + R2 * 0.5; Way = Ab; }
+	}
+	if (Best >= 1.0) clip(-1); Tint = lerp(0.50, 1.10, pow(H, 0.8)) * (0.82 + 0.36 * Of) * (1.0 - 0.18 * Best); const int2 Px = clamp(int2(Root), 0, int2(W, Hh) - 1); return Skin.Load(int3(Px, 0)).a > 0.5 ? (Px + 0.5) / float2(W, Hh) : UV;
 }
 
 // Mobs, items and special blocks: any texture, no table, no relief. VC: tint, a = Java's overlay (1 none, towards 0.1 red, below that white), Cutout: alpha that still counts

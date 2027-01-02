@@ -1,5 +1,6 @@
 // MCCape.cpp, see MCCape.h. A net of points (17 x 5 close by in ULTRA, 9 x 3 otherwise), tied to each other, hangs from the shoulders in the world itself: whatever the player does moves only the shoulders, and the rest follows by its own weight. The box of the cape is then bent along it, in pieces finer than the net, on a smooth curve through its points.
 #include "Entity/MCCape.h"
+#include "Entity/MCGpuModels.h"
 #include "Engine/World.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
@@ -23,7 +24,7 @@ const FFine Coarse = { 8, 2, 7, 8, 2 }, Middle = { 8, 2, 8, 16, 4 }, Fine = { Ma
 using V3 = FVector3f;
 struct FCape
 {
-	V3 P[MaxR + 1][MaxC + 1], V[MaxR + 1][MaxC + 1]; uint64 Frame = 0; double Seen = 0; float Wave = 0; bool bWet = false; const FFine* Q = &Middle; FVector Base = FVector::ZeroVector; // all points are counted from Base, so that small numbers will do
+	V3 P[MaxR + 1][MaxC + 1], V[MaxR + 1][MaxC + 1]; uint64 Frame = 0; double Seen = 0; float Fell[9][5] = {}; bool bFell = false; /* how squarely snow and rain came down on its outer side in the last seconds, from the shoulders to the hem */ float Wave = 0; bool bWet = false; const FFine* Q = &Middle; FVector Base = FVector::ZeroVector; // all points are counted from Base, so that small numbers will do
 
 	struct FFrame { V3 Top[2], Down, Back, Rest; float Long = 0, Wide = 0; }; // Top: the shoulders; Down, Back: of the body; Rest: how the cloth lies when nothing moves
 	void Lay(const FFrame& F) { for (int32 R = 0; R <= Q->R; ++R) for (int32 C = 0; C <= Q->C; ++C) { P[R][C] = FMath::Lerp(F.Top[0], F.Top[1], (float)C / Q->C) + F.Rest * (F.Long * R / Q->R); V[R][C] = V3::ZeroVector; } }
@@ -103,8 +104,10 @@ bool MCCape_Draw(const FMCGearCtx& C, int32 Eid, const FMCPose& Pose, mcm::Model
 	const double Thick = (Outer - Left).Size(); const float Side = (FVector::CrossProduct(Right - Left, Below - Left) | (Outer - Left)) < 0 ? -1.0f : 1.0f;
 	for (int32 R = 0; R <= Dr; ++R) for (int32 C0 = 0; C0 <= Dc; ++C0) Nm[R][C0] = V3::CrossProduct(S[R][FMath::Min(C0 + 1, Dc)] - S[R][FMath::Max(C0 - 1, 0)], S[FMath::Min(R + 1, Dr)][C0] - S[FMath::Max(R - 1, 0)][C0]).GetSafeNormal() * Side;
 
+	FVector3f From; float FellDt = 0; const bool bFalls = MCGpuModels::Falling(From, FellDt); if (bFalls) { const float Blend = K.bFell ? 1 - FMath::Exp(-FellDt / 7.0f) : 1.0f; for (int32 R = 0; R < 9; ++R) for (int32 C0 = 0; C0 < 5; ++C0) K.Fell[R][C0] += ((Nm[R * Dr / 8][C0 * Dc / 4] | From) - K.Fell[R][C0]) * Blend; } K.bFell = bFalls;
+	const auto FellAt = [&](float Y, float X) { const int32 R = FMath::Min((int32)Y, 7), C0 = FMath::Min((int32)X, 3); return FMath::Lerp(FMath::Lerp(K.Fell[R][C0], K.Fell[R][C0 + 1], X - C0), FMath::Lerp(K.Fell[R + 1][C0], K.Fell[R + 1][C0 + 1], X - C0), Y - R); };
 	FMCModelMesh& O = Out.FindOrAdd(Picture); const int32 Faces = 2 * (Dr * Dc + Dr + Dc); O.P.Reserve(O.P.Num() + Faces * 4); O.N.Reserve(O.N.Num() + Faces * 4); O.UV.Reserve(O.UV.Num() + Faces * 4); O.C.Reserve(O.C.Num() + Faces * 4); O.L.Reserve(O.L.Num() + Faces * 4); O.T.Reserve(O.T.Num() + Faces * 6);
-	struct FCorner { FVector P, N; FVector2D Uv; FColor C; }; static FCorner Grid[2][DrawR + 1][DrawC + 1]; // the corners of one face of the box; those of the thin ones differ on their two long sides
+	struct FCorner { FVector P, N; FVector2D Uv; FColor C; uint8 F; }; static FCorner Grid[2][DrawR + 1][DrawC + 1]; // the corners of one face of the box; those of the thin ones differ on their two long sides
 	for (const mcm::Polygon& G : Part->Def->Faces) // six faces: the two large ones in Dr x Dc pieces, the thin ones in one line of them
 	{
 		const auto Spans = [&G](float mcm::Vertex::*A) { for (const mcm::Vertex& V : G.V) if (FMath::Abs(V.*A - G.V[0].*A) > 0.01f) return true; return false; }; const bool Sx = Spans(&mcm::Vertex::x), Sy = Spans(&mcm::Vertex::y), Sz = Spans(&mcm::Vertex::z); const int32 Ny = Sy ? Dr : 1, Nx = Sx ? Dc : 1; const V3 Gn(G.Normal[0], G.Normal[1], G.Normal[2]);
@@ -116,13 +119,13 @@ bool MCCape_Draw(const FMCGearCtx& C, int32 Eid, const FMCPose& Pose, mcm::Model
 			{
 				const double Ty = (double)R / Dr, Tx = (double)X / Dc; FVector2D Uv(0, 0); for (const mcm::Vertex& J : G.V) if (!Sz || IsOut(J) == (Z == 1)) { const double Share = (Sx ? (IsRight(J) ? Tx : 1 - Tx) : 1) * (Sy ? (IsLow(J) ? Ty : 1 - Ty) : 1); Uv.X += J.u * Share; Uv.Y += J.v * Share; }
 				const V3 &Nn = Nm[R][X], At1 = S[R][X] + Nn * (float)Off, N = (Nn * Gn.Z + Ax * Gn.X + V3::CrossProduct(Nn, Ax) * (Side * Gn.Y)).GetSafeNormal(); const FVector Nd(N); const double Li = FMath::Min(1.0, (FMath::Max(0.0, GMCModelLight[0] | Nd) + FMath::Max(0.0, GMCModelLight[1] | Nd)) * 0.6 + 0.4); const uint8 Lc = (uint8)(255 * Li + 0.5);
-				Grid[Z][R][X] = { FVector(At1.X, At1.Z, At1.Y) * 100.0, FVector(N.X, N.Z, N.Y), FVector2D(Uv.X, 1.0 - Uv.Y), FColor(Lc, Lc, Lc, 255) };
+				Grid[Z][R][X] = { FVector(At1.X, At1.Z, At1.Y) * 100.0, FVector(N.X, N.Z, N.Y), FVector2D(Uv.X, 1.0 - Uv.Y), FColor(Lc, Lc, Lc, 255), (uint8)FMath::Clamp(FMath::RoundToInt32((Sx && Sy ? FellAt((float)R * 8 / Dr, (float)X * 4 / Dc) * Gn.Z : (N | From)) * 127.0f) + 128, 1, 255) };
 			} }
 		}
 		const FCorner* Of[4]; for (int32 I = 0; I < 4; ++I) { const mcm::Vertex& V = G.V[I]; Of[I] = &Grid[IsOut(V)][Sy ? IsLow(V) : R0][Sx ? IsRight(V) : C0]; }
 		for (int32 R = 0; R < Ny; ++R) for (int32 X = 0; X < Nx; ++X)
 		{
-			const int32 First = O.P.Num(); for (int32 I = 0; I < 4; ++I) { const FCorner& Q = Of[I][R * (DrawC + 1) + X]; O.P.Add(Q.P); O.N.Add(Q.N); O.UV.Add(Q.Uv); O.C.Add(Q.C); O.L.Add(C.Light); } O.T.Append({ First, First + 1, First + 2, First, First + 2, First + 3 });
+			const int32 First = O.P.Num(); const bool bF = bFalls && O.F.Num() == First; for (int32 I = 0; I < 4; ++I) { const FCorner& Q = Of[I][R * (DrawC + 1) + X]; if (bF) O.F.Add(Q.F); O.P.Add(Q.P); O.N.Add(Q.N); O.UV.Add(Q.Uv); O.C.Add(Q.C); O.L.Add(C.Light); } O.T.Append({ First, First + 1, First + 2, First, First + 2, First + 3 });
 		}
 	}
 	return true;

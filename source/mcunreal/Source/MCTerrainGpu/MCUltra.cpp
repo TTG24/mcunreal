@@ -492,14 +492,18 @@ static void SendReady(FRHICommandListImmediate& R, FMCUltraScene& World, bool bG
 	static TArray<uint8> Was; TArray<uint8> Now; Now.SetNumZeroed(128 * 128); if (!bGone) World.WaterColumns(Now); if (Was == Now) return; const FTextureResource* T = GReady ? GReady->GetResource() : nullptr; if (!T || !T->TextureRHI) return;
 	R.UpdateTexture2D(T->TextureRHI, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 128, 128), 128, Now.GetData()); Was = MoveTemp(Now);
 }
-UTexture2D* MCUltra_Tracks() // RG8, 1024 x 1024: 64 x 64 blocks round the camera at 16 pixels a block. R: how deep the track is, G: height in blocks & 255
+static UTexture2D* Blank(int32 W, int32 H, EPixelFormat Format, const TCHAR* Name) // a texture the game writes into, all zero at first
 {
-	static UTexture2D* T = nullptr; if (!T) { T = UTexture2D::CreateTransient(1024, 1024, PF_R8G8, TEXT("MCUltraTracks")); T->SRGB = false; T->Filter = TF_Nearest; T->NeverStream = true; T->AddToRoot(); FTexture2DMipMap& M = T->GetPlatformData()->Mips[0]; FMemory::Memset(M.BulkData.Lock(LOCK_READ_WRITE), 0, 1024 * 1024 * 2); M.BulkData.Unlock(); T->UpdateResource(); MCMat::Drop(T); } return T;
+	UTexture2D* T = UTexture2D::CreateTransient(W, H, Format, Name); T->SRGB = false; if (Format == PF_A32B32G32R32F) T->CompressionSettings = TC_HDR; T->Filter = TF_Nearest; T->NeverStream = true; T->AddToRoot(); FTexture2DMipMap& M = T->GetPlatformData()->Mips[0]; FMemory::Memset(M.BulkData.Lock(LOCK_READ_WRITE), 0, (SIZE_T)W * H * GPixelFormats[Format].BlockBytes); M.BulkData.Unlock(); T->UpdateResource(); MCMat::Drop(T); return T;
 }
-void MCUltra_TrackRows(const uint16* Map, int32 Row, int32 Rows) // these rows of the whole map have changed
+static void Write(UTexture2D* T, int32 X, int32 Y, int32 W, int32 H, const void* From, int32 Pitch, int32 Each) // From: the first texel of the piece in the whole map
 {
-	auto* R = new FUpdateTextureRegion2D(0, Row, 0, 0, 1024, Rows); uint8* Copy = (uint8*)FMemory::Malloc(1024 * 2 * Rows); FMemory::Memcpy(Copy, Map + Row * 1024, 1024 * 2 * Rows); MCUltra_Tracks()->UpdateTextureRegions(0, 1, R, 1024 * 2, 2, Copy, [](uint8* D, const FUpdateTextureRegion2D* Q) { FMemory::Free(D); delete Q; });
+	auto* R = new FUpdateTextureRegion2D(X, Y, 0, 0, W, H); uint8* Copy = (uint8*)FMemory::Malloc(W * Each * H); for (int32 y = 0; y < H; ++y) FMemory::Memcpy(Copy + y * W * Each, (const uint8*)From + y * Pitch, W * Each); T->UpdateTextureRegions(0, 1, R, W * Each, Each, Copy, [](uint8* D, const FUpdateTextureRegion2D* Q) { FMemory::Free(D); delete Q; });
 }
+UTexture2D* MCUltra_Tracks() { static UTexture2D* T = Blank(2048, 2048, PF_B8G8R8A8, TEXT("MCUltraTracks")); return T; } // 64 x 64 blocks round the camera at 32 pixels a block. R: how deep the track is, G: height in blocks & 255, B: what was pushed up there
+void MCUltra_TrackTile(const FColor* Map, int32 X, int32 Y) { Write(MCUltra_Tracks(), X * 64, Y * 64, 64, 64, Map + (Y * 2048 + X) * 64, 2048 * 4, 4); } // two by two blocks of it have changed
+UTexture2D* MCUltra_Loose() { static UTexture2D* T = Blank(128, 288, PF_A32B32G32R32F, TEXT("MCUltraLoose")); return T; } // the loose leaves (MCUltraPile.ush)
+void MCUltra_LooseRow(const FVector4f* Map, int32 Row) { for (int32 k = 0; k < 3; ++k) Write(MCUltra_Loose(), 0, Row + k * 96, 128, 1, Map + (Row + k * 96) * 128, 0, 16); }
 UTexture2D* MCUltra_Open() // RGBA8, 128 x 128, a cell a block (MCUltra.ush MCOpenSky)
 {
 	UTexture2D*& T = GOpen; if (!T) { T = UTexture2D::CreateTransient(128, 128, PF_B8G8R8A8, TEXT("MCUltraOpen")); T->SRGB = false; T->Filter = TF_Nearest; T->NeverStream = true; T->AddToRoot(); FTexture2DMipMap& M = T->GetPlatformData()->Mips[0]; FMemory::Memset(M.BulkData.Lock(LOCK_READ_WRITE), 0, 128 * 128 * 4); M.BulkData.Unlock(); T->UpdateResource(); } return T;

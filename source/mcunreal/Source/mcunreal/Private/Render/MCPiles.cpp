@@ -7,6 +7,7 @@
 #include "ProceduralMeshComponent.h"
 #include "Player/MCOptions.h"
 #include "Render/MCAtlasLayout.h"
+#include "Render/MCTracks.h"
 #include "Net/MCChunk.h"
 #include "World/MCBlockRegistry.h"
 #include "World/MCClimate.h"
@@ -18,7 +19,7 @@ static TAutoConsoleVariable<int32> CVarPiles(TEXT("mc.ultra.piles"), 1, TEXT("UL
 
 namespace
 {
-	constexpr int32 PileN = 128; TArray<FColor> Leaves, Piles; FIntPoint Mid(0, 0); // Mid: the block under the camera when the map was last written
+	constexpr int32 PileN = 128; TArray<FColor> Leaves, Piles; FIntPoint Mid(0, 0); int32 PileEye = 0; // Mid: the block under the camera when the map was last written
 	TWeakObjectPtr<UProceduralMeshComponent> Grid; TWeakObjectPtr<AMCLitLook> GridOf;
 
 	enum class EOn : uint8 { Other, Free, Snow }; // what stands on the ground: something that must stay seen, nothing or a plant, layers of snow
@@ -58,7 +59,7 @@ namespace
 		const auto Quarter = [](int32 V) { return (uint8)FMath::Clamp(V, 0, 15); }; Pile = FColor((uint8)FMath::RoundToInt32(Much * 255.0f), (uint8)(Level & 255), (uint8)(Has | Sort << 4), (uint8)(Quarter(W.GetBlockLight(X, Floor, Z)) << 4 | Quarter(W.GetSkyLight(X, Floor, Z))));
 	}
 
-	// Every block of the grid has corners of its own: at the edge of a block the ground may stand higher or lower, and no face goes across. 12 steps a block near the camera, 6 and 2 farther out
+	// Every block of the grid has corners of its own: at the edge of a block the ground may stand higher or lower, and no face goes across. 32 steps a block where the camera stands, so that the walls of a print are real ones, 16, 6 and 2 farther out
 	void Build(UProceduralMeshComponent* C)
 	{
 		TArray<FVector> P, Nm; TArray<int32> T; TArray<FVector2D> Off, At, None; const auto Ring = [&](int32 From, int32 To, int32 K)
@@ -69,24 +70,56 @@ namespace
 				for (int32 b = 0; b < K; ++b) for (int32 a = 0; a < K; ++a) { const int32 I = B + b * (K + 1) + a; T.Append({ I, I + K + 1, I + 1, I + 1, I + K + 1, I + K + 2 }); }
 			}
 		};
-		Ring(0, 7, 12); Ring(7, 17, 6); Ring(17, 35, 2); C->CreateMeshSection(0, P, T, Nm, Off, At, None, None, TArray<FColor>(), TArray<FProcMeshTangent>(), false); UE_LOG(LogMCUnreal, Verbose, TEXT("PILES: a grid of %d faces"), T.Num() / 3);
+		Ring(0, 3, 32); Ring(3, 8, 16); Ring(8, 17, 6); Ring(17, 35, 2); C->CreateMeshSection(0, P, T, Nm, Off, At, None, None, TArray<FColor>(), TArray<FProcMeshTangent>(), false); UE_LOG(LogMCUnreal, Verbose, TEXT("PILES: a grid of %d faces"), T.Num() / 3);
 	}
 }
 
-float MCPiles::Lies(const FVector& At)
+// The same height as MCUltraPile.ush MCPileHigh, for what the game has to put on it
+namespace
 {
-	if (Piles.Num() != PileN * PileN || CVarPiles.GetValueOnGameThread() == 0) return 0.0f; const int32 X = FMath::FloorToInt32(At.X), Z = FMath::FloorToInt32(At.Z); if (FMath::Abs(X - Mid.X) > 60 || FMath::Abs(Z - Mid.Y) > 60) return 0.0f;
-	const FColor V = Piles[(Z & (PileN - 1)) * PileN + (X & (PileN - 1))]; return V.B >> 4 == 0 || V.B >> 4 > 4 || V.G != (uint8)(FMath::FloorToInt32(At.Y + 0.05) & 255) ? 0.0f : V.R / 255.0f;
+	double PFrac(double V) { return V - FMath::FloorToDouble(V); } float PHash(float X, float Y) { float Qx = (float)PFrac(X * 0.1031f), Qy = (float)PFrac(Y * 0.1030f); const float D = Qx * (Qy + 33.33f) + Qy * (Qx + 33.33f); Qx += D; Qy += D; return (float)PFrac((Qx + Qy) * Qx); }
+	float PNoise(double X, double Y) { const float Ix = (float)FMath::FloorToDouble(X), Iy = (float)FMath::FloorToDouble(Y), Fx = (float)(X - Ix), Fy = (float)(Y - Iy), Ux = Fx * Fx * (3 - 2 * Fx), Uy = Fy * Fy * (3 - 2 * Fy); return FMath::Lerp(FMath::Lerp(PHash(Ix, Iy), PHash(Ix + 1, Iy), Ux), FMath::Lerp(PHash(Ix, Iy + 1), PHash(Ix + 1, Iy + 1), Ux), Uy); }
+	FVector3f PSort(int32 Sort, float Much) { return (Sort == 2 || Sort == 3 ? FVector3f(0.13f, 0.085f, 0.27f) : Sort == 4 ? FVector3f(0.13f, 0.060f, 0.16f) : FVector3f(0.24f, 0.085f, 0.27f)) * FVector3f(Much, FMath::SmoothStep(0.0f, 0.6f, Much), Much); }
+	int32 PSigned(int32 A, int32 B) { return ((A - B + 128) & 255) - 128; } const FColor& PCell(int32 X, int32 Z) { return Piles[(Z & (PileN - 1)) * PileN + (X & (PileN - 1))]; }
+	bool PNear(int32 X, int32 Z) { return Piles.Num() == PileN * PileN && FMath::Abs(X - Mid.X) < 60 && FMath::Abs(Z - Mid.Y) < 60; }
+	float PFree(double X, double Z, int32 Cx, int32 Cz)
+	{
+		const FColor& Own = PCell(Cx, Cz); const int32 Sort = Own.B >> 4; const float Has = (Own.B & 15) / 16.0f, Fx = (float)(X - Cx - 0.5), Fz = (float)(Z - Cz - 0.5); const auto Sq = [](float V) { return V * V; }; const float Wx[3] = { 0.5f * Sq(0.5f - Fx), 0.75f - Fx * Fx, 0.5f * Sq(0.5f + Fx) }, Wz[3] = { 0.5f * Sq(0.5f - Fz), 0.75f - Fz * Fz, 0.5f * Sq(0.5f + Fz) }; const FVector3f Mine = PSort(Sort, Own.R / 255.0f); float T = 0, Edge = 1, Drift = 0; FVector3f M = FVector3f::ZeroVector;
+		for (int32 b = -1; b < 2; ++b) for (int32 a = -1; a < 2; ++a)
+		{
+			const float W = Wx[a + 1] * Wz[b + 1]; if (!a && !b) { M += Mine * W; continue; } const FColor& C = PCell(Cx + a, Cz + b); const int32 S = C.B >> 4; const float Dz = PSigned(C.G, Own.G) + (C.B & 15) / 16.0f - Has, Near = 1 - FMath::Sqrt(Sq(FMath::Max(FMath::Abs(Fx - a) - 0.5f, 0.0f)) + Sq(FMath::Max(FMath::Abs(Fz - b) - 0.5f, 0.0f)));
+			if (S > 0 && S < 6 && FMath::Abs(Dz) <= 0.5f) { if (Dz > 0) T = FMath::Max(T, Dz * FMath::SmoothStep(0.05f, 1.0f, Near)); M += PSort(S, C.R / 255.0f) * W; continue; } M += Mine * W; if (Dz > 0.5f) Drift = FMath::Max(Drift, Sq(FMath::Clamp((Near - 0.30f) / 0.70f, 0.0f, 1.0f))); else Edge *= 1 - FMath::SmoothStep(0.55f, 0.98f, Near);
+		}
+		const double Px = FMath::Fmod(X, 4096.0), Pz = FMath::Fmod(Z, 4096.0); const float N1 = PNoise(Px * 0.55, Pz * 0.55) * 0.60f + PNoise(Px * 1.27 + 7, Pz * 1.27 + 7) * 0.30f + PNoise(Px * 3.3 + 3, Pz * 3.3 + 3) * 0.10f;
+		return T + Edge * (M.X * (FMath::SmoothStep(0.46f, 0.80f, N1) + 0.10f) + M.Y * (0.8f + 0.4f * PNoise(Px * 2.3 + 31, Pz * 2.3 + 31)) + M.Z * Drift * (0.45f + 0.9f * PNoise(Px * 1.7 + 19, Pz * 1.7 + 19)));
+	}
+}
+bool MCPiles::Ground(double X, double Z, double Near, FGround& Out)
+{
+	Out = FGround(); const int32 Cx = FMath::FloorToInt32(X), Cz = FMath::FloorToInt32(Z); if (!PNear(Cx, Cz)) return false; const FColor& V = PCell(Cx, Cz); const int32 Sort = V.B >> 4; if (Sort < 1 || Sort > 5) return false; const int32 Y = FMath::FloorToInt32(Near + 0.05), Level = Y + PSigned(V.G, Y & 255); if (FMath::Abs(Level - Near) > 30) return false;
+	const FVector2f Tr = MCTracks::At(X, Z, Level); const float Has = (V.B & 15) / 16.0f; Out.Free = PFree(X, Z, Cx, Cz); Out.Sort = Sort == 5 ? 0 : Sort; Out.High = Level + Has + Out.Free * (1 - (Sort == 4 ? 0.55f : 0.88f) * Tr.X) + Tr.Y * FMath::SmoothStep(0.0f, 0.03f, Out.Free); return true;
+}
+float MCPiles::Over(int32 X, int32 Top, int32 Z)
+{
+	if (!Grid.IsValid() || !Grid->GetVisibleFlag() || !PNear(X, Z)) return 0; const FColor& V = PCell(X, Z); const int32 Sort = V.B >> 4; if (Sort < 1 || Sort > 5 || V.G != (uint8)(Top & 255)) return 0; float Most = 0; for (int32 b = 0; b < 5; ++b) for (int32 a = 0; a < 5; ++a) { FGround G; if (Ground(X + 0.02 + a * 0.24, Z + 0.02 + b * 0.24, Top, G)) Most = FMath::Max(Most, (float)(G.High - Top) - (V.B & 15) / 16.0f); } return Most;
+}
+int32 MCPiles::LeavesOn(int32 X, int32 Z, float& Much, int32& Level)
+{
+	if (!PNear(X, Z)) return 0; const FColor &V = PCell(X, Z), &L = Leaves[(Z & (PileN - 1)) * PileN + (X & (PileN - 1))]; if (V.B >> 4 != 4 || !V.R || !L.B) return 0; Much = L.R / 255.0f; Level = PileEye + PSigned(V.G, PileEye & 255); return L.B;
+}
+void MCPiles::Plain(UProceduralMeshComponent* C)
+{
+	C->SetMobility(EComponentMobility::Movable); C->SetCollisionEnabled(ECollisionEnabled::NoCollision); C->bUseAsyncCooking = false; C->CastShadow = false; C->bAffectDynamicIndirectLighting = false; C->bAffectDistanceFieldLighting = false; C->bVisibleInRayTracing = false; C->bReceivesDecals = false; C->BoundsScale = 1000.0f; /* the card moves the corners: what the engine thinks of its place says nothing */ C->SetUsingAbsoluteLocation(true); C->RegisterComponent();
 }
 
 static float PileMs = 0.0f; float MCPiles::Cost() { return PileMs; }
 void MCPiles::Hide() { if (Grid.IsValid() && Grid->GetVisibleFlag()) Grid->SetVisibility(false); }
-void MCPiles::Prepare() { for (TObjectIterator<AMCLitLook> It; It; ++It) if (!It->IsTemplate() && IsValid(*It)) { It->Pile(); return; } }
+void MCPiles::Prepare() { for (TObjectIterator<AMCLitLook> It; It; ++It) if (!It->IsTemplate() && IsValid(*It)) { It->Pile(); It->Leaves(); return; } }
 
 void MCPiles::Frame(const FVector& Eye, bool bAnew, const UMCWorldManager& World, AMCLitLook* Look, FMCLitState& State)
 {
 	const double T0 = FPlatformTime::Seconds(); ON_SCOPE_EXIT { PileMs = FMath::Lerp(PileMs, (float)((FPlatformTime::Seconds() - T0) * 1000.0), 0.05f); }; static int32 Row = 0; static int32 Some[PileN] = {}; if (Leaves.Num() != PileN * PileN || bAnew) { Leaves.Reset(); Leaves.SetNumZeroed(PileN * PileN); Piles.Reset(); Piles.SetNumZeroed(PileN * PileN); MCUltra_LitterRows(Leaves.GetData(), 0, PileN); MCUltra_PileRows(Piles.GetData(), 0, PileN); FMemory::Memzero(Some); }
-	const FMCOption* Op = GMCOptions.Find(TEXT("ultraPiles")); const bool bOn = !Op || Op->Value > 0.0, bPiles = bOn && CVarPiles.GetValueOnGameThread() != 0; const int32 CX = FMath::FloorToInt32(Eye.X / 100.0), CZ = FMath::FloorToInt32(Eye.Y / 100.0), EyeY = FMath::FloorToInt32(Eye.Z / 100.0); Mid = FIntPoint(CX, CZ); const float Lying = FMath::RoundToFloat(MCUltra_SnowLies() * 32.0f) / 32.0f;
+	const FMCOption* Op = GMCOptions.Find(TEXT("ultraPiles")); const bool bOn = !Op || Op->Value > 0.0, bPiles = bOn && CVarPiles.GetValueOnGameThread() != 0; const int32 CX = FMath::FloorToInt32(Eye.X / 100.0), CZ = FMath::FloorToInt32(Eye.Y / 100.0), EyeY = FMath::FloorToInt32(Eye.Z / 100.0); Mid = FIntPoint(CX, CZ); PileEye = EyeY; const float Lying = FMath::RoundToFloat(MCUltra_SnowLies() * 32.0f) / 32.0f;
 	static double Was = 0.0; const float Dt = (float)FMath::Clamp(T0 - Was, 0.0, 0.1); Was = T0; const int32 First = Row, Rows = FMath::Min(FMath::Clamp(FMath::RoundToInt32(Dt * 240.0f), 1, 4), PileN - First); // all of it twice a second, however fast the pictures come
 	bool bLeaf = false, bPile = false;
 	for (int32 r = 0; r < Rows; ++r, ++Row)
@@ -104,8 +137,7 @@ void MCPiles::Frame(const FVector& Eye, bool bAnew, const UMCWorldManager& World
 	{ const FMCAtlasLayout& A = MCAtlas(); const TCHAR* Names[3] = { TEXT("block/snow"), TEXT("block/sand"), TEXT("block/red_sand") }; for (int32 i = 0; i < 3; ++i) { const int32 T = A.Find(Names[i]); State.PileTiles[i] = T >= 0 && A.Rects[T].W == 16 ? FVector4f(A.Rects[T].X, A.Rects[T].Y, 16, 16) : FVector4f(0, 0, 0, 0); } }
 	if (!Look) return; if (!Grid.IsValid() || GridOf != Look)
 	{
-		GridOf = Look; UProceduralMeshComponent* C = NewObject<UProceduralMeshComponent>(Look, TEXT("Piles")); C->SetMobility(EComponentMobility::Movable); C->SetCollisionEnabled(ECollisionEnabled::NoCollision); C->bUseAsyncCooking = false; C->CastShadow = false; C->bAffectDynamicIndirectLighting = false; C->bAffectDistanceFieldLighting = false; C->bVisibleInRayTracing = false; C->bReceivesDecals = false; C->BoundsScale = 1000.0f; // the card moves the corners: what the engine thinks of its place says nothing
-		C->SetUsingAbsoluteLocation(true); C->RegisterComponent(); Build(C); Grid = C;
+		GridOf = Look; UProceduralMeshComponent* C = NewObject<UProceduralMeshComponent>(Look, TEXT("Piles")); Plain(C); Build(C); Grid = C;
 	}
 	int32 All = 0; for (const int32 K : Some) All += K; if (Grid->GetMaterial(0) != Look->Pile()) Grid->SetMaterial(0, Look->Pile()); const bool bShow = bPiles && All > 0 && Look->Pile(); if (Grid->GetVisibleFlag() != bShow) Grid->SetVisibility(bShow);
 	const FVector At(FMath::GridSnap(Eye.X, 6400.0), FMath::GridSnap(Eye.Y, 6400.0), FMath::GridSnap(Eye.Z, 6400.0)); if (!Grid->GetComponentLocation().Equals(At, 1.0)) Grid->SetWorldLocation(At);

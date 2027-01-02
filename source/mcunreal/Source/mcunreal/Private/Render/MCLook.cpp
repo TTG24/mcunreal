@@ -4,6 +4,8 @@
 #include "TextureResource.h"
 #include "Render/MCLookLamps.h"
 #include "Render/MCPiles.h"
+#include "Render/MCLeaves.h"
+#include "Render/MCTracks.h"
 #include "Render/MCUltraFx.h"
 #include "Render/MCUpscale.h"
 #include "MCUnreal.h"
@@ -267,41 +269,6 @@ static void OpenMap(const FVector& Eye, bool bAnew, const UMCWorldManager& WM, b
 	Row &= N - 1; if (bChanged) MCUltra_OpenRows(Map.GetData(), First, 8);
 }
 
-// Tracks in snow and sand: whoever walks leaves the prints of the feet, left and right in turn. The material shows them only on snow and sand and only at the height they were made at. They fill up again: slowly by themselves, fast while it snows
-static void Tracks(const FVector& Eye, bool bAnew)
-{
-	constexpr int32 N = 1024; static TArray<uint16> Map; static int32 Row = 0, Left = 0; static double Fill = 0.0, Was = 0.0; struct FWalk { FVector At = FVector::ZeroVector; bool bLeft = false; double Seen = 0; }; static TMap<int32, FWalk> Walks; const double Now = FPlatformTime::Seconds(), Dt = FMath::Min(Now - Was, 0.1); Was = Now;
-	if (GMCOptions.Get(TEXT("ultraTracks")) <= 0.0) bAnew = Map.Num() > 0; if (bAnew) { if (Map.Num()) { Map.Reset(); Map.SetNumZeroed(N * N); MCUltra_TrackRows(Map.GetData(), 0, N); } Walks.Reset(); Left = 0; } if (GMCOptions.Get(TEXT("ultraTracks")) <= 0.0) { Map.Reset(); return; }
-	if (Map.Num() != N * N) Map.SetNumZeroed(N * N); int32 Lo = N, Hi = -1; const FVector Me(Eye.X / 100.0, Eye.Z / 100.0, Eye.Y / 100.0);
-	const auto Print = [&](const FVector& At, const FVector2D& Way, double Side, double Wide, double Long) // an oval, pixel by pixel
-	{
-		const FVector2D C(At.X - Way.Y * Side, At.Z + Way.X * Side); const int32 R = FMath::CeilToInt32(FMath::Max(Wide, Long) * 16.0) + 1, X0 = FMath::FloorToInt32(C.X * 16.0), Z0 = FMath::FloorToInt32(C.Y * 16.0); const uint16 High = (uint16)((FMath::FloorToInt32(At.Y + 0.05) & 255) << 8);
-		for (int32 z = Z0 - R; z <= Z0 + R; ++z) for (int32 x = X0 - R; x <= X0 + R; ++x)
-		{
-			const FVector2D D((x + 0.5) / 16.0 - C.X, (z + 0.5) / 16.0 - C.Y); const double A = (D.X * Way.X + D.Y * Way.Y) / Long, B = (D.X * -Way.Y + D.Y * Way.X) / Wide, E = A * A + B * B; if (E > 1.0) continue;
-			uint16& M = Map[(z & (N - 1)) * N + (x & (N - 1))]; const uint16 Deep = (uint16)(255.0 * (1.0 - FMath::SmoothStep(0.45, 1.05, E))); M = High | ((M & 0xff00) == High ? FMath::Max<uint16>(M & 0xff, Deep) : Deep); Lo = FMath::Min(Lo, z & (N - 1)); Hi = FMath::Max(Hi, z & (N - 1)); Left = N * 2;
-		}
-	};
-	const auto Walk = [&](int32 Id, const FVector& At, double Width, bool bGround) // a print every step
-	{
-		FWalk& K = Walks.FindOrAdd(Id); const bool bFirst = K.Seen == 0; K.Seen = Now; if (bFirst) { K.At = At; return; } const FVector2D Way(At.X - K.At.X, At.Z - K.At.Z); const double L = Way.Size(), Step = FMath::Clamp(Width * 0.95, 0.3, 1.1); if (L > 4.0) { K.At = At; return; } if (L < Step) return; K.At = At; if (!bGround) return; K.bLeft = !K.bLeft; Print(At, Way / L, (K.bLeft ? 1 : -1) * Width * 0.20, FMath::Clamp(Width * 0.21, 0.08, 0.35), FMath::Clamp(Width * 0.31, 0.10, 0.5));
-	};
-	if (!GMCPlayer.bFlying) Walk(-1, GMCPlayer.Pos, 0.6, GMCPlayer.bOnGround);
-	if (const UMCConnection* C = MCSound_Connection()) for (const auto& KV : C->EntityStore.Entities) { const FMCEntityRecord& E = KV.Value; if (!E.IsLiving()) continue; const FVector At = E.GetRenderPos(); if (FMath::Abs(At.X - Me.X) < 28 && FMath::Abs(At.Z - Me.Z) < 28 && FMath::Abs(At.Y - Me.Y) < 24) Walk(KV.Key, At, MCEntity_Box(E).X, E.bOnGround); }
-	{ // in a pile one does not set down prints, one wades: a furrow. And what was dropped must be seen: it lies in a hollow
-		static TMap<int32, FVector> Wade; const auto Go = [&](int32 Id, const FVector& At, double Width) { if (MCPiles::Lies(At) < 0.25f) return; FVector& K = Wade.FindOrAdd(Id, At); const FVector2D Way(At.X - K.X, At.Z - K.Z); const double L = Way.Size(); if (L > 4.0) { K = At; return; } if (L < 0.09) return; K = At; Print(At, Way / L, 0.0, FMath::Clamp(Width * 0.46, 0.12, 0.9), 0.30); };
-		if (GMCPlayer.bOnGround && !GMCPlayer.bFlying) Go(-1, GMCPlayer.Pos, 0.6); if (Wade.Num() > 128) Wade.Reset();
-		static double NextThing = 0.0; const bool bThings = Now > NextThing; if (bThings) NextThing = Now + 0.5; if (const UMCConnection* C = MCSound_Connection()) for (const auto& KV : C->EntityStore.Entities) { const FMCEntityRecord& E = KV.Value; if (!E.bOnGround) continue; const FVector At = E.GetRenderPos(); if (FMath::Abs(At.X - Me.X) > 24 || FMath::Abs(At.Z - Me.Z) > 24 || FMath::Abs(At.Y - Me.Y) > 16) continue; if (E.IsLiving()) Go(KV.Key, At, MCEntity_Box(E).X); else if (bThings && MCPiles::Lies(At) > 0.0f) { const double R = FMath::Clamp(MCEntity_Box(E).X * 1.1, 0.22, 0.9); Print(At, FVector2D(1, 0), 0.0, R, R); } }
-	}
-	if (Walks.Num() > 64) for (auto It = Walks.CreateIterator(); It; ++It) if (Now - It->Value.Seen > 5.0) It.RemoveCurrent();
-	if (Left > 0) // some rows a frame lose a little; Left: rows until everything is surely looked through once more
-	{
-		const FMCEnvironment& E = FMCEnvironment::Get(); Fill += Dt * (E.RainLevel(E.PartialTick) > 0.2f ? 14.0 : 2.2); static int32 Take = 0; if (Row == 0) { Take = (int32)Fill; Fill -= Take; } bool bAny = false;
-		if (Take > 0) { for (int32 i = Row * N; i < (Row + 16) * N; ++i) if (const uint16 D = Map[i] & 0xff) { Map[i] = D > Take ? Map[i] - (uint16)Take : 0; bAny = true; } if (bAny) { Left = N * 2; MCUltra_TrackRows(Map.GetData(), Row, 16); } else Left -= 16; }
-		Row = (Row + 16) & (N - 1);
-	}
-	if (Hi >= Lo) MCUltra_TrackRows(Map.GetData(), Lo, Hi - Lo + 1);
-}
 
 // Whoever walks on open ground in the rain throws up water with every step, and more of it when landing from a jump. Drops of the game's own kind (minecraft:splash)
 static void RainSteps(const FVector& Eye, const UMCWorldManager& WM, bool bRains)
@@ -327,7 +294,7 @@ static void RainSteps(const FVector& Eye, const UMCWorldManager& WM, bool bRains
 extern int32 GMCCameraFog;
 static void Rays(UWorld* W, const FVector& Eye)
 {
-	static bool bWas = false; static TWeakObjectPtr<UWorld> Of; const bool bOn = MCUltra_On(), bAnew = bOn && (!bWas || Of != W); bWas = bOn; Of = W; UMCWorldManager* WM = bOn ? W->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM) { MCPiles::Hide(); return; } NearMeshes(*WM, Eye, bAnew); Shines(*WM, Eye, bAnew); RainMap(Eye, bAnew); OpenMap(Eye, bAnew, *WM, FMCEnvironment::Get().RainLevel(FMCEnvironment::Get().PartialTick) > 0.2f); Tracks(Eye, bAnew); MCPiles::Frame(Eye, bAnew, *WM, GLook.Get(), GState); RainSteps(Eye, *WM, GState.bRainHere && GState.Rain > 0.2f);
+	static bool bWas = false; static TWeakObjectPtr<UWorld> Of; const bool bOn = MCUltra_On(), bAnew = bOn && (!bWas || Of != W); bWas = bOn; Of = W; UMCWorldManager* WM = bOn ? W->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM) { MCPiles::Hide(); MCLeaves::Hide(); return; } NearMeshes(*WM, Eye, bAnew); Shines(*WM, Eye, bAnew); RainMap(Eye, bAnew); OpenMap(Eye, bAnew, *WM, FMCEnvironment::Get().RainLevel(FMCEnvironment::Get().PartialTick) > 0.2f); MCPiles::Frame(Eye, bAnew, *WM, GLook.Get(), GState); MCTracks::Frame(Eye, bAnew); MCLeaves::Frame(Eye, bAnew, GLook.Get()); RainSteps(Eye, *WM, GState.bRainHere && GState.Rain > 0.2f);
 	static double Next = 0.0; if (const double Now = FPlatformTime::Seconds(); Now >= Next) { Next = Now + 5.0; const FMCUltraStats S = MCUltra_Stats(); UE_LOG(LogMCUnreal, Log, TEXT("ULTRA: %d columns for the rays, %d waiting, %lld quads, %d lamps, %.0f MB before they are made smaller, %d left out, render thread %.2f ms, worst %.2f (taking %.2f, building %.2f), piles %.2f ms"), S.Columns, S.Waiting, S.Quads, S.Lights, (S.BlasBytes + S.TlasBytes + S.OtherBytes) / 1048576.0, S.Dropped, S.FrameMs, S.WorstMs, S.WorstTake, S.WorstBuild, MCPiles::Cost()); float Rate = 0; if (const int32 Shown = MCUpscale_Shown(Rate)) UE_LOG(LogMCUnreal, Log, TEXT("FRAMES: %d pictures on the screen for each real one, %.0f a second"), Shown, Rate); }
 }
 
