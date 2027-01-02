@@ -3,6 +3,7 @@
 #include "Net/MCServerPacks.h"
 #include "TextureResource.h"
 #include "Render/MCLookLamps.h"
+#include "Render/MCPiles.h"
 #include "Render/MCUltraFx.h"
 #include "Render/MCUpscale.h"
 #include "MCUnreal.h"
@@ -39,7 +40,7 @@
 #include "MCTerrainGpu.h"
 #include "World/MCWorldManager.h"
 
-static std::atomic<int32> GStep{ 0 }; static int32 GVersion = 1; static TWeakObjectPtr<AMCLitLook> GLook;
+static FMCLitState GState; static std::atomic<int32> GStep{ 0 }; static int32 GVersion = 1; static TWeakObjectPtr<AMCLitLook> GLook;
 struct FTwins { TWeakObjectPtr<UTexture2D> Of; UMaterialInterface* Lit[2] = {}; }; static TMap<UMaterialInterface*, FTwins> GTwins; static TMap<UMaterialInterface*, UMaterialInterface*> GBack; // unlit -> lit, lit -> unlit; both are rooted
 bool MCLook_On() { return GStep > 0; }
 int32 MCLook_Version() { return GVersion; }
@@ -266,28 +267,6 @@ static void OpenMap(const FVector& Eye, bool bAnew, const UMCWorldManager& WM, b
 	Row &= N - 1; if (bChanged) MCUltra_OpenRows(Map.GetData(), First, 8);
 }
 
-// Leaves that have fallen: where a crown stands over open ground. Two rows a frame
-static void Litter(const FVector& Eye, bool bAnew, const UMCWorldManager& WM)
-{
-	constexpr int32 N = 128; static TArray<FColor> Map; static int32 Row = 0; const FMCOption* Op = GMCOptions.Find(TEXT("ultraPiles")); const bool bOn = !Op || Op->Value > 0.0; if (Map.Num() != N * N || bAnew) { Map.Reset(); Map.SetNumZeroed(N * N); } const int32 CX = FMath::FloorToInt32(Eye.X / 100.0), CZ = FMath::FloorToInt32(Eye.Y / 100.0); const int32 First = Row; bool bChanged = false;
-	const auto SortOf = [](uint32 State) -> uint8 { static TMap<uint32, uint8> Known; if (const uint8* K = Known.Find(State)) return *K; uint8 Out = 0; if (const FMCBlockState* B = GMCBlockRegistry.GetState(State)) if (B->Name.Contains(TEXT("leaves"))) { const FString& M = B->Name; Out = M.Contains(TEXT("cherry")) ? 2 : M.Contains(TEXT("pale")) ? 3 : M.Contains(TEXT("spruce")) ? 4 : M.Contains(TEXT("red_")) ? 5 : M.Contains(TEXT("orange_")) ? 6 : M.Contains(TEXT("yellow_")) ? 7 : M.Contains(TEXT("jungle")) || M.Contains(TEXT("mangrove")) || M.Contains(TEXT("azalea")) ? 8 : M.Contains(TEXT("birch")) ? 7 : 1; } return Known.Add(State, Out); };
-	for (int32 r = 0; r < 2; ++r, ++Row)
-	{
-		const int32 z0 = Row & (N - 1), Z = CZ - 64 + ((z0 - (CZ - 64)) & (N - 1));
-		for (int32 i = 0; i < N; ++i)
-		{
-			const int32 X = CX - 64 + ((i - (CX - 64)) & (N - 1)); FColor V(0, 0, 0, 0);
-			if (bOn) if (const int32 High = WM.GetMotionHeight(X, Z); High > -60) if (const uint8 S = SortOf(WM.GetStateId(X, High - 1, Z)))
-			{
-				int32 y = High - 2, Leaves = 1; for (; y > High - 34; --y) { const uint32 St = WM.GetStateId(X, y, Z); if (St == 0) continue; if (SortOf(St)) { ++Leaves; continue; } const FMCRenderState& R = FMCModelStore::Get().State(St); if (R.Fluid) { y = -999; break; } if (R.Flags & FMCRenderState::SolidRender) break; }
-				if (y > High - 34 && y > -60) V = FColor((uint8)FMath::Min(255, 120 + Leaves * 35), (uint8)((y + 1) & 255), S, 255);
-			}
-			FColor& M = Map[z0 * N + i]; if (M != V) { M = V; bChanged = true; }
-		}
-	}
-	Row &= N - 1; if (bChanged) MCUltra_LitterRows(Map.GetData(), First, 2);
-}
-
 // Tracks in snow and sand: whoever walks leaves the prints of the feet, left and right in turn. The material shows them only on snow and sand and only at the height they were made at. They fill up again: slowly by themselves, fast while it snows
 static void Tracks(const FVector& Eye, bool bAnew)
 {
@@ -309,6 +288,11 @@ static void Tracks(const FVector& Eye, bool bAnew)
 	};
 	if (!GMCPlayer.bFlying) Walk(-1, GMCPlayer.Pos, 0.6, GMCPlayer.bOnGround);
 	if (const UMCConnection* C = MCSound_Connection()) for (const auto& KV : C->EntityStore.Entities) { const FMCEntityRecord& E = KV.Value; if (!E.IsLiving()) continue; const FVector At = E.GetRenderPos(); if (FMath::Abs(At.X - Me.X) < 28 && FMath::Abs(At.Z - Me.Z) < 28 && FMath::Abs(At.Y - Me.Y) < 24) Walk(KV.Key, At, MCEntity_Box(E).X, E.bOnGround); }
+	{ // in a pile one does not set down prints, one wades: a furrow. And what was dropped must be seen: it lies in a hollow
+		static TMap<int32, FVector> Wade; const auto Go = [&](int32 Id, const FVector& At, double Width) { if (MCPiles::Lies(At) < 0.25f) return; FVector& K = Wade.FindOrAdd(Id, At); const FVector2D Way(At.X - K.X, At.Z - K.Z); const double L = Way.Size(); if (L > 4.0) { K = At; return; } if (L < 0.09) return; K = At; Print(At, Way / L, 0.0, FMath::Clamp(Width * 0.46, 0.12, 0.9), 0.30); };
+		if (GMCPlayer.bOnGround && !GMCPlayer.bFlying) Go(-1, GMCPlayer.Pos, 0.6); if (Wade.Num() > 128) Wade.Reset();
+		static double NextThing = 0.0; const bool bThings = Now > NextThing; if (bThings) NextThing = Now + 0.5; if (const UMCConnection* C = MCSound_Connection()) for (const auto& KV : C->EntityStore.Entities) { const FMCEntityRecord& E = KV.Value; if (!E.bOnGround) continue; const FVector At = E.GetRenderPos(); if (FMath::Abs(At.X - Me.X) > 24 || FMath::Abs(At.Z - Me.Z) > 24 || FMath::Abs(At.Y - Me.Y) > 16) continue; if (E.IsLiving()) Go(KV.Key, At, MCEntity_Box(E).X); else if (bThings && MCPiles::Lies(At) > 0.0f) { const double R = FMath::Clamp(MCEntity_Box(E).X * 1.1, 0.22, 0.9); Print(At, FVector2D(1, 0), 0.0, R, R); } }
+	}
 	if (Walks.Num() > 64) for (auto It = Walks.CreateIterator(); It; ++It) if (Now - It->Value.Seen > 5.0) It.RemoveCurrent();
 	if (Left > 0) // some rows a frame lose a little; Left: rows until everything is surely looked through once more
 	{
@@ -322,15 +306,16 @@ static void Tracks(const FVector& Eye, bool bAnew)
 // Whoever walks on open ground in the rain throws up water with every step, and more of it when landing from a jump. Drops of the game's own kind (minecraft:splash)
 static void RainSteps(const FVector& Eye, const UMCWorldManager& WM, bool bRains)
 {
-	struct FStep { FVector At = FVector::ZeroVector; double Seen = 0, High = -1e9; bool bLeft = false, bGround = true; }; static TMap<int32, FStep> All; if (!bRains || GMCOptions.Get(TEXT("ultraSteps")) <= 0.0) { if (All.Num()) All.Reset(); return; }
-	const double Now = FPlatformTime::Seconds(); const FVector Me(Eye.X / 100.0, Eye.Z / 100.0, Eye.Y / 100.0); const int32 Less = (int32)GMCOptions.Get(TEXT("particles")); if (Less >= 2) return;
-	const auto Splash = [&](const FVector& At, int32 N, double Out, double Ring) { for (int32 i = 0; i < (Less ? N / 2 : N); ++i) { const double A = FMath::FRand() * UE_DOUBLE_TWO_PI, R = Ring * (0.6 + 0.4 * FMath::FRand()), S = Out * (0.5 + 0.7 * FMath::FRand()); MCParticles::Add(TEXT("splash"), At + FVector(FMath::Cos(A) * R, 0.06, FMath::Sin(A) * R), FVector(FMath::Cos(A) * S, 0.0, FMath::Sin(A) * S)); } };
+	struct FStep { FVector At = FVector::ZeroVector; double Seen = 0, High = -1e9; bool bLeft = false, bGround = true; }; static TMap<int32, FStep> All; const bool bWet = bRains || (GState.bRainHere && MCUltra_Lying() > 0.25f); if (!bWet || GMCOptions.Get(TEXT("ultraSteps")) <= 0.0) { if (All.Num()) All.Reset(); return; }
+	const double Now = FPlatformTime::Seconds(); const FVector Me(Eye.X / 100.0, Eye.Z / 100.0, Eye.Y / 100.0); const int32 Less = (int32)GMCOptions.Get(TEXT("particles")); GState.Steps.RemoveAll([Now](const FMCLitState::FStep& P) { return Now - P.Born > 2.4; }); const auto Ring = [&](const FVector& At, float Much) { if (GState.Steps.Num() >= 12) GState.Steps.RemoveAt(0); GState.Steps.Add({ FVector(At.X, At.Z, At.Y), Now, Much }); };
+	const auto Splash = [&](const FVector& At, int32 N, double Out, double Round) { if (Less >= 2) return; for (int32 i = 0; i < (Less || !bRains ? N / 2 : N); ++i) { const double A = FMath::FRand() * UE_DOUBLE_TWO_PI, R = Round * (0.6 + 0.4 * FMath::FRand()), S = Out * (0.5 + 0.7 * FMath::FRand()); MCParticles::Add(TEXT("splash"), At + FVector(FMath::Cos(A) * R, 0.06, FMath::Sin(A) * R), FVector(FMath::Cos(A) * S, 0.0, FMath::Sin(A) * S)); } };
 	const auto Go = [&](int32 Id, const FVector& At, double Width, bool bGround)
 	{
 		FStep& K = All.FindOrAdd(Id); if (K.Seen == 0) { K.At = At; K.bGround = bGround; } K.Seen = Now; K.High = bGround ? K.High : FMath::Max(K.High, At.Y); const bool bLands = bGround && !K.bGround; K.bGround = bGround; const FVector2D Way(At.X - K.At.X, At.Z - K.At.Z); const double L = Way.Size(); if (L > 4.0) { K.At = At; return; }
 		const double Fell = bLands ? K.High - At.Y : 0.0; if (bGround) K.High = -1e9; const bool bStep = bGround && L >= FMath::Clamp(Width * 1.15, 0.35, 1.4); if (!bStep && Fell < 0.3) return;
 		const int32 X = FMath::FloorToInt32(At.X), Y = FMath::FloorToInt32(At.Y + 0.05), Z = FMath::FloorToInt32(At.Z); if (bStep) { K.At = At; K.bLeft = !K.bLeft; } if (WM.GetMotionHeight(X, Z) > Y + 1) return; // a roof, a tree
 		if (const FMCBlockState* B = GMCBlockRegistry.GetState(WM.GetStateId(X, Y, Z)); B && (B->Name.EndsWith(TEXT("water")) || B->Name.EndsWith(TEXT("lava")) || B->Name.EndsWith(TEXT("snow")))) return; // in water the game splashes itself
+		Ring(At, Fell >= 0.3 ? 1.0f : (float)FMath::Clamp(0.30 + Width * 0.3, 0.3, 0.9));
 		if (Fell >= 0.3) Splash(At, FMath::Clamp((int32)(10 + Fell * 8.0), 10, 40), 0.10 + 0.02 * FMath::Min(Fell, 5.0), Width * 0.55);
 		else { const FVector2D D = Way / FMath::Max(L, 1e-6); const double S = (K.bLeft ? 1 : -1) * Width * 0.2; Splash(At + FVector(-D.Y * S, 0, D.X * S), 9, 0.060 + 0.03 * FMath::Min(Width, 2.0), 0.08 + Width * 0.12); }
 	};
@@ -339,11 +324,11 @@ static void RainSteps(const FVector& Eye, const UMCWorldManager& WM, bool bRains
 	if (All.Num() > 64) for (auto It = All.CreateIterator(); It; ++It) if (Now - It->Value.Seen > 5.0) It.RemoveCurrent();
 }
 
-extern int32 GMCCameraFog; static FMCLitState GState;
+extern int32 GMCCameraFog;
 static void Rays(UWorld* W, const FVector& Eye)
 {
-	static bool bWas = false; static TWeakObjectPtr<UWorld> Of; const bool bOn = MCUltra_On(), bAnew = bOn && (!bWas || Of != W); bWas = bOn; Of = W; UMCWorldManager* WM = bOn ? W->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM) return; NearMeshes(*WM, Eye, bAnew); Shines(*WM, Eye, bAnew); RainMap(Eye, bAnew); OpenMap(Eye, bAnew, *WM, FMCEnvironment::Get().RainLevel(FMCEnvironment::Get().PartialTick) > 0.2f); Tracks(Eye, bAnew); Litter(Eye, bAnew, *WM); RainSteps(Eye, *WM, GState.bRainHere && GState.Rain > 0.2f);
-	static double Next = 0.0; if (const double Now = FPlatformTime::Seconds(); Now >= Next) { Next = Now + 5.0; const FMCUltraStats S = MCUltra_Stats(); UE_LOG(LogMCUnreal, Log, TEXT("ULTRA: %d columns for the rays, %d waiting, %lld quads, %d lamps, %.0f MB before they are made smaller, %d left out, render thread %.2f ms, worst %.2f (taking %.2f, building %.2f)"), S.Columns, S.Waiting, S.Quads, S.Lights, (S.BlasBytes + S.TlasBytes + S.OtherBytes) / 1048576.0, S.Dropped, S.FrameMs, S.WorstMs, S.WorstTake, S.WorstBuild); float Rate = 0; if (const int32 Shown = MCUpscale_Shown(Rate)) UE_LOG(LogMCUnreal, Log, TEXT("FRAMES: %d pictures on the screen for each real one, %.0f a second"), Shown, Rate); }
+	static bool bWas = false; static TWeakObjectPtr<UWorld> Of; const bool bOn = MCUltra_On(), bAnew = bOn && (!bWas || Of != W); bWas = bOn; Of = W; UMCWorldManager* WM = bOn ? W->GetSubsystem<UMCWorldManager>() : nullptr; if (!WM) { MCPiles::Hide(); return; } NearMeshes(*WM, Eye, bAnew); Shines(*WM, Eye, bAnew); RainMap(Eye, bAnew); OpenMap(Eye, bAnew, *WM, FMCEnvironment::Get().RainLevel(FMCEnvironment::Get().PartialTick) > 0.2f); Tracks(Eye, bAnew); MCPiles::Frame(Eye, bAnew, *WM, GLook.Get(), GState); RainSteps(Eye, *WM, GState.bRainHere && GState.Rain > 0.2f);
+	static double Next = 0.0; if (const double Now = FPlatformTime::Seconds(); Now >= Next) { Next = Now + 5.0; const FMCUltraStats S = MCUltra_Stats(); UE_LOG(LogMCUnreal, Log, TEXT("ULTRA: %d columns for the rays, %d waiting, %lld quads, %d lamps, %.0f MB before they are made smaller, %d left out, render thread %.2f ms, worst %.2f (taking %.2f, building %.2f), piles %.2f ms"), S.Columns, S.Waiting, S.Quads, S.Lights, (S.BlasBytes + S.TlasBytes + S.OtherBytes) / 1048576.0, S.Dropped, S.FrameMs, S.WorstMs, S.WorstTake, S.WorstBuild, MCPiles::Cost()); float Rate = 0; if (const int32 Shown = MCUpscale_Shown(Rate)) UE_LOG(LogMCUnreal, Log, TEXT("FRAMES: %d pictures on the screen for each real one, %.0f a second"), Shown, Rate); }
 }
 
 void MCLook_Tick(UWorld* W, const FVector& Eye, bool bSnow, float DeltaTicks)

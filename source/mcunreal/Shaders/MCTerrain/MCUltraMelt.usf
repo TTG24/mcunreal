@@ -9,6 +9,7 @@
 Texture2D<float4> Picture; // the picture with fog and clouds, before the upscaler
 Texture2D<float4> Past;  // colour times trust, trust: 1 just seen
 Texture2D<float4> Gain;  // one pixel a row
+Texture2D<float4> Wide;  // WideCS
 SamplerState PastS;
 RWTexture2D<float4> Out;
 float4 GRect; // of the picture: left, top, width, height
@@ -53,9 +54,26 @@ void SkyCS(uint2 P : SV_DispatchThreadID)
 	if (N > 0) { Sum /= N; Out[P] = float4(Was.a > 0.02 ? lerp(Was.rgb / Was.a, Sum, max(lerp(1.0, 0.20, saturate(Was.a)), smoothstep(0.2, 0.9, abs(log2((Luminance(Sum) + 1e-4) / (Luminance(Was.rgb / Was.a) + 1e-4)))))) : Sum, 1); return; } // what was not seen for a while counts little
 	if (PastOk < 0.5) { Out[P] = 0; return; } // hidden or beside the picture
 	const float4 Up = P.y + 1 < (uint)MapSize.y ? Past.Load(int3(P + uint2(0, 1), 0)) : 0, L = Past.Load(int3((P.x + (uint)MapSize.x - 1) % (uint)MapSize.x, P.y, 0)), R = Past.Load(int3((P.x + 1) % (uint)MapSize.x, P.y, 0)); float4 To = Up * 6.0 + L + R; To.rgb *= Step;
-	const float Trust = max(Was.a * 0.975, To.a * 0.125 * 0.96); if (Trust < 0.004) { Out[P] = 0; return; } const float3 Mine = Was.a > 0.004 ? Was.rgb / Was.a : 0, Near = To.a > 0.004 ? To.rgb / To.a : Mine; Out[P] = float4((Was.a > 0.004 ? lerp(Mine, Near, 0.45 * saturate(To.a * 0.25)) : Near) * Trust, Trust);
+	const float Trust = max(max(Was.a * 0.975, min(Was.a, 0.03)), To.a * 0.125 * 0.96); /* a little is kept for good: who looked down for some seconds saw the memory go out along a line, a pane of light beside the dark */ if (Trust < 0.004) { Out[P] = 0; return; } const float3 Mine = Was.a > 0.004 ? Was.rgb / Was.a : 0, Near = To.a > 0.004 ? To.rgb / To.a : Mine; Out[P] = float4((Was.a > 0.004 ? lerp(Mine, Near, 0.45 * saturate(To.a * 0.25)) : Near) * Trust, Trust);
 }
 
+// The colour of the horizon all around as one smooth curve: a mean and one wave over the whole circle, laid through what is remembered, what was just seen counting most. Haze well below the horizon takes it. The map itself has edges there: what is in the
+// picture is fresh, what lies beside it is from another hour or height (a pane with upright edges stood over the land), and a narrow red curtain of northern lights became a fan of stripes when it was blurred. Out: three texels, mean, cosine, sine
+[numthreads(1, 1, 1)]
+void WideCS(uint2 Id : SV_DispatchThreadID)
+{
+	float3 Bc = 0, Bs = 0, B1 = 0; float S1 = 0, Sc = 0, Ss = 0, Scc = 0, Sss = 0, Scs = 0; const float3 Most = Ref.rgb * 5.0 + dot(Ref.rgb, 1.0) * 0.7 + 1e-4;
+	[loop] for (int x = 0; x < (int)MapSize.x; x += 2) for (int k = 0; k < 3; ++k) { const float4 C = Past.Load(int3(x + (k & 1), k * 3 + 1, 0)); if (C.a < 0.004) continue; const float An = (x + (k & 1) + 0.5) / MapSize.x * 6.2831853, Co = cos(An), Si = sin(An); const float3 V = min(C.rgb / C.a, Most) * C.a; B1 += V; Bc += V * Co; Bs += V * Si; S1 += C.a; Sc += C.a * Co; Ss += C.a * Si; Scc += C.a * Co * Co; Sss += C.a * Si * Si; Scs += C.a * Co * Si; }
+	const float L0 = 0.5, L1 = 0.30 * S1 + 1.0; B1 += Ref.rgb * L0; S1 += L0; Scc += L1; Sss += L1; // a small share of the sky seen says little about the rest: then it stays near one colour
+	const float Det = S1 * (Scc * Sss - Scs * Scs) - Sc * (Sc * Sss - Scs * Ss) + Ss * (Sc * Scs - Scc * Ss); float3 M = B1 / S1, Co1 = 0, Si1 = 0; if (Det > 1e-6) { M = (B1 * (Scc * Sss - Scs * Scs) - Bc * (Sc * Sss - Scs * Ss) + Bs * (Sc * Scs - Scc * Ss)) / Det; Co1 = (-B1 * (Sc * Sss - Ss * Scs) + Bc * (S1 * Sss - Ss * Ss) - Bs * (S1 * Scs - Sc * Ss)) / Det; Si1 = (B1 * (Sc * Scs - Ss * Scc) - Bc * (S1 * Scs - Ss * Sc) + Bs * (S1 * Scc - Sc * Sc)) / Det; }
+	const float3 New = Id.x == 0 ? M : Id.x == 1 ? Co1 : Si1; const float4 Was = PastOk > 0.5 ? Wide.Load(int3(Id.x, 0, 0)) : 0; const float3 Old = Was.rgb * RefStep() * Gain.Load(int3(0, 1, 0)).rgb; Out[Id] = float4(Was.a > 0.5 ? lerp(Old, New, 0.10) : New, 1); // it follows within half a second
+}
+// The sky as one remembers it behind a place of land. Under the horizon the curve; right at it the map, where the picture shows the sky over this very place, so that no line stands between the two
+float4 Around(float An, float Y0, float Low)
+{
+	const float4 One = Past.SampleLevel(PastS, float2(An, Y0), 0); float Seen1 = 0; [loop] for (int i = -4; i <= 4; ++i) Seen1 += Past.SampleLevel(PastS, float2(An + i * 3.0 / MapSize.x, 1.5 / MapSize.y), 0).a / 9.0; Low = max(Low, 1.0 - smoothstep(0.45, 0.95, Seen1)); if (Low <= 0.0) return One;
+	const float3 M = Wide.Load(int3(0, 0, 0)).rgb; const float3 C = max(M + Wide.Load(int3(1, 0, 0)).rgb * cos(An * 6.2831853) + Wide.Load(int3(2, 0, 0)).rgb * sin(An * 6.2831853), M * 0.25); return float4(One.a < 0.004 ? C : lerp(One.rgb / One.a, C, Low), 1.0);
+}
 void MeltPS(float4 Pos : SV_POSITION, out float4 Color : SV_Target0)
 {
 	const uint2 P = uint2(Pos.xy); Color = 0; float Depth; const bool bSky = SkyAt(P, Depth); if (bSky) Depth = 1e6; const float2 U = (Pos.xy - GRect.xy) / GRect.zw, S = (U - 0.5) * float2(2, -2); const float3 Rel = mul(float4(S * Depth, Depth, 1), View.ScreenToTranslatedWorld).xyz - View.TranslatedWorldCameraOrigin; const float Far = length(Rel) * 0.01; if (Far < 6.0) discard; const float3 D = Rel / (Far * 100.0);
@@ -65,6 +83,6 @@ void MeltPS(float4 Pos : SV_POSITION, out float4 Color : SV_Target0)
 		const float Storm = 1.0 - exp(-pow(Far * Air.z, 1.35)), Gone = smoothstep(Edge.x, Edge.y, Far); K = (1.0 - (1.0 - Storm) * (1.0 - Gone)) * Open;
 	}
 	const float Veil = Air.z > 1e-5 ? 1.0 - exp(-pow(min(Air.y / max(D.z, 1e-3), 900.0) * Air.z, 1.35)) : 0.0; if (K < 0.004 && (!bSky || Veil < 0.002)) discard; // how much of the storm stands before the sky in this direction
-	const float An = atan2(D.y, D.x) / 6.2831853; const float2 At = float2(An - floor(An), clamp(Row(asin(clamp(D.z, -1, 1))), 0.5 / MapSize.y, 1.0 - 0.5 / MapSize.y)); const float4 Sky = Past.SampleLevel(PastS, At, 0); const float3 Behind = Sky.a > 0.004 ? Sky.rgb / Sky.a : Ref.rgb, Haze = Mist.rgb + MistSun.rgb * (0.05 + 0.16 * pow(saturate(dot(D, ToSun.xyz)), 6.0));
+	const float An = atan2(D.y, D.x) / 6.2831853; const float2 At = float2(An - floor(An), clamp(Row(asin(clamp(D.z, -1, 1))), 0.5 / MapSize.y, 1.0 - 0.5 / MapSize.y)); const float4 Sky = Around(At.x, At.y, smoothstep(-0.01, -0.16, D.z)); const float3 Behind = Sky.a > 0.004 ? Sky.rgb / Sky.a : Ref.rgb, Haze = Mist.rgb + MistSun.rgb * (0.05 + 0.16 * pow(saturate(dot(D, ToSun.xyz)), 6.0));
 	const float Grain = (InterleavedGradientNoise(Pos.xy, View.StateFrameIndexMod8) - 0.5) * 0.004; if (bSky) { const float A = saturate(1.0 - (1.0 - K) * (1.0 - Veil)); Color = float4((Behind * K * (1.0 - Veil) + Haze * Veil) * (1.0 + Grain) * View.PreExposure, A); } else Color = float4(lerp(Behind, Haze, Veil) * (1.0 + Grain) * View.PreExposure * K, K);
 }

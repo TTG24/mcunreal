@@ -35,12 +35,12 @@ float3 MCThroughAir(Texture2D Env, float3 C, float3 D, float Shown) { const floa
 
 float4 MCPixel(Texture2D T, float2 UV) { uint W, H; T.GetDimensions(W, H); const float2 Size = float2(W, H); return T.Load(int3(min(int2(UV * Size), int2(Size) - 1), 0)); }
 
-#if PIXELSHADER
 // Sharp pixels that do not flicker: the place stays in the middle of a texel until the edge to the next one is less than a pixel of the screen away, and goes over in just that one
 float4 MCAtlasSample(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 Dx, float2 Dy)
 {
 	const float2 At = UV * Size, Edge = round(At), Wide = max(sqrt(Dx * Dx + Dy * Dy) * Size, 1e-6); return T.SampleGrad(S, (Edge + clamp((At - Edge) / Wide, -0.5, 0.5)) / Size, Dx, Dy);
 }
+#if PIXELSHADER
 // A plant or a rail exactly from its edge: one pixel covers the whole picture, the small sizes say "half full", and a thin line stood there, above and below the plant too. Then the one texel under the pixel decides (wish of the user, 2026-12-28)
 float MCEdgeOn(Texture2D T, SamplerState S, float2 UV, float2 Size, float2 Dx, float2 Dy, float A)
 {

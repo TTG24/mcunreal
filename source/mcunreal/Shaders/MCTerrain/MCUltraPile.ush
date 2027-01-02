@@ -1,0 +1,64 @@
+// MCUltraPile.ush: what gathers on the ground round the camera in ULTRA: snow, sand and fallen leaves as a real surface over the blocks (Render/MCPiles.cpp has the grid and the map). Only to be seen: the server knows nothing of it,
+// feet stand on the block and sink into the pile, and where somebody walked it stays pressed down (the map of tracks).
+#pragma once
+#include "/MCTerrain/MCUltra.ush"
+
+// A cell of the map, one block: R how much lies there, G the first free block over the ground & 255, B sixteenths of a block that lie there already (snow layers), sort * 16; A light: lamps * 16, sky.
+// Sorts: 0 nothing known, 1 snow, 2 sand, 3 red sand, 4 leaves, 5 bare ground (what lies beside it runs out on it), 6 a wall, a slab: nothing lies there, 7 water: G the floor below it
+struct FMCPile { float Much; int Level; float Has; int Sort; float2 Light; };
+FMCPile MCPileCell(Texture2D Map, int2 C) { const int4 M = int4(Map.Load(int3(C & 127, 0)) * 255.0 + 0.5); FMCPile P; P.Much = M.r / 255.0; P.Level = M.g; P.Has = (M.b & 15) / 16.0; P.Sort = M.b >> 4; P.Light = float2(M.a >> 4, M.a & 15) / 15.0; return P; }
+int MCSigned(int A, int B) { return ((A - B + 128) & 255) - 128; }
+
+// Height over the floor of the cell Cell at the place P (blocks as MCBlocks counts them); what lies there already is part of it. Press: how deep it is trodden down
+float MCPileHigh(Texture2D Map, Texture2D Tracks, float2 P, int2 Cell, FMCPile Own, out float Press)
+{
+	Press = 0; const float2 F = P - Cell - 0.5; const float3 Wx = float3(0.5 * Pow2(0.5 - F.x), 0.75 - F.x * F.x, 0.5 * Pow2(0.5 + F.x)), Wy = float3(0.5 * Pow2(0.5 - F.y), 0.75 - F.y * F.y, 0.5 * Pow2(0.5 + F.y)); float T = 0, M = 0, Edge = 1.0, Drift = 0;
+	[loop] for (int i = 0; i < 9; ++i)
+	{
+		const int2 O = int2(i % 3, i / 3) - 1; const float W = Wx[O.x + 1] * Wy[O.y + 1]; if (i == 4) { M += Own.Much * W; continue; } const FMCPile C = MCPileCell(Map, Cell + O); const float Dz = MCSigned(C.Level, Own.Level) + C.Has - Own.Has;
+		const float Near = 1.0 - length(max(abs(F - O) - 0.5, 0.0)); // 1 at that block, 0 a block away from it, also round its corners: then the piles of two blocks meet without a crack
+		if (C.Sort > 0 && C.Sort < 6 && abs(Dz) <= 0.5) { if (Dz > 0.0) T = max(T, Dz * smoothstep(0.05, 1.0, Near)); M += C.Much * W; continue; } // the same ground goes on, a layer higher or lower: a slope goes up to the edge of the higher one
+		M += Own.Much * W;
+		if (Dz > 0.5) Drift = max(Drift, Pow2(saturate((Near - 0.30) / 0.70))); else Edge *= 1.0 - smoothstep(0.55, 0.98, Near); // up to a wall it drifts, before an edge it ends
+	}
+	const float N1 = MCNoise(P * 0.55) * 0.60 + MCNoise(P * 1.27 + 7.0) * 0.30 + MCNoise(P * 3.3 + 3.0) * 0.10, Mound = smoothstep(0.46, 0.80, N1); const float Amp = Own.Sort == 2 || Own.Sort == 3 ? 0.13 : Own.Sort == 4 ? 0.12 : 0.24;
+	float H = T + Edge * M * (Amp * (Mound + 0.10) + (Own.Sort == 4 ? 0.14 : 0.27) * Drift * (0.45 + 0.9 * MCNoise(P * 1.7 + 19.0)));
+	Press = MCTrackSoft(Tracks, P, Own.Level); [branch] if (H > 0.02) { const float R = 0.16; const float Round = (MCTrackAt(Tracks, P + float2(R, 0), Own.Level) + MCTrackAt(Tracks, P - float2(R, 0), Own.Level) + MCTrackAt(Tracks, P + float2(0, R), Own.Level) + MCTrackAt(Tracks, P - float2(0, R), Own.Level)) * 0.25; H += min(H, 0.10) * 0.45 * saturate(Round * 1.6 - Press * 2.0); } // what a foot pushes aside stands round its print
+	return Own.Has + (H > 0.0 ? H * (1.0 - 0.93 * smoothstep(0.0, 0.75, Press)) : H);
+}
+float MCPileFar(float2 D) { const float2 A = abs(D); return saturate((34.0 - max(A.x, A.y)) / 7.0); } // it runs out at the end of the grid
+
+// Where the corner of the grid belongs. CellOff: the cell counted from the camera's, At: place in it 0..1, Rel0: where the corner is now, from the camera
+float3 MCPilePlace(Texture2D Map, Texture2D Tracks, float2 CellOff, float2 At, float3 Rel0)
+{
+	const float3 Eb = MCBlocks(0); const int2 Cell = int2(floor(Eb.xy) + round(CellOff)); const FMCPile Own = MCPileCell(Map, Cell); const int Ez = (int)floor(Eb.z); float3 To = float3(0, 0, -900000.0);
+	const bool bBehind = dot(float3(Cell + 0.5 - Eb.xy, MCSigned(Own.Level, Ez & 255) + Ez - Eb.z), ResolvedView.ViewForward) < -1.2; // nothing behind the camera
+	[branch] if (!bBehind && Own.Sort > 0 && Own.Sort < 6) { float Press; const float2 P = Cell + At; float H = MCPileHigh(Map, Tracks, P, Cell, Own, Press); H = lerp(Own.Has - 0.06, H, smoothstep(0.0, 0.008, H - Own.Has)); /* where nothing lies it stays below: exactly on the ground both had the same depth, and white specks shone through */ To = float3(P - Eb.xy, Ez + MCSigned(Own.Level, Ez & 255) + lerp(Own.Has - 0.05, H, MCPileFar(P - Eb.xy)) - Eb.z) * 100.0; }
+	return To - Rel0;
+}
+
+#if PIXELSHADER
+float MCPilePixel(float2 Px, int Sort) { if (Sort != 4) return MCHash(Px + 0.7) * 0.6; const float A = MCLeafAt(int2(Px), 0.72, 1).a; return A > 0.5 ? 0.75 + 0.25 * MCHash(Px + 2.2) : MCLeafAt(int2(Px) + 37, 0.85, 1).a > 0.5 ? 0.40 + 0.2 * MCHash(Px + 2.2) : 0.0; } // how high a pixel stands
+// Tile: places of the textures of snow, sand and red sand in the atlas (first column and row in pixels, w > 0: known)
+FMCLitOut MCPileSurface(float3 Rel, Texture2D Map, Texture2D Tracks, Texture2D LeafMap, Texture2D Atlas, Texture2D More, int MoreAt, float4 W1, float4 U0, float4 U1, float4 U4, float3 Hue)
+{
+	FMCLitOut O; const float3 B = MCBlocks(Rel); const int2 Cell = int2(floor(B.xy)); const FMCPile Own = MCPileCell(Map, Cell); float P0, P1, P2; const float E = 1.0 / 20.0; const float H = MCPileHigh(Map, Tracks, B.xy, Cell, Own, P0); const float Over = H - Own.Has, Dist = length(Rel);
+	const float2 Px = floor(B.xy * 16.0); O.Mask = Own.Sort > 0 && Own.Sort < 6 && Over * MCPileFar(Rel.xy * 0.01) > 0.006 + 0.030 * MCHash(Px + 0.5) ? 1.0 : 0.0; if (O.Mask < 0.5) clip(-1); // it ends ragged, pixel by pixel
+	const float2 Slope = float2(MCPileHigh(Map, Tracks, B.xy + float2(E, 0), Cell, Own, P1), MCPileHigh(Map, Tracks, B.xy + float2(0, E), Cell, Own, P2)) - H; float3 N = normalize(float3(-Slope / E, 1.0));
+	int Sort = Own.Sort; int2 From = Cell; { const int2 Cw = int2(floor(B.xy + (float2(MCNoise(Px * 0.23), MCNoise(Px * 0.23 + 9.0)) - 0.5) * 0.9 + (float2(MCHash(Px), MCHash(Px + 5.0)) - 0.5) * 0.35)); if (any(Cw != Cell)) { const FMCPile C = MCPileCell(Map, Cw); if (C.Sort > 0 && C.Sort < 5 && abs(MCSigned(C.Level, Own.Level) + C.Has - Own.Has) <= 0.5) { Sort = C.Sort; From = Cw; } } } // snow and leaves run into each other, no line along the blocks
+	if (Sort == 5) // on bare ground: of what the nearest neighbour has
+	{
+		float Best = 9.0; for (int i = 0; i < 9; ++i) { const int2 D = int2(i % 3, i / 3) - 1; const FMCPile C = MCPileCell(Map, Cell + D); const float2 V = max(abs(B.xy - Cell - 0.5 - D) - 0.5, 0.0); const float Nr = dot(V, V); if (C.Sort < 5 && C.Sort > 0 && C.Much > 0.0 && Nr < Best && abs(MCSigned(C.Level, Own.Level) + C.Has - Own.Has) <= 0.5) { Best = Nr; Sort = C.Sort; From = Cell + D; } } if (Sort == 5) { Sort = 1; O.Mask = 0.0; }
+	}
+	float3 C0; float G0 = 0.5; const float2 T = B.xy * 16.0; const float Foot = Dist * 0.16 / 900.0 / max(-Rel.z / max(Dist, 1.0), 0.15);
+	[branch] if (Sort == 4) { const int Lt = (int)(LeafMap.Load(int3(From & 127, 0)).b * 255.0 + 0.5); const float4 Lf = MCLeafAt(int2(Px), 0.72, Lt), Lg = MCLeafAt(int2(Px) + 37, 0.85, Lt); C0 = Lf.a > 0.5 ? Lf.rgb : Lg.a > 0.5 ? Lg.rgb * 0.55 : MCLeafTone(Lt, 0.2) * 0.22; const float Up = Lf.a > 0.5 ? 1.0 : 0.3; N = normalize(N + float3(MCHash(floor(Px / 2.0) + 3.0) - 0.5, MCHash(floor(Px / 2.0) + 7.0) - 0.5, 0) * 0.55 * Up); O.Rough = 0.8; O.Spec = 0.3; }
+	else { const float4 Tile = More.Load(int3(MoreAt + 24 + Sort - 1, 0, 0)); uint W, Hh; Atlas.GetDimensions(W, Hh); const int2 Q = int2(Px) & 15; C0 = Tile.w > 0.0 ? pow(Atlas.Load(int3(Tile.x + Q.x, Hh - 1 - (Tile.y + Q.y), 0)).rgb, 2.2) : Sort == 1 ? float3(0.76, 0.82, 0.90) : float3(0.71, 0.62, 0.37); O.Rough = Sort == 1 ? 0.75 : 0.95; O.Spec = Sort == 1 ? 0.35 : 0.15; }
+	const float Fd = U4.w * saturate(1.6 - Foot * 10.0); [branch] if (Fd > 0.0) // up close: crystals, grains, the veins of every leaf, and the edges of the pixels
+	{
+		const float4 Fi = MCFine(B, float3(0, 0, 1), Sort == 4 ? 5 : 0, Fd); C0 *= 1.0 + Fi.w; const float2 F = frac(T) - 0.5, Sg = select(F < 0.0, -1.0, 1.0), Ed = smoothstep(0.26, 0.50, abs(F)); const float H0 = MCPilePixel(Px, Sort), Hx = MCPilePixel(Px + float2(Sg.x, 0), Sort), Hy = MCPilePixel(Px + float2(0, Sg.y), Sort);
+		N = normalize(N + Fi.xyz + float3(Sg * Ed * float2(H0 - Hx, H0 - Hy), 0) * (Sort == 4 ? 1.5 : Sort == 1 ? 0.18 : 0.6) * Fd); C0 *= 1.0 - (Sort == 4 ? 0.35 : Sort == 1 ? 0.0 : 0.15) * Fd * max(Ed.x * saturate(Hx - H0), Ed.y * saturate(Hy - H0)); // one pixel stands a little higher than the next, as in the relief of the blocks
+	}
+	if (Sort == 1) { C0 *= lerp(1.0, float3(0.90, 0.95, 1.03), P0); [branch] if (U4.y > 0.0 && Dist < 3000.0) { const float2 Cr = floor(B.xy * 48.0); if (MCHash(Cr + 0.37) > 0.975) { O.Rough = 0.16; O.Spec = 1.0; N = normalize(N + float3(float2(MCHash(Cr + 3.1), MCHash(Cr + 7.7)) - 0.5, 0) * 1.1); } } } else C0 *= 1.0 - (Sort == 4 ? 0.35 : 0.0) * U0.x - 0.18 * P0;
+	O.Base = C0; O.Normal = N; O.Metal = 0; O.Leaf = 0; O.Sub = 0; O.AO = MCCurve(Own.Light.y); O.Glow = C0 * MCBlockLight(Own.Light.x, Hue) * W1.w * (U1.z > 0.5 ? max(MCUltraFar(Rel * 0.01), U1.z - 1.0) : 1.0); return O;
+}
+#endif

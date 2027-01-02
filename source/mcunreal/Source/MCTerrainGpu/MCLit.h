@@ -28,7 +28,7 @@ struct FMCLitState
 	bool bHang = true, bSand = true, bPiles = true, bMoonNights = true, bSnowFalls = false, bDry = false, bSpectator = false, bOres = false, bSkinDetail = false, bSkinWeather = true; /* a desert; flies through blocks; options: ores glow, fine structure on mobs and players, weather on them */ float Focus = 0.0f; // snow, not rain, falls where the camera is; blocks to what a spyglass looks at, 0 = none
 	float Cold = 0.0f; // share of cold biomes round the camera: northern lights
 	bool bRainHere = false; // rain, not snow, falls where the camera is
-	float CloudHeight = 190.0f, CloudThick = 6.0f, CloudFar = 2048.0f, Filter = 0.0f; bool bVignette = true; // options: clouds fast or fancy, their distance; texture filtering as MCTexFilterValue
+	float CloudHeight = 190.0f, CloudThick = 6.0f, CloudFar = 2048.0f, Filter = 0.0f; bool bVignette = true; FVector4f PileTiles[3] = { FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0) }; /* snow, sand, red sand in the atlas */ struct FStep { FVector At; double Born; float Much; }; TArray<FStep> Steps; /* who stepped on wet ground: rings in puddles */ // options: clouds fast or fancy, their distance; texture filtering as MCTexFilterValue
 };
 
 // One texel per 16 x 16 pixels of the atlas: what the sprite there is made of. Java's textures say nothing about that: MCLit_Sprite has it by the name of the texture.
@@ -61,6 +61,7 @@ public:
 	void Atlas(UTexture2D* Atlas, UTexture2D* Classes, UTexture2D* Relief); // another resource pack: makes the materials anew, whoever holds Material() has to ask again. Textures given to the old ones in play were not taken over: the relief stayed empty
 	static UMaterialInterface* Skin(UTexture2D* T, bool bMesh, float Cutout, bool bLiving = false); // a lit material for any texture; bMesh: for a ProceduralMesh instead of UMCModelGpuComponent. The caller keeps it
 	FLinearColor UnlitLight(float Block, float Sky) const; // light 0..1 as in Java -> how bright an unlit white surface has to be to fit in
+	UMaterialInterface* Pile(); // what gathers on the ground in ULTRA (Render/MCPiles.cpp)
 	UMaterialInterface* Material(EMCLitMaterial Kind); // while ULTRA is on another one for Solid: ask again when mc.ultra changes
 	void SetUltra(UTexture2D* Classes); // the table of MCUltra_Tables; after Start and after every Atlas. Without it there is no ULTRA
 	static bool UltraWater(); // ULTRA draws the water itself: hide the component with the water
@@ -69,7 +70,7 @@ public:
 	FVector LightDirection() const { return LightDir; } // the way the light goes that casts the shadows now: for UMCTerrainGpuComponent::SetLit
 
 private:
-	UPROPERTY() TObjectPtr<UTexture2D> AtlasNow; UPROPERTY() TObjectPtr<UTexture2D> ReliefNow; UPROPERTY() TObjectPtr<UTexture2D> UltraClasses; UPROPERTY() TObjectPtr<UMaterialInterface> UltraMat;
+	UPROPERTY() TObjectPtr<UTexture2D> AtlasNow; UPROPERTY() TObjectPtr<UTexture2D> ReliefNow; UPROPERTY() TObjectPtr<UTexture2D> UltraClasses; UPROPERTY() TObjectPtr<UMaterialInterface> UltraMat; UPROPERTY() TObjectPtr<UMaterialInterface> PileMat;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInterface>> Mats;
 	UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Sun;
 	UPROPERTY() TObjectPtr<class UDirectionalLightComponent> Moon;

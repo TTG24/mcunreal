@@ -30,6 +30,8 @@ struct FMCUltraStats { int32 Columns = 0, Waiting = 0, Lights = 0, Instances = 0
 MCTERRAINGPU_API FMCUltraStats MCUltra_Stats();
 MCTERRAINGPU_API void MCUltra_TrackRows(const uint16* Map, int32 Row, int32 Rows); // game thread, tracks in snow and sand: 1024 x 1024 of depth | (height in blocks & 255) << 8, 16 a block, x and z & 1023
 MCTERRAINGPU_API void MCUltra_LitterRows(const FColor* Map, int32 Row, int32 Rows); // leaves on the ground, 128 x 128 blocks
+MCTERRAINGPU_API void MCUltra_PileRows(const FColor* Map, int32 Row, int32 Rows); // what gathers on the ground, 128 x 128 (MCUltraPile.ush)
+MCTERRAINGPU_API float MCUltra_SnowLies(); // 0..1
 MCTERRAINGPU_API void MCUltra_OpenRows(const FColor* Map, int32 Row, int32 Rows); // game thread: since when each block lies open to the sky, 128 x 128 (MCUltra.ush MCOpenSky)
 MCTERRAINGPU_API float MCUltra_Range(); // blocks round the eye the rays know (one picture old)
 MCTERRAINGPU_API float MCUltra_Lying(); // how much snow or water lies on the land, 0..1
@@ -84,7 +86,7 @@ struct FMCUltraFrame // from AMCLitLook::Frame
 	bool bJump = false; // the time of day has just leapt: no light of the pictures before counts
 	bool bOn = false; FVector ToSun = FVector(0, 0, 1); FLinearColor SunColor = FLinearColor::Black, Zenith = FLinearColor::Black, Horizon = FLinearColor::Black, Around = FLinearColor::Black; float Glow = 1.0f, SkyGate = 1.0f, Storm = 0.0f, Rain = 0.0f, Day = 1.0f; int32 Dimension = 0, Medium = 0;
 	FVector4f Sky[8]; float Mist = 1.0f; // the values S0..S4, A2, S5, S6 of the sky's material, for reflections
-	FVector4f U0 = FVector4f(0, 0, 0, 0), U1 = FVector4f(0, 0, 0, 0);
+	FVector4f U0 = FVector4f(0, 0, 0, 0), U1 = FVector4f(0, 0, 0, 0), Close = FVector4f(0, 0, 0, 0); // Close: depth of the relief, strength of its slopes, fine structure
 };
 void MCUltra_Frame(const FMCUltraFrame& F); // game thread, every frame
 void MCUltra_Release();                     // before the graphics system ends

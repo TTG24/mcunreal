@@ -1,4 +1,15 @@
-**New in 1.0.12**
+**New in 1.0.13** (all of it in ULTRA)
+
+- **Snow, sand and fallen leaves lie in piles.** They drift against walls and smooth the steps between layers of snow. Your feet sink in, and footprints and trails stay for a while. It only looks that way, the blocks and the way you move stay the same. "Snow Drifts & Leaves" in Advanced Graphics switches it off.
+- **Puddles** grow while it rains, mirror the sky and dry up slowly afterwards. Steps and jumps throw rings.
+- **Fixed: the "ghost" of your arm and of blocks in water.** The ground that they hide now looks exactly like the rest.
+- **Fixed: grass under trees had another colour in the rain**, with a hard edge at every block.
+- **Water:** its light and colour change smoothly, no longer block by block.
+- **Fixed: particles in the air left trails** when you moved.
+- **Fixed: a blurry pane with straight edges** over far land when you looked down from high up.
+- **Finer details up close** on snow, sand and leaves, also on players and mobs. The earth of grass blocks no longer looks like grass, and frost at the edge of the screen looks like ice.
+
+**New in 1.0.12** (the version before)
 
 - **ULTRA is much faster where many things glow:** in a cave full of glow berries the light needs less than half the time on the graphics card, at night in a village and in a forest it is faster too. It looks the same. Counts from 3 rays per pixel on the most.
 - **No more dark or bright lines in the sky** when you look around, after the time of day was set, or after lightning.
@@ -7,7 +18,7 @@
 - **Snow and wetness on players and mobs lie where they fell.** Arms and legs no longer turn white all at once when they swing.
 - **A click on the name of a screenshot in the chat** opens the picture in your image viewer, as in Minecraft.
 
-**New in 1.0.11** (the version before)
+**New in 1.0.11**
 
 - **Weather in ULTRA:** real drops and flakes instead of stripes, splashes on the ground, dry under roofs. Every biome has its own: blizzards, sandstorms, downpours, petals in the wind. In thunder, squalls shake leaves, grass and lanterns. It only looks that way, nothing in the game changes. Can be switched off ("Real Rain & Snow").
 - **Much faster at large distances:** land beyond 32 chunks gets simpler shapes with the real pictures of its blocks. At 128 chunks the graphics card needs about a third less time when you look over the land, and the land a third of the memory. Plants and fences are left out that far away. In your own worlds, in every look; "Simple Far Land" in Advanced Graphics switches it off.

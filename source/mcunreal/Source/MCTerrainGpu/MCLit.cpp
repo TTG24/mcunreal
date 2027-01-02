@@ -84,7 +84,8 @@ static TAutoConsoleVariable<float> CVarUFill(TEXT("mc.ultra.fill"), 0.12f, TEXT(
 static TAutoConsoleVariable<int32> CVarUGlass(TEXT("mc.ultra.glassshadows"), 1, TEXT("ULTRA: 1: the engine's shadow maps stay on for what one can see through (ice, glass, slime): the rays do not light those"));
 float GUltraWet = 0.0f;
 static FAutoConsoleCommand GUltraWetNow(TEXT("mc.ultra.wetnow"), TEXT("sets how wet the ground is, 0..1 (for tests)"), FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { if (A.Num()) GUltraWet = FMath::Clamp(FCString::Atof(*A[0]), 0.0f, 1.0f); }));
-extern UTexture2D* MCUltra_Rain(); extern UTexture2D* MCUltra_Ready(); extern UTexture2D* MCUltra_Tracks(); extern UTexture2D* MCUltra_Open(); extern UTexture2D* MCUltra_Litter();
+extern UTexture2D* MCUltra_Rain(); extern UTexture2D* MCUltra_Ready(); extern UTexture2D* MCUltra_Tracks(); extern UTexture2D* MCUltra_Open(); extern UTexture2D* MCUltra_Litter(); extern UTexture2D* MCUltra_PileMap();
+float MCUltra_SnowLies() { extern float GUltraSnow; return GUltraSnow; }
 float MCUltra_Lying() { extern float GUltraSnow, GUltraWet; return FMath::Max(GUltraSnow, GUltraWet); }
 
 void MCLit_Quality(int32 Step)
@@ -96,7 +97,7 @@ void MCLit_Quality(int32 Step)
 static FAutoConsoleCommand GQuality(TEXT("mc.lit.quality"), TEXT("1 fast, 2 balanced, 3 everything"), FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& A) { if (A.Num()) MCLit_Quality(FCString::Atoi(*A[0])); }));
 
 // The values of the frame lie in a texture of their own, one texel each: hundreds of materials (one per mob texture) read them, and none has to be told anything.
-static const TCHAR* const GValueNames[] = { TEXT("W0"), TEXT("W1"), TEXT("W2"), TEXT("W3"), TEXT("W4"), TEXT("S0"), TEXT("S1"), TEXT("S2"), TEXT("S3"), TEXT("S4"), TEXT("A0"), TEXT("A1"), TEXT("A2"), TEXT("U0"), TEXT("U1"), TEXT("U2"), TEXT("U3"), TEXT("U4"), TEXT("S5"), TEXT("S6"), TEXT("U5"), TEXT("U6"), TEXT("U7"), TEXT("U8"), TEXT("U9") }; static constexpr int32 GNumValues = UE_ARRAY_COUNT(GValueNames), GNumMore = 32; static FVector4f GMore[GNumMore]; // behind the named ones: 16 who bend plants, 8 burnt places (MCUltra.ush)
+static const TCHAR* const GValueNames[] = { TEXT("W0"), TEXT("W1"), TEXT("W2"), TEXT("W3"), TEXT("W4"), TEXT("S0"), TEXT("S1"), TEXT("S2"), TEXT("S3"), TEXT("S4"), TEXT("A0"), TEXT("A1"), TEXT("A2"), TEXT("U0"), TEXT("U1"), TEXT("U2"), TEXT("U3"), TEXT("U4"), TEXT("S5"), TEXT("S6"), TEXT("U5"), TEXT("U6"), TEXT("U7"), TEXT("U8"), TEXT("U9") }; static constexpr int32 GNumValues = UE_ARRAY_COUNT(GValueNames), GNumMore = 48; static FVector4f GMore[GNumMore]; // behind the named ones: 16 who bend plants, 8 burnt places, 3 textures for piles (MCUltraPile.ush), from 32 on 12 steps in puddles (MCUltra.ush)
 static UTexture2D* Values()
 {
 	static UTexture2D* T = nullptr; if (T) return T; T = UTexture2D::CreateTransient(GNumValues + GNumMore, 1, PF_A32B32G32R32F, TEXT("MCLitValues")); T->SRGB = false; T->CompressionSettings = TC_HDR; T->Filter = TF_Nearest; T->NeverStream = true; T->AddToRoot(); T->UpdateResource(); return T;
@@ -107,7 +108,7 @@ static void SendValues(const FVector4f (&V)[GNumValues])
 }
 
 static MCMat::FSlot GSlotValues(TEXT("Values"), []() -> UTexture* { return Values(); }), GSlotRain(TEXT("RainMap"), []() -> UTexture* { return MCUltra_Rain(); }), GSlotTracks(TEXT("Tracks"), []() -> UTexture* { return MCUltra_Tracks(); }),
-	GSlotOpen(TEXT("OpenMap"), []() -> UTexture* { return MCUltra_Open(); }), GSlotLeaf(TEXT("LeafMap"), []() -> UTexture* { return MCUltra_Litter(); }), GSlotReady(TEXT("Ready"), []() -> UTexture* { return MCUltra_Ready(); });
+	GSlotOpen(TEXT("OpenMap"), []() -> UTexture* { return MCUltra_Open(); }), GSlotLeaf(TEXT("LeafMap"), []() -> UTexture* { return MCUltra_Litter(); }), GSlotPile(TEXT("PileMap"), []() -> UTexture* { return MCUltra_PileMap(); }), GSlotReady(TEXT("Ready"), []() -> UTexture* { return MCUltra_Ready(); });
 
 #if WITH_EDITOR
 namespace
@@ -159,10 +160,22 @@ namespace
 		SwayInputs(K, Atlas, Classes, Relief); return K.Done();
 	}
 
+	UMaterial* MakePile(UTexture2D* Atlas) // snow, sand and leaves that gather on the ground (MCUltraPile.ush)
+	{
+		FMaker K(TEXT("MCUltra_Pile")); K.M->BlendMode = BLEND_Masked; K.M->OpacityMaskClipValue = 0.5f; K.M->bTangentSpaceNormal = false; FString Files; for (const TCHAR* F : { TEXT("MCUltra.ush"), TEXT("MCUltraPile.ush") }) { FString S; FFileHelper::LoadFileToString(S, *(FPaths::ProjectDir() / TEXT("Shaders/MCTerrain") / F)); Files += S; } const FString Sum = FString::Printf(TEXT("// %08x\n"), FCrc::StrCrc32(*Files));
+		const auto Maps = [&K](UMaterialExpressionCustom* C) { FMaker::In(C, TEXT("PileMap"), K.Tex(TEXT("PileMap"), MCUltra_PileMap(), SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Tracks"), K.Tex(TEXT("Tracks"), MCUltra_Tracks(), SAMPLERTYPE_LinearColor)); };
+		auto* C = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("#if PIXELSHADER\nconst FMCLitOut O = MCPileSurface(Rel, PileMap, Tracks, LeafMap, Atlas, More, MC_MORE, W1, U0, U1, U4, float3(1.0, 0.62, 0.32));\n"
+			"Normal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; return float3(0.5, 0.5, 0.5);\n#endif"))); C->Code.ReplaceInline(TEXT("MC_MORE"), *FString::FromInt(GNumValues), ESearchCase::CaseSensitive);
+		FMaker::In(C, TEXT("Rel"), K.Place()); Maps(C); FMaker::In(C, TEXT("LeafMap"), K.Tex(TEXT("LeafMap"), MCUltra_Litter(), SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("Atlas"), K.Tex(TEXT("Atlas"), Atlas, SAMPLERTYPE_LinearColor)); FMaker::In(C, TEXT("More"), K.Tex(TEXT("Values"), Values(), SAMPLERTYPE_LinearColor)); for (const TCHAR* V : { TEXT("W1"), TEXT("U0"), TEXT("U1"), TEXT("U4") }) FMaker::In(C, V, K.Vec(V));
+		FMaker::Out(C, { { TEXT("Normal"), CMOT_Float3 }, { TEXT("Rough"), CMOT_Float1 }, { TEXT("Spec"), CMOT_Float1 }, { TEXT("Glow"), CMOT_Float3 }, { TEXT("AO"), CMOT_Float1 }, { TEXT("Mask"), CMOT_Float1 } });
+		K.Set(MP_BaseColor, C, 0); K.Set(MP_Normal, C, 1); K.Set(MP_Roughness, C, 2); K.Set(MP_Specular, C, 3); K.Set(MP_EmissiveColor, C, 4); K.Set(MP_AmbientOcclusion, C, 5); K.Set(MP_OpacityMask, C, 6);
+		auto* H = K.Hlsl(TEXT("MCUltraPile.ush"), CMOT_Float3, *(Sum + TEXT("return MCPilePlace(PileMap, Tracks, Off, At, Rel0);"))); FMaker::In(H, TEXT("Off"), K.Coord(0)); FMaker::In(H, TEXT("At"), K.Coord(1)); FMaker::In(H, TEXT("Rel0"), K.Place(WPT_CameraRelativeNoOffsets)); Maps(H); K.Set(MP_WorldPositionOffset, H); return K.Done();
+	}
+
 	UMaterial* MakeUltra(UTexture2D* Atlas, UTexture2D* Classes, UTexture2D* Relief) // the blocks of ULTRA: the light comes from MCUltraRT.usf
 	{
 		FMaker K(TEXT("MCUltra_Solid")); K.M->BlendMode = BLEND_Masked; K.M->OpacityMaskClipValue = 0.5f; K.ShadingByNode(); K.M->bTangentSpaceNormal = false; K.M->bUseMaterialAttributes = false; FString File; FFileHelper::LoadFileToString(File, *(FPaths::ProjectDir() / TEXT("Shaders/MCTerrain/MCUltra.ush"))); const FString Sum = FString::Printf(TEXT("// %08x\n"), FCrc::StrCrc32(*File));
-		auto* C = K.Hlsl(TEXT("MCUltra.ush"), CMOT_Float3, *(Sum + TEXT("#if PIXELSHADER\nif (UV3.x > 0.0 && MCHash(floor(Parameters.SvPosition.xy) + 0.5) < UV3.x) clip(-1);\nMCEdge(Rel, W4, Parameters.SvPosition.xy);\nconst FMCLitOut O = MCUltraSolid(UV, Light, float4(VC, VCA), float3(UV2, UV3.y), N, Rel, Atlas, AtlasSampler, Classes, Relief, ReliefSampler, RainMap, Tracks, W0, W1, W2, U0, U1, U4, More, MC_MORE, OpenMap, W3.xyz, Rel0, U5.z, W4.z, LeafMap, U7.xy, Made);\n"
+		auto* C = K.Hlsl(TEXT("MCUltra.ush"), CMOT_Float3, *(Sum + TEXT("#if PIXELSHADER\nif (UV3.x > 0.0 && MCHash(floor(Parameters.SvPosition.xy) + 0.5) < UV3.x) clip(-1);\nMCEdge(Rel, W4, Parameters.SvPosition.xy);\nconst FMCLitOut O = MCUltraSolid(UV, Light, float4(VC, VCA), float3(UV2, UV3.y), N, Rel, Atlas, AtlasSampler, Classes, Relief, ReliefSampler, RainMap, Tracks, W0, W1, W2, U0, U1, U4, More, MC_MORE, OpenMap, W3.xyz, Rel0, U5.z, W4.z, LeafMap, U7.xyz, Made);\n"
 			"Normal = O.Normal; Rough = O.Rough; Spec = O.Spec; Glow = O.Glow; AO = O.AO; Mask = O.Mask; Leaf = O.Leaf; Sub = O.Sub; Metal = O.Metal; return O.Base;\n#else\nNormal = float3(0, 0, 1); Rough = 1; Spec = 0; Glow = 0; AO = 1; Mask = 1; Leaf = 0; Sub = 0; Metal = 0; return float3(0.5, 0.5, 0.5);\n#endif"))); C->Code.ReplaceInline(TEXT("MC_MORE"), *FString::FromInt(GNumValues), ESearchCase::CaseSensitive);
 		const auto More = [&K](UMaterialExpressionCustom* To) { FMaker::In(To, TEXT("More"), K.Tex(TEXT("Values"), Values(), SAMPLERTYPE_LinearColor)); }; More(C);
 		FMaker::In(C, TEXT("UV"), K.Coord(0)); FMaker::In(C, TEXT("Light"), K.Coord(1)); FMaker::In(C, TEXT("UV2"), K.Coord(2)); FMaker::In(C, TEXT("UV3"), K.Coord(3)); K.VertexColor(C); FMaker::In(C, TEXT("N"), K.Add<UMaterialExpressionVertexNormalWS>()); FMaker::In(C, TEXT("Rel"), K.Place());
@@ -252,6 +265,7 @@ namespace
 {
 	UMaterial* MakeSolid(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCLit_Solid")); }
 	UMaterial* MakeUltra(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCUltra_Solid")); }
+	UMaterial* MakePile(UTexture2D*) { return MCMat::Baked(TEXT("MCUltra_Pile")); }
 	UMaterial* MakeSkin(UTexture2D*, bool bMesh) { return MCMat::Baked(bMesh ? TEXT("MCLit_Mesh") : TEXT("MCLit_Model")); }
 	UMaterial* MakeWater() { return MCMat::Baked(TEXT("MCLit_Water")); }
 	UMaterial* MakeGlass(UTexture2D*, UTexture2D*, UTexture2D*) { return MCMat::Baked(TEXT("MCLit_Glass")); }
@@ -287,9 +301,14 @@ UMaterialInterface* AMCLitLook::Material(EMCLitMaterial Kind)
 	return Mats.IsValidIndex((int32)Kind) ? Mats[(int32)Kind] : nullptr;
 }
 
+UMaterialInterface* AMCLitLook::Pile()
+{
+	static UMaterial* Base = nullptr; if (!Base) { Base = MakePile(AtlasNow); if (!Base) return nullptr; Base->AddToRoot(); } if (!PileMat) { auto* I = MCMat::Use(Base, this); I->SetTextureParameterValue(TEXT("Atlas"), AtlasNow); PileMat = I; } return PileMat;
+}
+
 void AMCLitLook::Atlas(UTexture2D* A, UTexture2D* Classes, UTexture2D* Relief)
 {
-	AtlasNow = A; ReliefNow = Relief; UltraMat = nullptr;
+	AtlasNow = A; ReliefNow = Relief; UltraMat = PileMat = nullptr;
 	for (TObjectPtr<UMaterialInterface>& M : Mats) if (auto* I = Cast<UMaterialInstanceDynamic>(M.Get())) M = MCMat::Use(I->GetMaterial(), this); if (Mats.Num()) Dome->SetMaterial(0, Mats[(int32)EMCLitMaterial::Sky]);
 	for (UMaterialInterface* M : Mats) if (auto* I = Cast<UMaterialInstanceDynamic>(M)) { I->SetTextureParameterValue(TEXT("Atlas"), A); I->SetTextureParameterValue(TEXT("Classes"), Classes); I->SetTextureParameterValue(TEXT("Relief"), Relief); I->SetTextureParameterValue(TEXT("Made"), MCLit_Made()); }
 }
@@ -435,7 +454,7 @@ void AMCLitLook::Frame(const FMCLitState& S)
 	const FVector4f A2(S.Haze.R, S.Haze.G, S.Haze.B, North), U3(Drops, Film, bUltra && CVarULens.GetValueOnGameThread() ? MCUltra_Fx().Frozen : 0.0f, bUltra ? FLinearColor(Vf.SunColor).GetLuminance() * FMath::Max(0.0f, (float)-LightDir.Z) : 0.0f), W3v = CVarCaustics.GetValueOnGameThread() ? W3 : FVector4f(W3.X, W3.Y, W3.Z, 0.0f); if (!bUltra) { MCUltra_Frame(FMCUltraFrame()); for (FVector4f& M : GMore) M = FVector4f(0, 0, 0, 0); SendValues({ W0, W1, W2, W3v, W4, S0, S1, S2, S3, S4, SkyUp, SkySide, A2, FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), W1, U3, FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, S.bOres ? 1.0f : 0.0f, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0) }); return; }
 
 	// ULTRA: the light of sky, haze and biome is that of FABULOUS; the ground gets wet and dries again on its own clock
-	const float Step = FMath::Min(Dt, 1.0f); if (bOver && S.Rain > 0.2f) GUltraWet = FMath::Min(1.0f, GUltraWet + Step * S.Rain / FMath::Max(1.0f, CVarUSoak.GetValueOnGameThread())); else GUltraWet = FMath::Max(0.0f, GUltraWet - Step / FMath::Max(1.0f, CVarUDry.GetValueOnGameThread())); if (!bOver) GUltraWet = 0.0f;
+	const float Step = FMath::Min(Dt, 1.0f); if (bOver && S.Rain > 0.2f) GUltraWet = FMath::Min(1.0f, GUltraWet + Step * S.Rain / FMath::Max(1.0f, CVarUSoak.GetValueOnGameThread())); else GUltraWet = FMath::Max(0.0f, GUltraWet - Step / FMath::Max(1.0f, CVarUDry.GetValueOnGameThread())); if (!bOver) GUltraWet = 0.0f; static float Deep = 0.0f; Deep = !bOver ? 0.0f : S.Rain > 0.2f ? FMath::Min(1.0f, Deep + Step * S.Rain * (1.0f + Storm) / 240.0f) : FMath::Max(0.0f, Deep - Step / 400.0f); // puddles grow as long as it rains
 	static const auto* Lamps = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.ultra.lamps")), *LavaOn = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.ultra.lava")); FMCUltraFrame F; F.bOn = true; F.bJump = Leapt > 1; { static float Open = 1.0f; Open = FMath::Lerp(FMath::SmoothStep(0.35f, 0.8f, S.EyeSky), Open, FMath::Exp(-Dt * 3.0f)); F.EyeOpen = Open; } F.ToSun = -LightDir; F.SkyGate = bOver || bEnd ? 1.0f : 0.0f; F.Glow = W2.X; F.Storm = Storm; F.Rain = bOver ? S.Rain : 0.0f; F.Day = Day; F.Dimension = S.Dimension; F.Medium = S.Medium; F.Around = FLinearColor(AroundV.X, AroundV.Y, AroundV.Z);
 	const FLinearColor Bolt = FLinearColor(0.6f, 0.7f, 1.0f) * S.Flash; F.SunColor = Vf.SunColor; F.Zenith = Vf.Zenith + Bolt; F.Horizon = Vf.Horizon + Bolt; if (bEnd) { F.SunColor *= 0.72f; F.Zenith = F.Zenith * FLinearColor(2.6f, 1.7f, 3.0f); F.Horizon = F.Horizon * FLinearColor(2.6f, 1.7f, 3.0f); } else if (bMoon) { static const float Moons[8] = { 1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f }; /* Java's brightness of the moon, by phase */ F.SunColor *= S.bMoonNights ? 0.22f + 1.05f * Moons[S.MoonPhase & 7] : 0.84f; } else if (S.Dimension == 1) F.Around *= 1.3f; /* as bright as FABULOUS, measured */ static float InDark = 0.0f; InDark = FMath::Lerp(bOver && S.Medium == 0 && !S.bSpectator ? 1.0f - FMath::SmoothStep(0.08f, 0.45f, S.EyeSky) : 0.0f, InDark, FMath::Exp(-Dt * 1.2f)); F.Mist = S.Dense * (1.0f + 38.0f * InDark * InDark); /* from the dark one sees the beams that fall in. A tree or the edge of the water is no dark: there the light lay like milk over everything */ F.Sky[0] = S0; F.Sky[1] = S1; F.Sky[2] = S2; F.Sky[3] = S3; F.Sky[4] = S4; F.Sky[5] = A2;
 	// the sky of ULTRA: a bow after the rain, the Milky Way, falling stars, the ring round the moon; in Nether and End a richer one. Bolts light the clouds round them
@@ -451,12 +470,13 @@ void AMCLitLook::Frame(const FMCLitState& S)
 	{
 		for (FVector4f& M : GMore) M = FVector4f(0, 0, 0, 0); const FVector EyeB = S.Eye / 100.0, Mod(FMath::Fmod(S.Eye.X, 409600.0) / 100.0, FMath::Fmod(S.Eye.Y, 409600.0) / 100.0, FMath::Fmod(S.Eye.Z, 409600.0) / 100.0); for (int32 i = 0; i < FMath::Min(16, Fx.Push.Num()); ++i) { const FVector P2 = FVector(Fx.Push[i].X, Fx.Push[i].Y, Fx.Push[i].Z) - EyeB + Mod; GMore[i] = FVector4f((FVector3f)P2, (float)Fx.Push[i].W); }
 		for (int32 i = 0; i < FMath::Min(8, Fx.Burns.Num()); ++i) { const FVector P2 = Fx.Burns[i].At - EyeB + Mod; GMore[16 + i] = FVector4f((FVector3f)P2, FMath::FloorToFloat(FMath::Clamp(Fx.Burns[i].Strength, 0.0f, 1.0f) * 255.0f) + FMath::Clamp(Fx.Burns[i].Radius / 32.0f, 0.0f, 0.98f)); }
+		for (int32 i = 0; i < 3; ++i) GMore[24 + i] = S.PileTiles[i]; for (int32 i = 0, n = 0; i < S.Steps.Num() && n < 12; ++i) { const double Age = FPlatformTime::Seconds() - S.Steps[i].Born; if (Age < 0.0 || Age > 2.4) continue; const FVector P2 = S.Steps[i].At - EyeB + Mod; GMore[32 + n++] = FVector4f((FVector3f)P2, (float)Age + 4.0f * FMath::RoundToFloat(FMath::Clamp(S.Steps[i].Much, 0.07f, 1.0f) * 15.0f)); }
 	}
 	const FVector4f U4(CVarUSnow.GetValueOnGameThread() ? GUltraSnow : 0.0f, CVarUSnow.GetValueOnGameThread() ? 1.0f : 0.0f, (float)FMath::Min(8, Fx.Burns.Num()), FMath::Clamp(CVarUFine.GetValueOnGameThread(), 0.0f, 1.5f)); static float Laid = 0.0f; { const float To = !bOver || !S.bSkinWeather ? 0.0f : S.bSnowFalls ? S.Rain : S.bDry ? -1.0f : 0.0f; Laid = FMath::Lerp(To, Laid, FMath::Exp(-Dt / (FMath::Abs(To) > FMath::Abs(Laid) ? 12.0f : 25.0f))); } const FVector4f U5(S.bSkinDetail ? 1.0f : 0.0f, S.bSkinWeather ? 1.0f : 0.0f, (S.bOres ? 1.0f : 0.0f) + (bUltra ? 2.0f : 0.0f) /* 2: hairs on wool */, Laid); SkyUp.W = S.bRainHere && S.bSkinWeather ? FMath::Clamp(S.Rain * 1.3f, 0.0f, 1.0f) * FMath::Clamp(CVarUWet.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f;
 	{ // a spyglass focuses; motion blur
 		P.bOverride_DepthOfFieldFocalDistance = P.bOverride_DepthOfFieldFstop = P.bOverride_DepthOfFieldSensorWidth = false; if (CVarUFocus.GetValueOnGameThread() && S.Focus > 0.0f) { Focused = Focused <= 0.0f ? S.Focus : FMath::Exp(FMath::Lerp(FMath::Loge(S.Focus), FMath::Loge(Focused), FMath::Exp(-Dt * 6.0f))); P.bOverride_DepthOfFieldFocalDistance = P.bOverride_DepthOfFieldFstop = P.bOverride_DepthOfFieldSensorWidth = true; P.DepthOfFieldFocalDistance = Focused * 100.0f; P.DepthOfFieldFstop = 0.9f; P.DepthOfFieldSensorWidth = 60.0f; } else Focused = 0.0f;
 		const float Blur = FMath::Clamp(CVarUBlur.GetValueOnGameThread(), 0.0f, 1.0f); P.MotionBlurAmount = 0.0f; F.Blur = Blur; /* our own (MCUltraBlur.usf): the engine cannot leave out mobs and players */
 	}
-	F.U0 = FVector4f(GUltraWet * FMath::Clamp(CVarUWet.GetValueOnGameThread(), 0.0f, 1.0f), F.Rain, CVarURelief.GetValueOnGameThread(), FMath::Clamp(CVarUSharp.GetValueOnGameThread(), 0.0f, 1.0f)); F.U1 = FVector4f(FMath::Max(0.0f, CVarUWind.GetValueOnGameThread()) * (bOver ? 1.0f : 0.35f), bOver ? Storm : 0.0f, Lamps && Lamps->GetFloat() > 0.0f ? 1.0f + FMath::Clamp(CVarUFill.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f, FMath::Clamp(CVarUPuddles.GetValueOnGameThread(), 0.0f, 1.0f)); MCUltra_Frame(F);
-	SendValues({ W0, W1, FVector4f(W2.X, LavaOn && LavaOn->GetInt() ? 1.0f : 0.0f, W2.Z, W2.W), W3v, W4, S0, S1, S2, S3, S4, SkyUp, SkySide, A2, F.U0, F.U1, FVector4f(0, 0, 0, -F.U1.Z), U3, U4, S5, S6, U5, FVector4f(S.bHang ? FMath::Max(0.0f, CVarUWind.GetValueOnGameThread()) : 0.0f, bOver ? Storm : 0.0f, MCUltra_Range(), 0) /* swinging lanterns; how far the rays go, blocks */, FVector4f(S.bPiles && bOver ? 1.0f : 0.0f, bOver ? FMath::Clamp(CVarUWet.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f, 0, 0) /* drifts and leaves; wet rock */, bUltra ? MCUltra_Fx().Enter[0] : FVector4f(0, 0, 0, 0), MCUltra_Fx().Enter[1] /* the arrival in a world */ });
+	F.U0 = FVector4f(GUltraWet * FMath::Clamp(CVarUWet.GetValueOnGameThread(), 0.0f, 1.0f), F.Rain, CVarURelief.GetValueOnGameThread(), FMath::Clamp(CVarUSharp.GetValueOnGameThread(), 0.0f, 1.0f)); F.U1 = FVector4f(FMath::Max(0.0f, CVarUWind.GetValueOnGameThread()) * (bOver ? 1.0f : 0.35f), bOver ? Storm : 0.0f, Lamps && Lamps->GetFloat() > 0.0f ? 1.0f + FMath::Clamp(CVarUFill.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f, FMath::Clamp(CVarUPuddles.GetValueOnGameThread(), 0.0f, 1.0f)); F.Close = FVector4f(F.U0.Z, W0.W, U4.W, 0.0f); MCUltra_Frame(F);
+	SendValues({ W0, W1, FVector4f(W2.X, LavaOn && LavaOn->GetInt() ? 1.0f : 0.0f, W2.Z, W2.W), W3v, W4, S0, S1, S2, S3, S4, SkyUp, SkySide, A2, F.U0, F.U1, FVector4f(0, 0, 0, -F.U1.Z), U3, U4, S5, S6, U5, FVector4f(S.bHang ? FMath::Max(0.0f, CVarUWind.GetValueOnGameThread()) : 0.0f, bOver ? Storm : 0.0f, MCUltra_Range(), 0) /* swinging lanterns; how far the rays go, blocks */, FVector4f(S.bPiles && bOver ? 1.0f : 0.0f, bOver ? FMath::Clamp(CVarUWet.GetValueOnGameThread(), 0.0f, 1.0f) : 0.0f, Deep, 0) /* drifts and leaves; wet rock; how deep the puddles are */, bUltra ? MCUltra_Fx().Enter[0] : FVector4f(0, 0, 0, 0), MCUltra_Fx().Enter[1] /* the arrival in a world */ });
 }

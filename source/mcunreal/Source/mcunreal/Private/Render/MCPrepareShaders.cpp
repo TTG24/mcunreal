@@ -20,6 +20,7 @@
 #include "MaterialShared.h"
 #include "Player/MCOptions.h"
 #include "Render/MCPlainView.h"
+#include "Render/MCPiles.h"
 #include "ProceduralMeshComponent.h"
 #include "Render/MCAtlasLayout.h"
 #include "Render/MCWorldMaterial.h"
@@ -104,7 +105,7 @@ static void PrepBake()
 {
 	static bool bDone = false; if (bDone) return; bDone = true; UTexture2D* Atlas = MCLoadBlockAtlas(); int32 Wrong = 0;
 	for (int32 i = 0; i < 32; ++i) if ((i & 24) != 24) MCMakeWorldMaterial(TEXT("MC_Bake"), Atlas, (i & 1) != 0, (i & 2) != 0, (i & 4) != 0, false, (i & 8) != 0, (i & 16) != 0); // through walls and glowing at once does not exist
-	for (const int32 K : { 0, 1 }) MCTerrainMaterial(K); MCBlockFx::GuiPortalMaterial(); MCPanorama_Material(); MCPostEffects::GetSpectatorMaterial(); MCBlockCracks();
+	for (const int32 K : { 0, 1 }) MCTerrainMaterial(K); MCBlockFx::GuiPortalMaterial(); MCPanorama_Material(); MCPiles::Prepare(); MCPostEffects::GetSpectatorMaterial(); MCBlockCracks();
 	const int32 n = MCMat::Kept(&Wrong); UE_LOG(LogMCUnreal, Display, TEXT("BAKED: %d materials saved, %d wrong"), n, Wrong); FPlatformMisc::RequestExit(false);
 }
 #endif
