@@ -58,7 +58,7 @@ void MCText_Follow(const FMCTextActs& A, UMCConnection* C, FMCEditBox* Box)
 	case FMCTextActs::Run: { FString Command = A.Target; Command.RemoveFromStart(TEXT("/")); MCCommand_FromLink(Command, C); break; }
 	case FMCTextActs::Suggest: if (Box) { Box->Value = A.Target.Left(Box->MaxLength); Box->DisplayPos = Box->Highlight = 0; Box->Cursor = 0; FString None; Box->Key(1073741901, false, false, None); } break;
 	case FMCTextActs::OpenUrl: GMCGameScreens.OpenLinkConfirm(A.Target); break;
-	case FMCTextActs::OpenFile: FPlatformProcess::ExploreFolder(*A.Target); break;
+	case FMCTextActs::OpenFile: if (FPaths::DirectoryExists(A.Target)) FPlatformProcess::ExploreFolder(*A.Target); else if (FPaths::FileExists(A.Target)) FPlatformProcess::LaunchFileInDefaultExternalApplication(*FPaths::ConvertRelativePathToFull(A.Target)); break; // a picture in the viewer the user has chosen for pictures, as in Java. Only the game itself makes such links (MCDebugCombos.cpp File): the words of a server cannot
 	case FMCTextActs::Copy: FPlatformApplicationMisc::ClipboardCopy(*A.Target); break;
 	case FMCTextActs::ShowDialog: if (FMCDialogData D; A.bData && C && FMCDialogData::Read(A.Data, &C->Registries, D)) GMCGameScreens.ShowDialog(MoveTemp(D)); break;
 	case FMCTextActs::Custom: if (C) { FMCWriter W; FMCAction::WriteCustom(W, A.Target, A.bData ? &A.Data : nullptr); C->SendPlayPacket(C->IsInPlay() ? 0x44 : MCWire::SetupOut::DialogClick, W.Data); } break;

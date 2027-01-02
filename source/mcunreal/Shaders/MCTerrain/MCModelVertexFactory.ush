@@ -20,7 +20,7 @@ float3 ModelLight1;
 
 struct FVertexFactoryInput { uint VertexId : SV_VertexID; };
 struct FPositionOnlyVertexFactoryInput { uint VertexId : SV_VertexID; };
-struct FVertexFactoryIntermediates { float3 LocalPos; float2 UV, Light; float4 Color; float3 Normal, LightColor; float Mark; FSceneDataIntermediates SceneData; };
+struct FVertexFactoryIntermediates { float3 LocalPos; float2 UV, Light; float4 Color; float3 Normal, LightColor; float Mark, Fell; FSceneDataIntermediates SceneData; };
 struct FVertexFactoryInterpolantsVSToPS
 {
 #if NUM_TEX_COORD_INTERPOLATORS
@@ -36,6 +36,7 @@ struct FVertexFactoryInterpolantsVSToPS
 
 FPrimitiveSceneData GetPrimitiveData(FVertexFactoryIntermediates I) { return I.SceneData.Primitive; }
 
+float3 MCWay(uint W) { const float2 V = (float2(W & 255, (W >> 8) & 255) - 128.0) / 127.0; float3 U = float3(V, 1.0 - abs(V.x) - abs(V.y)); if (U.z < 0) U.xy = (1.0 - abs(V.yx)) * select(V < 0, -1.0, 1.0); return normalize(U); } // MCGpuModels.cpp PackWay
 float4 MCBytes(uint C) { return float4(C & 0xff, (C >> 8) & 0xff, (C >> 16) & 0xff, C >> 24) / 255.0; }
 float3 MCPlace(FMCModelPart M, float3 P) { const float4 V = float4(P, 1); return float3(dot(M.X, V), dot(M.Y, V), dot(M.Z, V)); }
 
@@ -45,7 +46,7 @@ FVertexFactoryIntermediates MCModelFetch(uint VertexId)
 	const uint2 Q = ModelQuads[ModelFirstQuad + (VertexId >> 2)]; const uint Corner = VertexId & 3, First = Q.x & 0x7fffffff;
 	if (Q.x >> 31) { const FMCModelVert V = ModelFresh[First + Corner]; I.LocalPos = V.P; I.UV = V.UV; I.Color = MCBytes(V.Color); I.Light = float2(V.Light & 0xff, (V.Light >> 8) & 0xff);
 #if MC_LIT
-		const float3 A0 = ModelFresh[First].P; I.Normal = normalize(cross(ModelFresh[First + 2].P - A0, ModelFresh[First + 1].P - A0) + float3(0, 0, 1e-9)); I.LightColor = MCLightColor((V.Light >> 16) & 127); I.Mark = V.Light >> 24 & 1 ? 2.0 : V.Light >> 23 & 1 ? 1.0 : 0.0; if (I.Mark == 1.0) I.Normal = float3(0, 0, 1); /* particles turn to the eye: their light must not turn with them, so they are lit like the ground they fly over */
+		const float3 A0 = ModelFresh[First].P; I.Normal = normalize(cross(ModelFresh[First + 2].P - A0, ModelFresh[First + 1].P - A0) + float3(0, 0, 1e-9)); I.LightColor = MCLightColor((V.Light >> 16) & 127); I.Mark = V.Light >> 24 & 1 ? 2.0 : V.Light >> 23 & 1 ? 1.0 : 0.0; I.Fell = V.N ? ((float)V.N - 128.0) / 127.0 : -2.0; if (I.Mark == 1.0) I.Normal = float3(0, 0, 1); /* particles turn to the eye: their light must not turn with them, so they are lit like the ground they fly over */
 #endif
 		return I; }
 	const FMCModelVert V = ModelFixed[First + Corner]; const FMCModelPart M = ModelParts[Q.y];
@@ -60,7 +61,7 @@ FVertexFactoryIntermediates MCModelFetch(uint VertexId)
 	const float4 Tint = MCBytes(M.Tint); const float Li = min(1.0, (max(0.0, dot(ModelLight0, N)) + max(0.0, dot(ModelLight1, N))) * 0.6 + 0.4);
 	I.Color = float4(floor(Tint.rgb * 255.0 * Li + 0.5) / 255.0, Tint.a); I.UV = V.UV; I.Light = float2(M.Light & 0xff, (M.Light >> 8) & 0xff);
 #if MC_LIT
-	I.Color = Tint; I.Normal = N; I.LightColor = MCLightColor(M.Pad & 127); { const uint Fu = M.Pad >> 16 & 255; if (Fu) I.Mark = 8.0 + (Fu & 15) / (float)max(Fu >> 4, 1u); } // a layer of fur (MCGpuModels.cpp Part)
+	I.Fell = M.Light >> 16 ? dot(normalize(Nm), MCWay(M.Light >> 16)) : -2.0; I.Color = Tint; I.Normal = N; I.LightColor = MCLightColor(M.Pad & 127); { const uint Fu = M.Pad >> 16 & 255; if (Fu) I.Mark = 8.0 + (Fu & 15) / (float)max(Fu >> 4, 1u); } // a layer of fur (MCGpuModels.cpp Part)
 #endif
 	return I;
 }
@@ -94,7 +95,7 @@ FMaterialVertexParameters GetMaterialVertexParameters(FVertexFactoryInput Input,
 	Result.PreSkinnedNormal = float3(0, 0, 1);
 	Result.VertexColor = I.Color;
 #if NUM_MATERIAL_TEXCOORDS_VERTEX
-	UNROLL for (int c = 0; c < NUM_MATERIAL_TEXCOORDS_VERTEX; c++) Result.TexCoords[c] = c == 0 ? I.UV : c == 1 ? I.Light : c == 2 ? I.LightColor.rg : c == 3 ? float2(I.Mark, I.LightColor.b) : float2(0, 0);
+	UNROLL for (int c = 0; c < NUM_MATERIAL_TEXCOORDS_VERTEX; c++) Result.TexCoords[c] = c == 0 ? I.UV : c == 1 ? I.Light : c == 2 ? I.LightColor.rg : c == 3 ? float2(I.Mark, I.LightColor.b) : c == 4 ? float2(I.Fell, 0) : float2(0, 0);
 #endif
 	Result.LWCData = MakeMaterialLWCData(Result);
 	return Result;

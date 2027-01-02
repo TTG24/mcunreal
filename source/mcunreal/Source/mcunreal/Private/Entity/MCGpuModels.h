@@ -14,6 +14,9 @@ namespace MCGpuModels
 	void Mesh(const FMCModelMesh& M, UMaterialInterface* Material, const FVector& At, int32 Layer = 0, bool bRays = true, const TSet<uint32>* Foil = nullptr); uint32 QuadKey(const FMCModelMesh& M, int32 A, int32 C); /* Foil: the faces (QuadKey of their first and third corner) that carry the enchantment glint: the realistic look draws it in the surface itself */ // finished triangles, two after each other a quad. bRays: ULTRA traces them (as plain squares, without the holes of their picture: not for particles)
 	// The realistic look wants to know where everything was in the last frame, else it leaves ghosts. Who the things handed over next belong to (0: nobody, they count as standing still). Layer 2: the first person hand; casts no shadow, and goes this way only with the look.
 	void Who(uint64 Id, int32 Layer = 0);
+	// Snow and wetness lie where they fell. Each part of a body remembers from which side the weather came in the last seconds, in its own space: an arm that swings up for a moment does not turn white at once, and what is turned to the wind gets more.
+	// FellFor: whose parts MCModel_Emit works on (0: nobody's); Who sets it too. Fell: that way, packed; 0 = nothing falls. FellOn: what it means for a face, 1 (from below) .. 255 (right on it), 0 = not known
+	extern uint64 FellFor; uint32 Fell(const void* Part, const FMCPose& Ps); uint8 FellOn(uint32 Way, const float* Normal);
 	bool OnHead(uint64 Who, const FVector& Sixteenths, FVector& Out); // a point of the head as it was drawn last (Unreal units), in the head's own 1/16 blocks. The first question only orders it: the answer comes with the next picture
 	void Each(const TArray<TPair<uint64, int32>>* Of); // for the next Mesh: it holds many small things, each with its key and its number of corners, in their order
 	void Me(const FMCModelMesh& M, UMaterialInterface* Material, const FVector& At); // a mesh of the own body, only for the rays of ULTRA

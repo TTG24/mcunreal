@@ -1,4 +1,13 @@
-**New in 1.0.11**
+**New in 1.0.12**
+
+- **ULTRA is much faster where many things glow:** in a cave full of glow berries the light needs less than half the time on the graphics card, at night in a village and in a forest it is faster too. It looks the same. Counts from 3 rays per pixel on the most.
+- **No more dark or bright lines in the sky** when you look around, after the time of day was set, or after lightning.
+- **Rain and thunder from high up** look right: no hard line at the horizon, no pattern in the sky, no dark specks in the haze. In thunder you see less far. No stars shine through rain.
+- **Drops on water stay where they land.** They went along with the player like a pattern.
+- **Snow and wetness on players and mobs lie where they fell.** Arms and legs no longer turn white all at once when they swing.
+- **A click on the name of a screenshot in the chat** opens the picture in your image viewer, as in Minecraft.
+
+**New in 1.0.11** (the version before)
 
 - **Weather in ULTRA:** real drops and flakes instead of stripes, splashes on the ground, dry under roofs. Every biome has its own: blizzards, sandstorms, downpours, petals in the wind. In thunder, squalls shake leaves, grass and lanterns. It only looks that way, nothing in the game changes. Can be switched off ("Real Rain & Snow").
 - **Much faster at large distances:** land beyond 32 chunks gets simpler shapes with the real pictures of its blocks. At 128 chunks the graphics card needs about a third less time when you look over the land, and the land a third of the memory. Plants and fences are left out that far away. In your own worlds, in every look; "Simple Far Land" in Advanced Graphics switches it off.
@@ -6,7 +15,7 @@
 - **Capes are cloth** in FABULOUS and ULTRA: they swing, trail and settle when you run, jump, fall or swim. FAST and FANCY keep Minecraft's movement.
 - **Zoom has settings** (Accessibility): hold or toggle, the starting zoom, remember the last zoom, smooth or at once.
 
-**New in 1.0.10** (the version before)
+**New in 1.0.10**
 
 - **Fixed: your own skin** is now there in your own worlds (hand, F5, inventory) and on the friends page.
 - **Fixed: the mouse** is no longer taken when you minimize another program.

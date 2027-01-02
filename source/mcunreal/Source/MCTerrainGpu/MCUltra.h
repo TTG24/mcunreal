@@ -80,6 +80,8 @@ struct FMCUltraFrame // from AMCLitLook::Frame
 	float Far = 0.0f; // blocks that are drawn
 	float Ores = 0.0f, Hang = 0.0f, Sand = 0.0f, Hot = 0.0f, Cold = 0.0f; // how much hanging things swing; sandstorm; air that trembles; cold biomes
 	double Now = 0.0; float Blur = 0.0f; // seconds of the game; motion blur 0..1
+	float EyeOpen = 1.0f; // how much of the sky's light the eye has
+	bool bJump = false; // the time of day has just leapt: no light of the pictures before counts
 	bool bOn = false; FVector ToSun = FVector(0, 0, 1); FLinearColor SunColor = FLinearColor::Black, Zenith = FLinearColor::Black, Horizon = FLinearColor::Black, Around = FLinearColor::Black; float Glow = 1.0f, SkyGate = 1.0f, Storm = 0.0f, Rain = 0.0f, Day = 1.0f; int32 Dimension = 0, Medium = 0;
 	FVector4f Sky[8]; float Mist = 1.0f; // the values S0..S4, A2, S5, S6 of the sky's material, for reflections
 	FVector4f U0 = FVector4f(0, 0, 0, 0), U1 = FVector4f(0, 0, 0, 0);

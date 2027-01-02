@@ -5,7 +5,7 @@
 #include "Entity/MCModelRuntime.h"
 
 class UMaterialInterface;
-struct FMCModelMesh { TArray<FVector> P, N; TArray<int32> T; TArray<FVector2D> UV, L; TArray<FColor> C; }; // L (light x 16) only where a mesh mixes lights
+struct FMCModelMesh { TArray<FVector> P, N; TArray<int32> T; TArray<FVector2D> UV, L; TArray<FColor> C; TArray<uint8> F; }; /* F: how squarely snow and rain have fallen on it (MCGpuModels::Fell); only if it is as long as P */ // L (light x 16) only where a mesh mixes lights
 
 // Where something stands, how it is turned and how large it is; every call works in the space reached so far.
 struct FMCPose

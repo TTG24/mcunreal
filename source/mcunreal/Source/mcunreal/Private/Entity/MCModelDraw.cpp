@@ -1,4 +1,5 @@
 #include "Entity/MCModelDraw.h"
+#include "Entity/MCGpuModels.h"
 #include "Entity/MCSkin3D.h"
 #include "RenderingThread.h"
 #include "Entity/MCSkins.h"
@@ -151,7 +152,7 @@ void MCModel_Emit(const mcm::ModelPart& P, FMCPose Ps, const FColor& Tint, uint8
 	Ps.Translate(P.x / 16.0, P.y / 16.0, P.z / 16.0);
 	if (P.zRot != 0) Ps.Rot(ZP, P.zRot); if (P.yRot != 0) Ps.Rot(YP, P.yRot); if (P.xRot != 0) Ps.Rot(XP, P.xRot);
 	if (P.xScale != 1 || P.yScale != 1 || P.zScale != 1) Ps.Scale(P.xScale, P.yScale, P.zScale);
-	const FVector L0 = GMCModelLight[0], L1 = GMCModelLight[1];
+	const FVector L0 = GMCModelLight[0], L1 = GMCModelLight[1]; const uint32 Way = !P.skipDraw && P.Def && P.Def->Faces.size() ? MCGpuModels::Fell(P.Def, Ps) : 0;
 	if (!P.skipDraw) for (const mcm::Polygon& G : FMCSkin3D::Of(*P.Def).Faces)
 	{
 		const FVector N = Ps.Normal(G.Normal[0], G.Normal[1], G.Normal[2]); const double Li = FMath::Min(1.0, (FMath::Max(0.0, L0 | N) + FMath::Max(0.0, L1 | N)) * 0.6 + 0.4);
@@ -164,7 +165,7 @@ void MCModel_Emit(const mcm::ModelPart& P, FMCPose Ps, const FColor& Tint, uint8
 			const FVector E1 = (At(1) - At(0)).GetSafeNormal() * Lift, E2 = (At(3) - At(0)).GetSafeNormal() * Lift;
 			Grow[0] += -E1 - E2; Grow[1] += E1 - E2; Grow[2] += E1 + E2; Grow[3] += E2 - E1;
 		}
-		int32 VI = 0;
+		int32 VI = 0; if (Way && O.F.Num() == O.P.Num()) { const uint8 On = MCGpuModels::FellOn(Way, G.Normal); for (size_t I = 0; I < std::size(G.V); ++I) O.F.Add(On); }
 		for (const mcm::Vertex& V : G.V) { const FVector W = Ps.Point(V.x / 16.0, V.y / 16.0, V.z / 16.0) + Grow[VI++ & 3]; O.P.Add(FVector(W.X, W.Z, W.Y) * 100.0 + Origin); O.N.Add(FVector(N.X, N.Z, N.Y)); O.UV.Add(FVector2D(V.u, 1.0 - V.v)); O.C.Add(C); }
 		O.T.Append({ B, B + 1, B + 2, B, B + 2, B + 3 });
 	}

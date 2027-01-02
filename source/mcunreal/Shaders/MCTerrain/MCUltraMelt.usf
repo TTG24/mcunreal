@@ -1,41 +1,70 @@
 // MCUltraMelt.usf: far land goes over into the sky that stands behind it. Fog has one colour and the sky has many (clouds, sunset, a storm), so hazy land stood before it like a paper cut, with a hard outline.
-// SkyCS keeps what the sky looks like all around, as the finished picture shows it. Where land hides it, the sky from right above goes on downwards. MeltPS lays that over the land, the more the farther and the thicker the air.
+// SkyCS keeps what the sky looks like all around. Where land hides it, the sky from right above goes on downwards. What is not in the picture right now follows the light all the same (Ref: as the light of the world is reckoned;
+// GainCS: as the visible part of the sky really changed), else a place seen at night stayed dark by day, and one seen in a flash stayed bright. MeltPS lays the sky over the land, the more the farther and the thicker the air,
+// and the veil of a storm over the sky itself: there it is one smooth function of the direction, the same for land and sky, so no line is left between the two.
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Private/SceneTexturesCommon.ush"
 #include "/Engine/Private/DeferredShadingCommon.ush"
 
 Texture2D<float4> Picture; // the picture with fog and clouds, before the upscaler
-Texture2D<float4> Past;
+Texture2D<float4> Past;  // colour times trust, trust: 1 just seen
+Texture2D<float4> Gain;  // one pixel a row
 SamplerState PastS;
 RWTexture2D<float4> Out;
 float4 GRect; // of the picture: left, top, width, height
 float2 MapSize;
 float PastOk;
-float4 Air; // blocks: how far one sees, 0; thickness of the storm for each block; 0
+float4 Air; // blocks: how far one sees; how high the clouds are over the eye; thickness of the storm for each block; how open the sky is over the eye, 0..1
 float4 Edge; // the land begins to melt, is gone; blocks
+float4 Ref;
+float4 RefWas; // the sky's light as it is reckoned, now and when Past was made
+float4 Mist;
+float4 MistSun;
+float4 ToSun; // colour of the storm, what the sun adds to it, where it stands
 
-float High(float V) { return V * V * 0.80 - 0.02; } // row of the map (0..1) to the height over the horizon, radians: finer near it
-float Row(float H) { return sqrt(saturate((H + 0.02) / 0.80)); }
-bool SkyAt(uint2 P, out float Depth) { Depth = ConvertFromDeviceZ(SceneTexturesStruct.SceneDepthTexture.Load(int3(P, 0)).r); if (abs(Depth - 2401.5) < 0.6) return true; /* the sky behind a storm: MCUltraRT.usf FinalCS */ if (Depth > 2e6) return true; return false; }
+float High(float V) { return V * V * 0.80 + 0.002; } // row of the map (0..1) to the height over the horizon, radians: finer near it
+float Row(float H) { return sqrt(saturate((H - 0.002) / 0.80)); }
+bool SkyAt(uint2 P, out float Depth) { Depth = ConvertFromDeviceZ(SceneTexturesStruct.SceneDepthTexture.Load(int3(P, 0)).r); return Depth > 2e6; }
+float3 WayOf(float2 Cell) { const float An = Cell.x / MapSize.x * 6.2831853, H = High(Cell.y / MapSize.y); return float3(cos(An) * cos(H), sin(An) * cos(H), sin(H)); }
+bool Seen(float2 Cell, out float3 Color) // the sky in the picture at this place of the map
+{
+	Color = 0; const float4 C = mul(float4(WayOf(Cell) * 100000.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); if (C.w <= 0) return false; const float2 U = C.xy / C.w * float2(0.5, -0.5) + 0.5; if (any(U <= 0.002) || any(U >= 0.998)) return false;
+	const uint2 Q = uint2(GRect.xy + U * GRect.zw); float Dp; if (!SkyAt(Q, Dp)) return false; Color = min(Picture.Load(int3(Q, 0)).rgb * View.OneOverPreExposure, 60.0); return true;
+}
+float3 RefStep() { return clamp((Ref.rgb + 1e-5) / (RefWas.rgb + 1e-5), 0.005, 200.0); }
+
+[numthreads(1, 1, 1)]
+void GainCS(uint2 Id : SV_DispatchThreadID) // how much brighter the visible sky is than it was kept: a flash, a jump of the time. For every row by itself, what is near it counts most: at night the horizon loses far more than the clouds over it
+{
+	float3 Now = 0, Was = 0; float N = 0; if (PastOk > 0.5) for (int y = -7; y <= 7; ++y)
+	{
+		const int Py = (int)Id.y + (abs(y) < 3 ? y : sign(y) * (abs(y) - 1) * (abs(y) - 1)); if (Py < 0 || Py >= (int)MapSize.y) continue; const float Wy = exp(-abs(Py - (int)Id.y) * 0.9) + 1e-4;
+		for (int x = 0; x < 32; ++x) { const int2 P = int2(x * 8 + (Py * 3 & 7), Py); const float4 W = Past.Load(int3(P, 0)); if (W.a < 0.6) continue; float3 C; if (!Seen(P + 0.5, C)) continue; Now += C * Wy; Was += W.rgb / W.a * Wy; N += Wy; }
+	}
+	float3 G = 1; if (N > 3e-4) { G = clamp((Now / N + 1e-5) / (Was / N * RefStep() + 1e-5), 0.002, 500.0); const float Off = abs(log2(max(dot(G, 0.3333), 1e-4))); G = lerp(1.0, G, smoothstep(0.05, 0.18, Off)); } // small differences are only the clouds that drift: added up over many pictures they would lead astray
+	Out[Id] = float4(G, 1);
+}
 
 [numthreads(8, 8, 1)]
 void SkyCS(uint2 P : SV_DispatchThreadID)
 {
-	if (any(P >= uint2(MapSize))) return; const float4 Was = PastOk > 0.5 ? Past.Load(int3(P, 0)) : 0; float3 Sum = 0; float N = 0; const float Turn = frac(View.StateFrameIndexMod8 * 0.618);
-	for (int k = 0; k < 6; ++k)
-	{
-		const float2 J = frac(float2(k * 0.7548 + Turn, k * 0.5698 + Turn * 1.7)); const float An = (P.x + J.x) / MapSize.x * 6.2831853, H = High((P.y + J.y) / MapSize.y); const float3 D = float3(cos(An) * cos(H), sin(An) * cos(H), sin(H)); const float4 C = mul(float4(D * 100000.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); if (C.w <= 0) continue;
-		const float2 U = C.xy / C.w * float2(0.5, -0.5) + 0.5; if (any(U <= 0.002) || any(U >= 0.998)) continue; const uint2 Q = uint2(GRect.xy + U * GRect.zw); float Dp; if (!SkyAt(Q, Dp)) continue; Sum += min(Picture.Load(int3(Q, 0)).rgb * View.OneOverPreExposure, 60.0); N += 1;
-	}
-	if (N > 0) { Sum /= N; Out[P] = float4(Was.a > 0 ? lerp(Was.rgb, Sum, 0.14) : Sum, 1); return; } // hidden or beside the picture
-	const float4 Up = PastOk > 0.5 && P.y + 1 < (uint)MapSize.y ? Past.Load(int3(P + uint2(0, 1), 0)) : 0, L = PastOk > 0.5 ? Past.Load(int3((P.x + (uint)MapSize.x - 1) % (uint)MapSize.x, P.y, 0)) : 0, R = PastOk > 0.5 ? Past.Load(int3((P.x + 1) % (uint)MapSize.x, P.y, 0)) : 0;
-	float4 To = Up * 6.0 + L + R; if (To.a <= 0) { Out[P] = Was; return; } To /= To.a; Out[P] = Was.a > 0 ? lerp(Was, To, 0.35) : To;
+	if (any(P >= uint2(MapSize))) return; const float3 Step = RefStep() * Gain.Load(int3(0, P.y, 0)).rgb; float4 Was = PastOk > 0.5 ? Past.Load(int3(P, 0)) : 0; Was.rgb *= Step; float3 Sum = 0; float N = 0; const float Turn = frac(View.StateFrameIndexMod8 * 0.618);
+	for (int k = 0; k < 6; ++k) { const float2 J = frac(float2(k * 0.7548 + Turn, k * 0.5698 + Turn * 1.7)); float3 C; if (Seen(P + J, C)) { Sum += C; N += 1; } }
+	if (N > 0) { Sum /= N; Out[P] = float4(Was.a > 0.02 ? lerp(Was.rgb / Was.a, Sum, max(lerp(1.0, 0.20, saturate(Was.a)), smoothstep(0.2, 0.9, abs(log2((Luminance(Sum) + 1e-4) / (Luminance(Was.rgb / Was.a) + 1e-4)))))) : Sum, 1); return; } // what was not seen for a while counts little
+	if (PastOk < 0.5) { Out[P] = 0; return; } // hidden or beside the picture
+	const float4 Up = P.y + 1 < (uint)MapSize.y ? Past.Load(int3(P + uint2(0, 1), 0)) : 0, L = Past.Load(int3((P.x + (uint)MapSize.x - 1) % (uint)MapSize.x, P.y, 0)), R = Past.Load(int3((P.x + 1) % (uint)MapSize.x, P.y, 0)); float4 To = Up * 6.0 + L + R; To.rgb *= Step;
+	const float Trust = max(Was.a * 0.975, To.a * 0.125 * 0.96); if (Trust < 0.004) { Out[P] = 0; return; } const float3 Mine = Was.a > 0.004 ? Was.rgb / Was.a : 0, Near = To.a > 0.004 ? To.rgb / To.a : Mine; Out[P] = float4((Was.a > 0.004 ? lerp(Mine, Near, 0.45 * saturate(To.a * 0.25)) : Near) * Trust, Trust);
 }
 
 void MeltPS(float4 Pos : SV_POSITION, out float4 Color : SV_Target0)
 {
-	const uint2 P = uint2(Pos.xy); Color = 0; float Depth; if (SkyAt(P, Depth)) discard; const float2 U = (Pos.xy - GRect.xy) / GRect.zw, S = (U - 0.5) * float2(2, -2); const float3 Rel = mul(float4(S * Depth, Depth, 1), View.ScreenToTranslatedWorld).xyz - View.TranslatedWorldCameraOrigin; const float Far = length(Rel) * 0.01; if (Far < 6.0) discard;
-	const FGBufferData G = GetGBufferDataUint(P); const float Open = max(smoothstep(0.02, 0.25, G.GBufferAO), smoothstep(90.0, 180.0, Far)); // it carries Java's sky light: what lies in a cave has no sky behind it. Nobody looks two hundred blocks through a cave
-	const float Storm = 1.0 - exp(-pow(Far * Air.z, 1.35)), Gone = smoothstep(Edge.x, Edge.y, Far), K = (1.0 - (1.0 - Storm) * (1.0 - Gone)) * Open; if (K < 0.004) discard;
-	const float3 D = Rel / (Far * 100.0); const float An = atan2(D.y, D.x) / 6.2831853; const float2 At = float2(An - floor(An), clamp(Row(asin(clamp(D.z, -1, 1)) + 0.004), 0.5 / MapSize.y, 1.0 - 0.5 / MapSize.y)); const float4 Sky = Past.SampleLevel(PastS, At, 0); if (Sky.a < 0.5) discard; Color = float4(Sky.rgb / Sky.a * View.PreExposure * K, K);
+	const uint2 P = uint2(Pos.xy); Color = 0; float Depth; const bool bSky = SkyAt(P, Depth); if (bSky) Depth = 1e6; const float2 U = (Pos.xy - GRect.xy) / GRect.zw, S = (U - 0.5) * float2(2, -2); const float3 Rel = mul(float4(S * Depth, Depth, 1), View.ScreenToTranslatedWorld).xyz - View.TranslatedWorldCameraOrigin; const float Far = length(Rel) * 0.01; if (Far < 6.0) discard; const float3 D = Rel / (Far * 100.0);
+	float K = 0; if (bSky) K = smoothstep(0.003, -0.003, D.z); /* under the horizon there is no sky, and where no land is either it goes on as at the horizon */ else
+	{
+		const FGBufferData G = GetGBufferDataUint(P); const float Open = max(smoothstep(0.02, 0.25, G.GBufferAO), max(smoothstep(90.0, 180.0, Far), Air.w * smoothstep(5.0, 26.0, Far))); // it carries Java's sky light: what lies in a cave has no sky behind it. Nobody looks two hundred blocks through a cave; and who stands under the open sky himself (Air.w) has the storm between him and every dark window: they were black specks in the haze
+		const float Storm = 1.0 - exp(-pow(Far * Air.z, 1.35)), Gone = smoothstep(Edge.x, Edge.y, Far); K = (1.0 - (1.0 - Storm) * (1.0 - Gone)) * Open;
+	}
+	const float Veil = Air.z > 1e-5 ? 1.0 - exp(-pow(min(Air.y / max(D.z, 1e-3), 900.0) * Air.z, 1.35)) : 0.0; if (K < 0.004 && (!bSky || Veil < 0.002)) discard; // how much of the storm stands before the sky in this direction
+	const float An = atan2(D.y, D.x) / 6.2831853; const float2 At = float2(An - floor(An), clamp(Row(asin(clamp(D.z, -1, 1))), 0.5 / MapSize.y, 1.0 - 0.5 / MapSize.y)); const float4 Sky = Past.SampleLevel(PastS, At, 0); const float3 Behind = Sky.a > 0.004 ? Sky.rgb / Sky.a : Ref.rgb, Haze = Mist.rgb + MistSun.rgb * (0.05 + 0.16 * pow(saturate(dot(D, ToSun.xyz)), 6.0));
+	const float Grain = (InterleavedGradientNoise(Pos.xy, View.StateFrameIndexMod8) - 0.5) * 0.004; if (bSky) { const float A = saturate(1.0 - (1.0 - K) * (1.0 - Veil)); Color = float4((Behind * K * (1.0 - Veil) + Haze * Veil) * (1.0 + Grain) * View.PreExposure, A); } else Color = float4(lerp(Behind, Haze, Veil) * (1.0 + Grain) * View.PreExposure * K, K);
 }
