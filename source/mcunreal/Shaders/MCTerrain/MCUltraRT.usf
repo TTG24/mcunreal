@@ -35,7 +35,7 @@ float4 Set8;         // glare of the sun, 1: Ray Reconstruction smooths (no filt
 float4 Push[16]; float4 Calm[4]; float4 Stir[16]; int4 Num; // who bends plants (as MCBlocks, radius); boats and swimmers, round them the swell lies down; what stirs the water now (place, radius, strength); how many: Push, Calm, Stir, puffs
 float4 Flash[2]; float4 FlashCol[2]; // a light for a moment: place (ray space), size; colour, how far it goes in blocks (0: a bolt, everywhere)
 Texture2D<float4> LandMap; Texture2D<float4> Ripple; // MCUltra.ush MCLand; the simulated surface, 8 cells a block, 64 blocks round and round: r height
-float4 Set10; /* ores that glow */ float4 Set9; /* swinging things 0..1, sandstorm, heat over the land, cold biomes */ float4 Bio[2]; float4 BioStyle; /* the little things of the biome: colour and how many; styles, birds, butterflies (Render/MCBiomeFx.h) */ float4 Held[4]; float4 HeldCol[4]; /* torches in hands: place, level; colour. How many: MoteNum.w */ Texture2D<float4> OpenTex; /* MCUltra.ush MCOpenSky */ Texture2D<float4> SheetTex; /* the skins of mobs, items, chests: MCUltra.h MCUltra_Sheet */ Texture2D<float4> MadeTex; /* what a LabPBR pack says of every pixel: MCLit_Made */ Texture2D<float> HighTex; /* how high the land lies: MCTerrainGpu.cpp MCHeights */ StructuredBuffer<float4> Puffs; RWStructuredBuffer<float4> MoteOut; StructuredBuffer<float4> Motes; int4 MoteNum; /* y: 1 = the rays draw ice and glass */ // puffs from the game, dust, embers, fireflies: three a piece
+float4 AirW[6]; int4 AirNum; /* the weather: MCUltra.h FMCUltraFx::Air; how many drops, flakes, grains, torn leaves */ float4 Set10; /* ores that glow */ float4 Set9; /* swinging things 0..1, sandstorm, heat over the land, cold biomes */ float4 Bio[2]; float4 BioStyle; /* the little things of the biome: colour and how many; styles, birds, butterflies (Render/MCBiomeFx.h) */ float4 Held[4]; float4 HeldCol[4]; /* torches in hands: place, level; colour. How many: MoteNum.w */ Texture2D<float4> OpenTex; /* MCUltra.ush MCOpenSky */ Texture2D<float4> SheetTex; /* the skins of mobs, items, chests: MCUltra.h MCUltra_Sheet */ Texture2D<float4> MadeTex; /* what a LabPBR pack says of every pixel: MCLit_Made */ Texture2D<float> HighTex; /* how high the land lies: MCTerrainGpu.cpp MCHeights */ StructuredBuffer<float4> Puffs; RWStructuredBuffer<float4> MoteOut; StructuredBuffer<float4> Motes; int4 MoteNum; /* y: 1 = the rays draw ice and glass */ // puffs from the game, dust, embers, fireflies: three a piece
 Texture2D<float4> VelocityTex; // of the engine: how every pixel moved
 float2 Size;         // of the picture that is worked out
 float  Scale;        // pixels of the full picture a pixel of it
@@ -519,13 +519,13 @@ float3 UnderAt(FHit R, float3 In, float3 Rf, bool bDry)
 bool OpenAbove(float3 Wb) { const int G = (int)(OpenTex.Load(int3(int2(floor(Wb.xy)) & 127, 0)).g * 255.0 + 0.5); return ((((int)floor(Wb.z + 0.01) - G + 128) & 255) - 128) >= 0; }
 float SandAt(float3 Wb, float Time)
 {
-	const float2 W = float2(0.92, 0.39), Q = float2(dot(Wb.xy, W), dot(Wb.xy, float2(-W.y, W.x))); const float A = MCNoise(float2(Q.x * 0.030 - Time * 0.42, Q.y * 0.055 + Wb.z * 0.05)), B = MCNoise(float2(Q.x * 0.11 - Time * 1.9, Q.y * 0.24 + Wb.z * 0.21 + 7.0)), D = MCNoise(float2(Q.x * 0.34 - Time * 6.1, Q.y * 0.9 + Wb.z * 0.8 + 19.0)); return (0.010 + 0.075 * A * A * (0.35 + 0.9 * B) + 0.035 * A * D * D);
+	const float2 W = float2(0.92, 0.39), Q = float2(dot(Wb.xy, W), dot(Wb.xy, float2(-W.y, W.x))); const float A = MCNoise(float2(Q.x * 0.030 - Time * 0.42, Q.y * 0.055 + Wb.z * 0.05)), B = MCNoise(float2(Q.x * 0.11 - Time * 1.9, Q.y * 0.24 + Wb.z * 0.21 + 7.0)), D = MCNoise(float2(Q.x * 0.34 - Time * 6.1, Q.y * 0.9 + Wb.z * 0.8 + 19.0)); return (0.006 + 0.090 * A * A * (0.20 + 1.15 * B * B) + 0.040 * A * D * D);
 }
 #endif
 [numthreads(8, 8, 1)]
 void FinalCS(uint2 P : SV_DispatchThreadID)
 {
-	bool bVeil = false; /* something thick before the open sky, a portal: the engine paints its clouds over all that is as far as the sky, also over the portal */ float4 Moves = float4(2, 0, 0, 0); // 2: moves as the surface of the water does
+	bool bStormSky = false, bVeil = false; /* something thick before the open sky, a portal: the engine paints its clouds over all that is as far as the sky, also over the portal */ float4 Moves = float4(2, 0, 0, 0); // 2: moves as the surface of the water does
 	ResolvedView = ResolveView(); if (any(P >= uint2(Size))) return; const uint2 Px = FullPx(P); float4 C = Input.Load(int3(P, 0)); float Wet = 0; const float Time = View.GameTime; const float3 Dir = normalize(RelAt(Px, 10000.0)); const float2 HSize = float2(FilterStep >> 16, FilterStep & 0xffff); const float2 Ha = (float2(P) + 0.5) / Size * HSize - 0.5; const int2 Hi = int2(floor(Ha)); const float2 Hf = frac(Ha); float4 Air = 0; { float Aw = 1e-5; for (int k = 0; k < 4; ++k) { const int2 O2 = int2(k & 1, k >> 1); const int3 S2 = int3(clamp(Hi + O2, 0, int2(HSize) - 1), 0); const float Ad = InputDepth.Load(S2).a, B = ((O2.x ? Hf.x : 1 - Hf.x) * (O2.y ? Hf.y : 1 - Hf.y) + 0.01) * (Ad > 0 ? exp(-abs(min(Ad, 1e6) - min(C.a, 1e6)) / min(C.a, 1e6) * 12.0) : 1.0) + 1e-5; Air += Input2.Load(S2) * B; Aw += B; } Air /= Aw; } // only from places as far away: the air behind a block does not spill over its edge
 	if (Air.a > 0.01) { const float2 Sh0 = (float2(MCNoise(float2(P.x * 0.035, P.y * 0.022 + Time * 3.1)), MCNoise(float2(P.x * 0.031 + 9.0, P.y * 0.025 + Time * 2.7))) - 0.5) * saturate(Air.a) * 1.8 * ViewRect.w / 1080.0; const float4 C2 = Input.Load(int3(clamp(int2(P) + int2(round(Sh0)), 0, int2(Size) - 1), 0)); if (C2.a > 150.0 && abs(C2.a - C.a) < C.a * 0.08) C.rgb = C2.rgb; } // never across an edge // hot air over lava
 #if MC_RAYS
@@ -603,17 +603,23 @@ void FinalCS(uint2 P : SV_DispatchThreadID)
 		}
 	#endif
 	#if MC_RAYS
-	[branch] if (Set9.y > 0.004 && Set3.w < 0.5)
+	[branch] if ((AirW[0].x + AirW[0].y > 0.01 || Set9.y > 0.004) && Set3.w < 0.5 && Set2.w < 0.5) // the veil of bad weather: sand, driven snow, curtains of rain
 	{
-		const float Ln = min(length(RelAt(Px, min(C.a, 1e6))), 110.0), Ro = InterleavedGradientNoise(P + 5.588238 * (float)((int)Set0.w & 7), 0); const float3 Mv = WorldBlocks(Eye) - Eye; float Tau = 0; for (int i = 0; i < 9; ++i) { const float U = (i + Ro) / 9.0, T = Ln * U * U, W = 2.0 * U * Ln / 9.0; const float3 Q = Eye + Dir * T, Wq = Q + Mv; if (max(abs(Q.x - Eye.x), abs(Q.y - Eye.y)) > 60.0 || OpenAbove(Wq)) Tau += SandAt(Wq, Time) * W * smoothstep(0.2, 2.5, T) * lerp(1.0, 0.25, saturate((Wq.z - 78.0) / 45.0)); }
-		Tau *= Set9.y * 1.5; const float3 Lit = (Zenith * 0.45 + Horizon * 0.55) * 0.80 + SunColor * (0.05 + 0.16 * pow(saturate(dot(Dir, Sun.xyz)), 6.0)); C.rgb = lerp(float3(0.92, 0.66, 0.38) * Lit, C.rgb, exp(-Tau));
+		const float Ln = min(length(RelAt(Px, min(C.a, 1e6))), 110.0), Ro = InterleavedGradientNoise(P + 5.588238 * (float)((int)Set0.w & 7), 0), Wild = AirW[0].w; const float3 Mv = WorldBlocks(Eye) - Eye; float3 Tau = 0; for (int i = 0; i < 9; ++i)
+		{
+			const float U = (i + Ro) / 9.0, T = Ln * U * U, W = 2.0 * U * Ln / 9.0; const float3 Q = Eye + Dir * T, Wq = Q + Mv; if (max(abs(Q.x - Eye.x), abs(Q.y - Eye.y)) < 60.0 && !OpenAbove(Wq)) continue; const float Soft = W * smoothstep(0.2, 2.5, T); const float2 Falls = LandMap.Load(int3(int2(floor(Wq.xy / 4.0)) & 127, 0)).rg;
+			if (Set9.y > 0.004) Tau.x += SandAt(Wq, Time) * Soft * lerp(1.0, 0.25, saturate((Wq.z - 78.0) / 45.0));
+			if (AirW[0].x > 0.01 && Falls.x > 0.3) { const float2 R = (Wq.xy - AirW[4].xy * 0.5) * 0.045; const float Cu = MCNoise(R), Fine = MCNoise(float2(dot(Wq.xy - AirW[4].xy, float2(-0.398, 0.917)) * 0.7, Wq.z * 0.05 + AirW[4].z * 0.05)); Tau.y += (0.35 + 1.5 * Cu * Cu + 0.5 * Fine * Cu) * Soft; }
+			if (AirW[0].y > 0.01 && Falls.y > 0.3) { const float2 R = Wq.xy - AirW[4].xy; const float A = MCNoise(R * 0.040 + Wq.z * 0.03), B = MCNoise(R * 0.17 + float2(Wq.z * 0.23, 5.0)); Tau.z += (0.25 + 1.3 * A * (0.4 + 0.9 * B)) * Soft; }
+		}
+		Tau *= float3(Set9.y * 1.5 * (1.0 + 0.45 * Wild), AirW[0].x * AirW[1].w * (0.0030 + 0.0085 * Wild), min(AirW[0].y * AirW[1].w, 1.8) * (0.0045 + 0.0135 * Wild * Wild)); const float All = dot(Tau, 1.0); const float3 Sky0 = Zenith * 0.45 + Horizon * 0.55, Lit = Sky0 * 0.80 + SunColor * (0.05 + 0.16 * pow(saturate(dot(Dir, Sun.xyz)), 6.0)); const float3 Of = (AirW[5].rgb * Tau.x + AirW[1].rgb * 0.92 * Tau.y + AirW[1].rgb * 1.12 * Tau.z) / max(All, 1e-5); if (C.a > 1.9e6 && smoothstep(0.10, 0.75, All) > InterleavedGradientNoise(P + 2.3 * (float)((int)Set0.w & 7), 1)) bVeil = bStormSky = true; /* before the open sky too: else the storm ended at the edge of the land */ C.rgb = lerp(Of * Lit + FlashCol[0].rgb * (Flash[0].w > 0 && FlashCol[0].w <= 0 ? 0.02 : 0.0), C.rgb, exp(-All));
 	}
 	#endif
 	[branch] if ((int)(SkyS[4].x + 0.5) == 2 && Set2.w < 0.5 && Set3.w < 0.5 && Dir.z < -0.004 && C.a < 1.9e6) // the clouds one looks down on: the sky, which draws the others, lies behind the land
 	{
 		const float Ez = WorldBlocks(Eye).z; if (Ez > SkyS[3].z) { const float Till = length(RelAt(Px, C.a)); const float4 Cd = MCBoxCloudsTo(Dir, SkyS[3].z, SkyS[4].z, SkyS[4].w, lerp(lerp(0.70, 0.60, SkyS[0].w), 0.30, SkyS[2].x), SkyS[0].z > -0.05 ? SkyS[0].xyz : SkyS[1].xyz, SunColor / PI * 0.85 * (1.0 - 0.80 * SkyS[2].y), (Zenith + Horizon) * 0.25 * 1.1 * (1.0 - 0.45 * SkyS[2].y), (int)SkyS[4].y, Till); C.rgb = lerp(C.rgb, Cd.rgb, Cd.a); }
 	}
-	C.rgb += Air.rgb; if (bVeil) { C.a = 2400.0; Wet = 1; Moves = float4(2, 0, 0, 0); } Out[P] = float4(min(max(C.rgb, 0), 200.0) * View.PreExposure, C.a); Out2[P] = Wet > 0.5 ? Moves : 0;
+	C.rgb += Air.rgb; if (bVeil) { C.a = bStormSky ? 2401.5 : 2400.0; Wet = 1; Moves = float4(2, 0, 0, 0); } Out[P] = float4(min(max(C.rgb, 0), 200.0) * View.PreExposure, C.a); Out2[P] = Wet > 0.5 ? Moves : 0;
 }
 
 // ---- the surface of water that is stirred: waves on a grid, a step of 1/60 s ----
@@ -704,6 +710,39 @@ void MoteCS(uint Id : SV_DispatchThreadID)
 	}
 	MoteOut[Id * 3] = A; MoteOut[Id * 3 + 1] = B; MoteOut[Id * 3 + 2] = C;
 }
+
+// ---- the weather: every drop, flake and grain falls by itself ----
+// Light on something in the open that is too small and too many to ask a ray for each
+float3 OpenLight(float3 P, float Near)
+{
+	float3 L = AroundAt(0.0) + (Zenith * 0.6 + Horizon * 0.4) * 0.55 + SunColor * 0.10; [branch] if (Near > 0.0) { if (MoteNum.w > 0) L += HeldAt(P, 0, 0, true) * 0.22; const uint2 R = LampCell(P); for (uint k = 0; k < min(R.y, 6u); ++k) { float3 At; float Away; L += LampPower(LightList[R.x + k], P, 0, At, Away) * 0.30; } } for (int f = 0; f < 2; ++f) if (Flash[f].w > 0) { const float Rg = FlashCol[f].w, Ln = length(Flash[f].xyz - P); L += FlashCol[f].rgb * 0.25 * (Rg > 0 ? Pow2(saturate(1.0 - Ln / Rg)) : 1.0); } return L;
+}
+int GroundOver(float2 Wb, float Near) { const int G = (int)(OpenTex.Load(int3(int2(floor(Wb)) & 127, 0)).g * 255.0 + 0.5), E = (int)floor(Near); return E + (((G - E + 128) & 255) - 128); } // the first free block over the ground, in blocks as WorldBlocks
+[numthreads(64, 1, 1)]
+void WeatherCS(uint Id : SV_DispatchThreadID)
+{
+	ResolvedView = ResolveView(); const int4 N = int4(AirNum.x, AirNum.x / 8, AirNum.y, AirNum.z); const uint All = (uint)(dot(N, 1) + AirNum.w); if (Id >= All) return; float4 A = 0, B = 0, C = 0; const float Time = View.GameTime; const float3 We = WorldBlocks(Eye);
+	int K = (int)Id, Sort = 0, Of = N.x; if (K >= Of) { K -= Of; Of = N.y; ++Sort; if (K >= Of) { K -= Of; Of = N.z; ++Sort; if (K >= Of) { K -= Of; Of = N.w; ++Sort; if (K >= Of) { K -= Of; Of = AirNum.w; ++Sort; } } } }
+	const float4 H = float4(MCHash(float2(K, 1.3 + Sort)), MCHash(float2(K, 7.7 + Sort)), MCHash(float2(K, 13.1 + Sort)), MCHash(float2(K, 23.9 + Sort))); const float H2 = MCHash(float2(K, 31.7)), Part0 = (K + 0.5) / max(Of, 1), Own = floor(H.w * 8.0) / 16.0; // Own: a bit faster or slower; whole sixteenths, so that it fits when the count begins anew
+	const float3 Wind = float3(AirW[3].xy, 0); const float Wild = AirW[0].w; [branch] if (Sort == 1) // splashes: always another place
+	{
+		const float Len = 0.34, Tc = Time / Len + H.w, Cyc = floor(Tc), Ph = Tc - Cyc; const float2 At = (float2(MCHash(float2(K, fmod(Cyc, 977.0))), MCHash(float2(fmod(Cyc, 991.0), K + 0.5))) - 0.5) * 26.0, Wb = We.xy + At; const float Gz = GroundOver(Wb, We.z); const float3 P = float3(Eye.xy + At, Eye.z + Gz - We.z + 0.9); const float Ln = length(P - Eye);
+		if (abs(Gz - We.z) < 14.0 && Ln < 13.0 && dot(P - Eye, View.ViewForward) > -0.5 && LandMap.Load(int3(int2(floor(Wb / 4.0)) & 127, 0)).r > 0.3 && H2 < saturate(AirW[0].x)) { const FHit G = Trace(P, float3(0, 0, -1), 0.0, 2.2, 3, false); if (G.T > 0.0) { A = float4(P - Eye - float3(0, 0, G.T), (0.030 + 0.035 * H.y) * AirW[3].w * (0.7 + 0.5 * Ph)); A.z += A.w * 0.9; const float Al = (1.0 - Ph) * saturate((13.0 - Ln) * 0.3) * 0.75; B = float4(OpenLight(P, 1.0) * 1.05 * Al, Al * 0.45); C.w = 11.0 + min(Ph, 0.98); } }
+		MoteOut[Id * 3] = A; MoteOut[Id * 3 + 1] = B; MoteOut[Id * 3 + 2] = C; return;
+	}
+	const int Lay = Part0 < 0.24 ? 0 : Part0 < 0.58 ? 1 : 2; const float Box = Sort == 4 ? 32.0 : Lay == 0 ? 16.0 : Lay == 1 ? 32.0 : 64.0, Tw = Time * (0.6 + H.w) + H.x * 40.0; const float3 Curl = float3(sin(Tw * 1.3) + 0.5 * sin(Tw * 2.9 + 1.0), cos(Tw * 1.1) + 0.5 * sin(Tw * 3.3), 0.6 * sin(Tw * 0.9 + 2.0));
+	float3 Went, Vel; float Kz = 0.8125 + Own; if (Sort == 0) { Went = float3(AirW[4].xy, -AirW[4].z * Kz); Vel = float3(Wind.xy, -AirW[3].z * Kz); } else if (Sort == 2) { Went = float3(AirW[4].xy * (0.75 + Own * 0.5), -AirW[4].w * Kz) + Curl * lerp(0.35, 0.16, Wild); Vel = float3(Wind.xy * (0.75 + Own * 0.5), -(1.9 + 1.3 * Wild) * Kz) + Curl.yzx * lerp(0.4, 1.2, Wild); } else if (Sort == 3) { Went = float3(AirW[4].xy * (0.75 + Own), -AirW[4].w * 0.25) + Curl * 0.2; Vel = float3(Wind.xy * (0.75 + Own), -0.6) + Curl * 0.8; } else { Went = float3(AirW[4].xy * (0.625 + Own * 0.5), -AirW[4].w * 0.5) + Curl * float3(0.9, 0.9, 1.5); Vel = Wind; }
+	const float3 Rel = (frac(H.xyz + (Went - We) / Box) - 0.5) * Box; const float Ln = length(Rel); float Fade = saturate((Box * 0.5 - Ln) / (Box * 0.14)) * (Lay && Sort != 4 ? saturate((Ln - Box * 0.16) / (Box * 0.08)) : saturate((Ln - 0.35) * 2.0)); const float3 P = Eye + Rel, Wb = We + Rel;
+	[branch] if (Fade > 0.0 && dot(Rel, View.ViewForward) > -0.3 && OpenAbove(Wb))
+	{
+		const float2 Falls = LandMap.Load(int3(int2(floor(Wb.xy / 4.0)) & 127, 0)).rg; const float Near = Lay == 0 && Ln < 9.0 ? 1.0 : 0.0, Thick = MCNoise((Wb.xy - AirW[4].xy * 0.5) * 0.06);
+		if (Sort == 0) { if (Falls.x > 0.15 + 0.7 * H2 && H2 < saturate(AirW[0].x) * (0.55 + 0.75 * Thick + 0.3 * (1.0 - Wild))) { const float Al = Fade * (Lay == 0 ? 0.46 : Lay == 1 ? 0.42 : 0.34); A = float4(Rel, (Lay == 0 ? 0.0055 : Lay == 1 ? 0.0095 : 0.017) * AirW[3].w * (0.8 + 0.5 * H.y)); B = float4(OpenLight(P, Near) * 1.15 * Al, Al * 0.55); C = float4(Vel * (Lay == 0 ? 0.016 : Lay == 1 ? 0.022 : 0.030) * (0.8 + 0.4 * H.y), 3); } }
+		else if (Sort == 2) { if (Falls.y > 0.15 + 0.7 * H2 && H2 < saturate(AirW[0].y) * (0.65 + 0.6 * Thick)) { const float Al = Fade * 0.92, Sz = (Lay == 0 ? 0.016 : Lay == 1 ? 0.027 : 0.046) * (0.7 + 0.8 * H.y * H.y); A = float4(Rel, Sz * 1.5); B = float4(OpenLight(P, Near) * lerp(0.80, 1.55, H2 * H2) * Al, Al); if (length(Wind.xy) > 6.0) { A.w = Sz * 0.95; C = float4(Vel * 0.010, 3); } else C.w = 12; } }
+		else if (Sort == 3) { const float Low = exp(-max(Wb.z - GroundOver(Wb.xy, Wb.z), 0.0) * 0.16); if (H2 < Set9.y * (0.3 + 0.9 * Low)) { const float Al = Fade * 0.72; A = float4(Rel, (Lay == 0 ? 0.0045 : Lay == 1 ? 0.008 : 0.016) * (0.7 + 0.8 * H.y)); B = float4(AirW[5].rgb * OpenLight(P, Near) * lerp(0.35, 2.1, H.y * H.y) * Al, Al); C = float4(Vel * 0.0075 * (0.7 + 0.8 * H.z), 3); } }
+		else if (H2 < AirW[2].w) { const float Al = Fade; A = float4(Rel, 0.030 + 0.034 * H.y); B = float4(AirW[2].rgb * OpenLight(P, Ln < 9.0 ? 1.0 : 0.0) * (1.15 + 0.5 * sin(Tw * 9.0)) * Al, Al); C.w = 13.0 + 0.98 * frac(Tw * 0.9); }
+	}
+	MoteOut[Id * 3] = A; MoteOut[Id * 3 + 1] = B; MoteOut[Id * 3 + 2] = C;
+}
 #endif
 struct FMote { float4 Pos : SV_POSITION; float2 At : TEXCOORD0; nointerpolation float4 Light : TEXCOORD1; nointerpolation float4 More : TEXCOORD2; float Deep : TEXCOORD3; };
 FMote MoteVS(uint V : SV_VertexID, uint I : SV_InstanceID)
@@ -712,16 +751,19 @@ FMote MoteVS(uint V : SV_VertexID, uint I : SV_InstanceID)
 	if (Kind == 6 || Kind == 7) { const float K = A.z; const float2 At = Kind == 6 ? A.xy : A.xy * lerp(0.55, -1.15, (K - 1.0) / 4.0); const float Sz = Kind == 6 ? 0.85 : 0.05 + 0.055 * frac(K * 0.618); O.Pos = float4(At + E * Sz * float2(1.0 / Asp, 1.0), 0.5, 1); O.More.w = K; return O; }
 	const float3 P = A.xyz * 100.0; float3 X = View.ViewRight, Y = View.ViewUp; float Sx = A.w * 100.0, Sy = Sx; if ((Kind == 3 || Kind == 10) && dot(C.xyz, C.xyz) > 1e-8) { const float Ln = length(C.xyz); Y = C.xyz / Ln; X = normalize(cross(Y, normalize(P)) + 1e-5); Sy += Ln * 100.0; } else if (Kind == 2) { const float An = frac(C.w) * 6.283 + C.x; X = View.ViewRight * cos(An) + View.ViewUp * sin(An); Y = View.ViewUp * cos(An) - View.ViewRight * sin(An); }
 	const float Dv = max(dot(P, View.ViewForward), 1.0), Px = Dv * 1.4 / ViewRect.w; float Dim = 1.0; if (Sx < Px && Kind != 2) { Dim = Kind == 3 ? Sx / Px : Pow2(Sx / Px); Sx = Px; Sy = max(Sy, Px); } O.Light *= Dim; /* never smaller than a pixel: fainter instead, or it would flicker */
-	O.Pos = mul(float4(P + View.TranslatedWorldCameraOrigin + X * E.x * Sx + Y * E.y * Sy, 1), View.TranslatedWorldToClip); O.Deep = O.Pos.w; return O;
+	O.Pos = mul(float4(P + View.TranslatedWorldCameraOrigin + X * E.x * Sx + Y * E.y * Sy, 1), View.TranslatedWorldToClip); O.Deep = O.Pos.w; if (FilterStep == 99) O.Pos.xy -= View.TemporalAAJitter.xy * O.Pos.w; /* over the finished picture, which does not tremble */ return O;
 }
 void MotePS(FMote I, out float4 Color : SV_Target0)
 {
-	const int Kind = (int)(I.More.x + 0.5); const float R = length(I.At); float4 L = I.Light; float K = 0; if (Kind < 6 || Kind > 7) { const float Behind = Input.Load(int3(I.Pos.xy - ViewRect.xy, 0)).a, Soft = Kind == 2 ? I.More.z * 60.0 + 5.0 : 4.0; K = saturate((Behind - I.Deep) / Soft); if (K <= 0) discard; }
+	const int Kind = (int)(I.More.x + 0.5); const float R = length(I.At); float4 L = I.Light; float K = 0; if (Kind < 6 || Kind > 7) { const float Behind = Input.Load(int3((I.Pos.xy - ViewRect.xy) * Scale, 0)).a, Soft = Kind == 2 ? I.More.z * 60.0 + 5.0 : 4.0; K = saturate((Behind - I.Deep) / Soft); if (K <= 0) discard; }
 	if (Kind == 1) K *= Pow2(saturate(1.0 - R)); else if (Kind == 2) { const float N = MCFbm(I.At * 2.1 + I.More.y * 91.0, 4) + 0.35 * MCNoise(I.At * 9.0 + I.More.y * 37.0); K *= smoothstep(0.0, 0.55, (1.0 - R) * 1.25 + N * 0.75 - 0.62) * saturate((I.Deep - 25.0) / 60.0); } else if (Kind == 3) { const float Ax = abs(I.At.x); K *= exp(-Ax * Ax * 14.0) * 0.6 + Pow2(saturate(1.0 - Ax)) * 0.3; K *= saturate((1.0 - abs(I.At.y)) * 6.0); } else if (Kind == 4) K *= all(abs(I.At) < 0.75) ? 1.0 : 0.0; else if (Kind == 5) K *= smoothstep(0.62, 0.93, R) * (1.0 - smoothstep(0.94, 1.0, R));
 	else if (Kind == 6) { const float An = atan2(I.At.y, I.At.x), Ray = pow(0.5 + 0.5 * cos(An * 6.0 + 0.4), 22.0) * 0.8 + pow(0.5 + 0.5 * cos(An * 9.0 + 2.0), 40.0) * 0.4; K = exp(-R * 6.0) * 0.10 + exp(-R * 24.0) * 1.1 + Ray * exp(-R * 6.0) * 0.16; K *= saturate((1.0 - R) * 4.0); }
 	else if (Kind == 7) { const float Rg = (1.0 - smoothstep(0.86, 1.0, R)) * (0.35 + 0.65 * smoothstep(0.45, 0.95, R)); K = Rg * 0.020; const float3 T[4] = { float3(1.0, 0.55, 0.25), float3(0.35, 0.9, 0.5), float3(0.4, 0.55, 1.0), float3(0.9, 0.45, 0.8) }; L.rgb *= T[(uint)I.More.w & 3]; }
 	else if (Kind == 8) { const float Ax = abs(I.At.x), Fy = sin(I.More.y * 6.2831853) * 0.62 * Ax - 0.18 * Ax * Ax; K *= abs(I.At.y - Fy) < 0.05 + 0.13 * (1.0 - Ax) && Ax < 0.98 ? 1.0 : 0.0; } // a bird: two wings that beat
 	else if (Kind == 9) { const float Wd = 0.16 + 0.80 * abs(cos(I.More.y * 6.2831853)); const float2 Q = float2(abs(I.At.x) / Wd, I.At.y); const float Up = length((Q - float2(0.48, 0.28)) * float2(1.0, 1.15)), Lo = length((Q - float2(0.40, -0.38)) * float2(1.15, 1.2)); const bool bBody = abs(I.At.x) < 0.07 && abs(I.At.y) < 0.55; K *= bBody || Up < 0.50 || Lo < 0.38 ? 1.0 : 0.0; L.rgb *= bBody || (Up > 0.40 && Lo > 0.30) ? 0.12 : 1.0; } // a butterfly
+	else if (Kind == 11) { float Sp = 0; for (int j = 0; j < 5; ++j) { const float Hj = frac(j * 0.618 + 0.2), Px = (j - 2) * 0.42 * (0.35 + I.More.y), Py = -0.9 + (2.6 + 2.2 * Hj) * I.More.y * (1.05 - I.More.y); const float2 Dq = I.At - float2(Px, Py); Sp += exp(-dot(Dq, Dq) * 70.0); } K *= saturate(Sp * 1.3 + exp(-Pow2((I.At.y + 0.85) * 9.0) - Pow2(I.At.x / (0.25 + 0.7 * I.More.y)) * 2.0) * 0.5 * (1.0 - I.More.y)); } // a splash: a few small drops that jump up
+	else if (Kind == 12) K *= 1.0 - smoothstep(0.45, 1.0, R); // a flake: soft at its edge, and it covers
+	else if (Kind == 13) { const float An = I.More.y * 6.2831853; const float2 Q = float2(I.At.x * cos(An) - I.At.y * sin(An), I.At.x * sin(An) + I.At.y * cos(An)) / float2(1.0, 0.25 + 0.55 * abs(sin(An * 2.0))); K *= abs(Q.x) + abs(Q.y) * 0.9 < 0.95 ? 1.0 : 0.0; } // a torn leaf that tumbles
 	else if (Kind == 10) { const float Tt = I.At.y * 0.5 + 0.5, Ax = abs(I.At.x) / lerp(0.10, 1.0, Tt); K *= exp(-Ax * Ax * 3.2) * saturate((1.0 - abs(I.At.x)) * 5.0) * pow(saturate(1.0 - Tt), 1.4) * saturate(Tt * 30.0) * (0.35 + 0.65 * exp(-Tt * 3.0)); } // a ray of light: narrow and bright where it comes from
 	Color = float4(L.rgb * K * View.PreExposure, saturate(L.a * K));
 }

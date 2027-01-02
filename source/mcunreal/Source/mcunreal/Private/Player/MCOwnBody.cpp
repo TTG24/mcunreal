@@ -1,5 +1,6 @@
 #include "Player/MCOwnBody.h"
 #include "Engine/World.h"
+#include "Entity/MCCape.h"
 #include "Entity/MCEntityKeys.generated.h"
 #include "Entity/MCEntityRender.h"
 #include "Entity/MCEntityStore.h"
@@ -27,7 +28,7 @@ FMCEquipItem Worn(const FMCHudState::FSlot& S)
 FVector2D LightAt(const UWorld* World, const FVector& P, bool bSky) { const UMCWorldManager* W = World->GetSubsystem<UMCWorldManager>(); const int32 X = FMath::FloorToInt32(P.X), Y = FMath::FloorToInt32(P.Y), Z = FMath::FloorToInt32(P.Z); return W ? FVector2D(W->GetBlockLight(X, Y, Z), bSky ? W->GetSkyLight(X, Y, Z) : 0) * 16 : FVector2D(0, 0); }
 void ForRays(FMCLivingVisual& V, const UWorld* World, float Partial) // ULTRA: one sees one's own shadow, and oneself in water, without F5 too. Only the rays get this body, and only what is solid of it
 {
-	FMCItemMeshes All; const FVector At = V.Place(Partial); if (!V.EmitTo(FMCPose(), Partial, LightAt(World, GMCPlayer.CameraPos(Partial), true), All)) return; for (const auto& M : All) { const FString& T = M.Key; const bool bThin = T.Len() > 2 && T[T.Len() - 2] == '|'; if (!bThin && T[0] != '@' && !T.StartsWith(TEXT("glint/")) && !T.Contains(TEXT("shadow"))) MCGpuModels::Me(M.Value, MCWorldTextureMaterial(T, false), FVector(At.X, At.Z, At.Y) * 100); }
+	FMCItemMeshes All; const FVector At = V.Place(Partial); const FMCCapeScope Here(World, At); if (!V.EmitTo(FMCPose(), Partial, LightAt(World, GMCPlayer.CameraPos(Partial), true), All)) return; for (const auto& M : All) { const FString& T = M.Key; const bool bThin = T.Len() > 2 && T[T.Len() - 2] == '|'; if (!bThin && T[0] != '@' && !T.StartsWith(TEXT("glint/")) && !T.Contains(TEXT("shadow"))) MCGpuModels::Me(M.Value, MCWorldTextureMaterial(T, false), FVector(At.X, At.Z, At.Y) * 100); }
 }
 }
 

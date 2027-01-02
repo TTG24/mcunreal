@@ -39,7 +39,7 @@ void AMCUnrealPlayerController::McMouseLook()
 
 void AMCUnrealPlayerController::UpdateMcView()
 {
-	FMCPlayerPhysics& P = GMCPlayer; APawn* Pawn_ = GetPawn(); if (!P.bValid) return; McZoomKey(GetWorld()->GetDeltaSeconds()); McMouseLook(); if (!Pawn_ || !Connection) return; UMCConnection& C = *Connection; const float T = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0); const bool bFront = McCameraType == FromFront; auto Num = [](const TCHAR* Option) { return (float)GMCOptions.Get(Option); };
+	FMCPlayerPhysics& P = GMCPlayer; APawn* Pawn_ = GetPawn(); McZoomKey(GetWorld()->GetDeltaSeconds()); /* also without a player: a zoom that was switched on must not come along into the next world */ if (!P.bValid) return; McMouseLook(); if (!Pawn_ || !Connection) return; UMCConnection& C = *Connection; const float T = (float)FMath::Clamp(McTickAccum / 0.05, 0.0, 1.0); const bool bFront = McCameraType == FromFront; auto Num = [](const TCHAR* Option) { return (float)GMCOptions.Get(Option); };
 	const FMCEntityRecord* Other = P.CameraEntityId && P.CameraEntityId != C.JoinGamePlayerId ? C.EntityStore.Find(P.CameraEntityId) : nullptr; const bool bOwn = !P.CameraEntityId || P.CameraEntityId == C.JoinGamePlayerId; const FMCEntityRecord& Who = Other ? *Other : C.Self; // out of whose eyes
 
 	FVector Eye = P.CameraPos(T); const FVector Feet = FMath::Lerp(P.PrevPos, P.Pos, (double)T); if (C.Self.Vehicle) Eye += C.EntityStore.CartOffset(C.Self.Vehicle, T); MCSoundManager::Frame(Eye, McYaw, McPitch); float Yaw = McYaw - GMCRideYawLag * (1 - T), Pitch = McPitch; if (Other) { Eye = Other->GetRenderPos() + FVector(0, CamFx.EyeHeight(T), 0); Yaw = Other->GetRenderYaw(); Pitch = Other->GetRenderPitch(); } if (bFront) { Yaw += 180; Pitch = -Pitch; }

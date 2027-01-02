@@ -7,6 +7,7 @@
 #include "MCUnreal.h"
 #include "World/MCBlockRegistry.h"
 #include "World/MCModels.h"
+#include "World/MCEnvironment.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
@@ -18,6 +19,7 @@
 #include "Misc/Timespan.h"
 #include <atomic>
 
+static TAutoConsoleVariable<int32> CVarFarLod(TEXT("mc.world.lod"), 1, TEXT("The option Simple Far Land: chunks beyond the normal distance are made of blocks of two and four"));
 static TAutoConsoleVariable<int32> CVarMeshPool(
 	TEXT("mc.perf.pool"), 1,
 	TEXT("PERF JOB 2: 1 = section mesh builds run on the 2-thread MeshJobPool (sphere-order priority), "
@@ -132,9 +134,9 @@ namespace
 				GRunning++;
 				FMCJobWorldAccess WA(Job.CX, Job.CZ, Job.Neighbors.GetData(), Job.bFar);
 				const double T0 = FPlatformTime::Seconds();
-				FMCChunkMeshData Mesh = FMC_BuildChunkMesh(*Job.Neighbors[4], GMCBlockRegistry, WA, Job.bFar);
+				const bool bLod = Job.bFar && CVarFarLod.GetValueOnAnyThread() != 0 && FMCEnvironment::Get().HasSkyLight(); FMCChunkMeshData Mesh = bLod ? FMC_BuildLodMesh(*Job.Neighbors[4], Job.Neighbors, GMCBlockRegistry, WA) : FMC_BuildChunkMesh(*Job.Neighbors[4], GMCBlockRegistry, WA, Job.bFar);
 				TUniquePtr<FMCLookLamps> Lamps; if (MCLook_On() && !Job.bFar) Lamps = MakeUnique<FMCLookLamps>(Job.CX, Job.CZ, [&Job](int32 dX, int32 dZ) { return Job.Neighbors[(dZ + 1) * 3 + dX + 1].Get(); }); const FMCLookLamps::FUse Use(Lamps.Get()); // the realistic look: block light with colour
-				if (Job.bFar) MCMesh_ForFar(Mesh, Job.Neighbors, Job.CX, Job.CZ);
+				if (Job.bFar && !bLod) MCMesh_ForFar(Mesh, Job.Neighbors, Job.CX, Job.CZ);
 				MCMesh_Clear(Mesh, Job.CX, Job.CZ);
 				MCMesh_ForGpu(Mesh, Job.CX, Job.CZ);
 				const double BuildMs = (FPlatformTime::Seconds() - T0) * 1000.0;
@@ -185,6 +187,8 @@ void MCMesh_ForGpu(FMCChunkMeshData& M, int32 CX, int32 CZ) // any thread
 	if (M.Gpu) return; const FMCAtlasLayout& A = MCAtlas();
 	const TArray<int32> Q = QuadsOf(M.SolidTris);
 	M.Gpu = MCTerrainGpu_Pack(CX, CZ, Q.Num(), [&M, &Q](int32 i) { const FMCVertex& V = M.SolidVerts[Q[i]]; return FMCGpuSourceVertex{ V.Pos, V.UV, V.Color, V.BlockLight, V.SkyLight, MCLook_Hue(V.Pos, V.BlockLight) }; }, A.W, A.H); M.SolidVerts.Empty(); M.SolidTris.Empty();
+	if (!M.FarVerts.Num() || !M.Gpu) return; const TArray<int32> F = QuadsOf(M.FarTris); const TSharedPtr<FMCGpuColumn> Far = MCTerrainGpu_Pack(CX, CZ, F.Num(), [&M, &F](int32 i) { const FMCVertex& V = M.FarVerts[F[i]]; return FMCGpuSourceVertex{ V.Pos, V.UV, V.Color, V.BlockLight, V.SkyLight, MCLook_Hue(V.Pos, V.BlockLight) }; }, A.W, A.H); M.FarVerts.Empty(); M.FarTris.Empty();
+	if (Far && Far->Half == M.Gpu->Half) MCTerrainGpu_Join(*M.Gpu, *Far); // both lie on the card, and it draws one or the other
 }
 
 // A far chunk: what no light of the sky reaches and what does not lie open under it (the ground below deep water) are caves, and nobody sees them from there.

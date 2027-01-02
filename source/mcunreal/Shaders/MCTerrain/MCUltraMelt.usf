@@ -1,0 +1,41 @@
+// MCUltraMelt.usf: far land goes over into the sky that stands behind it. Fog has one colour and the sky has many (clouds, sunset, a storm), so hazy land stood before it like a paper cut, with a hard outline.
+// SkyCS keeps what the sky looks like all around, as the finished picture shows it. Where land hides it, the sky from right above goes on downwards. MeltPS lays that over the land, the more the farther and the thicker the air.
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/SceneTexturesCommon.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+
+Texture2D<float4> Picture; // the picture with fog and clouds, before the upscaler
+Texture2D<float4> Past;
+SamplerState PastS;
+RWTexture2D<float4> Out;
+float4 GRect; // of the picture: left, top, width, height
+float2 MapSize;
+float PastOk;
+float4 Air; // blocks: how far one sees, 0; thickness of the storm for each block; 0
+float4 Edge; // the land begins to melt, is gone; blocks
+
+float High(float V) { return V * V * 0.80 - 0.02; } // row of the map (0..1) to the height over the horizon, radians: finer near it
+float Row(float H) { return sqrt(saturate((H + 0.02) / 0.80)); }
+bool SkyAt(uint2 P, out float Depth) { Depth = ConvertFromDeviceZ(SceneTexturesStruct.SceneDepthTexture.Load(int3(P, 0)).r); if (abs(Depth - 2401.5) < 0.6) return true; /* the sky behind a storm: MCUltraRT.usf FinalCS */ if (Depth > 2e6) return true; return false; }
+
+[numthreads(8, 8, 1)]
+void SkyCS(uint2 P : SV_DispatchThreadID)
+{
+	if (any(P >= uint2(MapSize))) return; const float4 Was = PastOk > 0.5 ? Past.Load(int3(P, 0)) : 0; float3 Sum = 0; float N = 0; const float Turn = frac(View.StateFrameIndexMod8 * 0.618);
+	for (int k = 0; k < 6; ++k)
+	{
+		const float2 J = frac(float2(k * 0.7548 + Turn, k * 0.5698 + Turn * 1.7)); const float An = (P.x + J.x) / MapSize.x * 6.2831853, H = High((P.y + J.y) / MapSize.y); const float3 D = float3(cos(An) * cos(H), sin(An) * cos(H), sin(H)); const float4 C = mul(float4(D * 100000.0 + View.TranslatedWorldCameraOrigin, 1), View.TranslatedWorldToClip); if (C.w <= 0) continue;
+		const float2 U = C.xy / C.w * float2(0.5, -0.5) + 0.5; if (any(U <= 0.002) || any(U >= 0.998)) continue; const uint2 Q = uint2(GRect.xy + U * GRect.zw); float Dp; if (!SkyAt(Q, Dp)) continue; Sum += min(Picture.Load(int3(Q, 0)).rgb * View.OneOverPreExposure, 60.0); N += 1;
+	}
+	if (N > 0) { Sum /= N; Out[P] = float4(Was.a > 0 ? lerp(Was.rgb, Sum, 0.14) : Sum, 1); return; } // hidden or beside the picture
+	const float4 Up = PastOk > 0.5 && P.y + 1 < (uint)MapSize.y ? Past.Load(int3(P + uint2(0, 1), 0)) : 0, L = PastOk > 0.5 ? Past.Load(int3((P.x + (uint)MapSize.x - 1) % (uint)MapSize.x, P.y, 0)) : 0, R = PastOk > 0.5 ? Past.Load(int3((P.x + 1) % (uint)MapSize.x, P.y, 0)) : 0;
+	float4 To = Up * 6.0 + L + R; if (To.a <= 0) { Out[P] = Was; return; } To /= To.a; Out[P] = Was.a > 0 ? lerp(Was, To, 0.35) : To;
+}
+
+void MeltPS(float4 Pos : SV_POSITION, out float4 Color : SV_Target0)
+{
+	const uint2 P = uint2(Pos.xy); Color = 0; float Depth; if (SkyAt(P, Depth)) discard; const float2 U = (Pos.xy - GRect.xy) / GRect.zw, S = (U - 0.5) * float2(2, -2); const float3 Rel = mul(float4(S * Depth, Depth, 1), View.ScreenToTranslatedWorld).xyz - View.TranslatedWorldCameraOrigin; const float Far = length(Rel) * 0.01; if (Far < 6.0) discard;
+	const FGBufferData G = GetGBufferDataUint(P); const float Open = max(smoothstep(0.02, 0.25, G.GBufferAO), smoothstep(90.0, 180.0, Far)); // it carries Java's sky light: what lies in a cave has no sky behind it. Nobody looks two hundred blocks through a cave
+	const float Storm = 1.0 - exp(-pow(Far * Air.z, 1.35)), Gone = smoothstep(Edge.x, Edge.y, Far), K = (1.0 - (1.0 - Storm) * (1.0 - Gone)) * Open; if (K < 0.004) discard;
+	const float3 D = Rel / (Far * 100.0); const float An = atan2(D.y, D.x) / 6.2831853; const float2 At = float2(An - floor(An), clamp(Row(asin(clamp(D.z, -1, 1)) + 0.004), 0.5 / MapSize.y, 1.0 - 0.5 / MapSize.y)); const float4 Sky = Past.SampleLevel(PastS, At, 0); if (Sky.a < 0.5) discard; Color = float4(Sky.rgb / Sky.a * View.PreExposure * K, K);
+}

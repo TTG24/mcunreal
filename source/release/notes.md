@@ -1,4 +1,12 @@
-**New in 1.0.10**
+**New in 1.0.11**
+
+- **Weather in ULTRA:** real drops and flakes instead of stripes, splashes on the ground, dry under roofs. Every biome has its own: blizzards, sandstorms, downpours, petals in the wind. In thunder, squalls shake leaves, grass and lanterns. It only looks that way, nothing in the game changes. Can be switched off ("Real Rain & Snow").
+- **Much faster at large distances:** land beyond 32 chunks gets simpler shapes with the real pictures of its blocks. At 128 chunks the graphics card needs about a third less time when you look over the land, and the land a third of the memory. Plants and fences are left out that far away. In your own worlds, in every look; "Simple Far Land" in Advanced Graphics switches it off.
+- **ULTRA: no more hard outline of hazy land.** Far land now goes over into the sky behind it, in fog and storms too.
+- **Capes are cloth** in FABULOUS and ULTRA: they swing, trail and settle when you run, jump, fall or swim. FAST and FANCY keep Minecraft's movement.
+- **Zoom has settings** (Accessibility): hold or toggle, the starting zoom, remember the last zoom, smooth or at once.
+
+**New in 1.0.10** (the version before)
 
 - **Fixed: your own skin** is now there in your own worlds (hand, F5, inventory) and on the friends page.
 - **Fixed: the mouse** is no longer taken when you minimize another program.
@@ -10,7 +18,7 @@
 - **Block clouds** can be seen from above in ULTRA.
 - **Faster:** at 128 chunks the drawing takes about half the time it took, most of all while flying. Rooms with many torches need about a third less of the graphics card in ULTRA.
 
-**New in 1.0.9** (the version before)
+**New in 1.0.9**
 
 - **Fixed: "Bundled server failed to start" after an update.** When the launcher was paused or closed during the last minute of an update, it later offered "Play" although the files for own worlds were still the old ones. Now it finishes the update first, and it repairs copies where this has already happened. No world was damaged by it.
 

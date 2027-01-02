@@ -48,6 +48,7 @@ bool Steams(uint32 State) // rain on it turns to smoke
 }
 void Drop(const FVector& At, bool bSteam)
 {
+	if (!bSteam && MCUltra_DrawsWeather()) return; // ULTRA has its own splashes
 	static const FMCMoteSpec Splash(TEXT("rain")), Steam(TEXT("smoke")), Dot(TEXT("white_ash")); if (bSteam || !MCLook_On()) { MCParticles::Add(bSteam ? Steam : Splash, At); return; } FMCMote M, Pale; if (!MCParticles::Make(Splash, At, FVector::ZeroVector, M) || !MCParticles::Make(Dot, At, FVector::ZeroVector, Pale)) return;
 	static const FMCMoteKind Soft = [] { FMCMoteKind K = *MCMote_Kind(TEXT("rain")); K.Look = EMCMoteLook::Soft; return K; }(); M.Kind = &Soft; M.Picture = Pale.Picture; M.Film = Pale.Film; M.Tint = FVector3f(0.67f, 0.73f, 0.87f); M.Alpha = 0.55f; MCParticles::Put(MoveTemp(M));
 }
@@ -103,7 +104,7 @@ void UMCWeatherSubsystem::Gather() // the columns around the player: once a tick
 }
 void UMCWeatherSubsystem::DrawColumns(float Partial)
 {
-	const AMCUnrealPlayerController* PC = Viewer(GetWorld()); const FMCEnvironment& Env = FMCEnvironment::Get(); const float Level = Env.RainLevel(Partial); FSheet Sheets[2]; if (PC && Level > 0)
+	const AMCUnrealPlayerController* PC = Viewer(GetWorld()); const FMCEnvironment& Env = FMCEnvironment::Get(); const float Level = Env.RainLevel(Partial); FSheet Sheets[2]; if (PC && Level > 0 && !MCUltra_DrawsWeather())
 	{
 		const FVector Eye = EyeOf(*PC); const FIntVector Me = Cell(Eye); const int64 Time = Env.GetGameTime(); const double Far = Reach(); for (const FColumn& C : Columns)
 		{

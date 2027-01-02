@@ -23,6 +23,7 @@ struct FMCChunkMeshData
 	TSharedPtr<FMCGpuColumn> Gpu; // the solid faces packed for the graphics card; SolidVerts and SolidTris are empty then
 	TArray<FMCVertex> SolidVerts;
 	TArray<int32> SolidTris;
+	TArray<FMCVertex> FarVerts; TArray<int32> FarTris; // a far chunk once more, in blocks of four: shown instead of the other one still farther away
 	TArray<FMCVertex> LiquidVerts;
 	TArray<int32> LiquidTris;
 	TArray<FMCVertex> SemiVerts; // glass, ice, slime: one sees through them
@@ -41,6 +42,8 @@ struct FMCWorldAccess
 	virtual int32 GetBiomeId(int32 X, int32 Y, int32 Z) const { return -1; } // registry id, -1 = unknown
 };
 
+// A far chunk made simple: every two blocks each way become one, with the picture of what one sees most of (and every four, FarVerts). Around: the nine chunks, this one in the middle
+FMCChunkMeshData FMC_BuildLodMesh(const FMCChunk& Chunk, const TArray<TSharedPtr<const FMCChunk>>& Around, const UMCBlockRegistry& Reg, const FMCWorldAccess& World);
 FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistry& Reg, const FMCWorldAccess& World, bool bFar = false); // bFar: a chunk beyond the normal distance, without the faces between leaves
 FMCChunkMeshData FMC_BuildSingleBlock(uint32 StateId, int32 X, int32 Y, int32 Z, const FMCWorldAccess& World); // moving pistons, falling blocks
 

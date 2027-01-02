@@ -15,6 +15,7 @@ float4 Planes[16];                      // left, right, bottom, top, near (the r
 uint bShadow;                           // a shadow cascade: faces that look away from the light are left out, not those that look away from the camera
 float3 LightDir;                        // the way the light goes
 float DrawDistance;                     // blocks, seen from above
+float LodFar;                           // blocks: where simple far land changes from blocks of two to blocks of four
 Texture2D<float> Hzb;
 float4x4 PrevToClip;
 float2 HzbSize;
@@ -46,6 +47,7 @@ bool Seen(FMCCluster C)
 	// faces that all look away; the box of a cluster that looks one way is flat along that way or spans several layers: the far side decides
 	if (bShadow) { const uint Ax = C.Facing >> 1; if (C.Facing < 6 && (Ax == 0 ? LightDir.x : Ax == 1 ? LightDir.y : LightDir.z) * (C.Facing & 1 ? 1.0 : -1.0) >= 0) return false; }
 	else if (C.Facing == 0 && Cam.x > Hi.x || C.Facing == 1 && Cam.x < Lo.x || C.Facing == 2 && Cam.y > Hi.y || C.Facing == 3 && Cam.y < Lo.y || C.Facing == 4 && Cam.z > Hi.z || C.Facing == 5 && Cam.z < Lo.z) return false;
+	if (C.Flags & 384) { const float2 Md = Corner.xz + 8.0 - Cam.xz; if ((dot(Md, Md) > LodFar * LodFar) != ((C.Flags & 256) != 0)) return false; } // the same land in two sizes: one of them
 	const float2 Away = max(max(Lo.xz - Cam.xz, Cam.xz - Hi.xz), 0); if (dot(Away, Away) > DrawDistance * DrawDistance) return false;
 	const float3 Mid = (Lo + Hi) * 0.5 - Cam, Half = (Hi - Lo) * 0.5;
 	for (uint p = 0; p < 5; ++p) if (dot(Planes[p].xyz, Mid) + Planes[p].w + dot(abs(Planes[p].xyz), Half) < 0) return false;

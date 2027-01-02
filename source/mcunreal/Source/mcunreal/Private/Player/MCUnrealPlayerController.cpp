@@ -346,6 +346,7 @@ void MCApplyMcOptions()
 	const double CutoutOpt = GMCOptions.Get(TEXT("cutoutLeaves"));
 	const double BlendOpt = GMCOptions.Get(TEXT("biomeBlendRadius"));
 	if (IConsoleVariable* AoC = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.render.ao"))) AoC->Set((int32)AoOpt, ECVF_SetByCode);
+	if (IConsoleVariable* LodC = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.world.lod")); LodC && LodC->GetInt() != (int32)GMCOptions.Get(TEXT("simpleFarLand"))) { LodC->Set((int32)GMCOptions.Get(TEXT("simpleFarLand")), ECVF_SetByCode); if (const UWorld* W = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr) if (UMCWorldManager* M = W->GetSubsystem<UMCWorldManager>()) M->FarAgain(); } // the far chunks are made anew
 	if (IConsoleVariable* CutC = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.render.cutoutleaves"))) CutC->Set((int32)CutoutOpt, ECVF_SetByCode);
 	if (IConsoleVariable* BlendC = IConsoleManager::Get().FindConsoleVariable(TEXT("mc.render.biomeblendradius"))) BlendC->Set((int32)BlendOpt, ECVF_SetByCode);
 	static double GMesherPrev[3] = { -1.0, -1.0, -1.0 }; // -1 = never applied; the BeginPlay call counts as changed but no chunks exist yet

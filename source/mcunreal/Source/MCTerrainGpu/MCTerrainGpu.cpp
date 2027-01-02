@@ -254,6 +254,8 @@ static FAutoConsoleCommand GMCTestClearOrder(TEXT("mc.test.clearorder"), TEXT("c
 	UE_LOG(LogMCTerrain, Log, TEXT("CLEARORDER: %d scenes, %lld faces met by rays, %lld in the wrong order, %lld faces lost"), Rounds, Hits, Wrong, Lost);
 }));
 
+static TAutoConsoleVariable<float> CVarLodFar(TEXT("mc.world.lodfar"), 72.0f, TEXT("chunks: up to here simple far land is made of blocks of two, beyond of four"), ECVF_RenderThreadSafe);
+void MCTerrainGpu_Join(FMCGpuColumn& Near, const FMCGpuColumn& Far) { for (FMCGpuCluster& K : Near.Clusters) K.A[3] |= 1u << 23; const uint32 From = Near.Quads.Num(); Near.Quads.Append(Far.Quads); for (FMCGpuCluster K : Far.Clusters) { K.A[2] += From; K.A[3] |= 1u << 24; Near.Clusters.Add(K); } }
 TSharedPtr<FMCGpuColumn> MCTerrainGpu_Pack(int32 ChunkX, int32 ChunkZ, int32 NumVerts, TFunctionRef<FMCGpuSourceVertex(int32)> Get, int32 AtlasW, int32 AtlasH)
 { MC_MEM("Faces");
 	TSharedPtr<FMCGpuColumn> Out = MakeShared<FMCGpuColumn>(); const int32 Quads = NumVerts / 4; if (!Quads) return Out;
@@ -309,6 +311,7 @@ public:
 		SHADER_PARAMETER(uint32, bShadow)
 		SHADER_PARAMETER(FVector3f, LightDir)
 		SHADER_PARAMETER(float, DrawDistance)
+		SHADER_PARAMETER(float, LodFar)
 		SHADER_PARAMETER_TEXTURE(Texture2D<float>, Hzb)
 		SHADER_PARAMETER(FMatrix44f, PrevToClip)
 		SHADER_PARAMETER(FVector2f, HzbSize)
@@ -692,7 +695,7 @@ void FMCTerrainViewExtension::PreRenderBasePass_RenderThread(FRDGBuilder& G, boo
 		const auto Fill = [](const FMCTerrainShadowWork& W, FMCTerrainPool& Pool, FMCTerrainList& L)
 		{
 			FMCTerrainCullBase::FParameters P; P.Clusters = Pool.ClustersSRV; P.RWVisible = L.VisibleUAV; P.RWArgs = L.ArgsUAV; P.RWClampArgs = L.ArgsUAV; P.NumClusters = FMath::Min(Pool.ClusterSpans.GetMaxSize(), GMCPoolClusters); P.MaxVisible = GMCMaxVisible; P.bOcclusion = 0; P.Kinds = 0; P.bShadow = 1; P.LightDir = W.Light;
-			P.CameraBlocks = W.Camera; P.OriginSection = W.Scene->Origin; for (int32 i = 0; i < 16; ++i) P.Planes[i] = W.Planes[i]; P.DrawDistance = 1e9f; P.Hzb = GBlackTexture->TextureRHI.GetReference(); P.PrevToClip = FMatrix44f::Identity; P.HzbSize = FVector2f(1, 1); P.PrevCamera = FVector3f::ZeroVector; return P;
+			P.CameraBlocks = W.Camera; P.OriginSection = W.Scene->Origin; for (int32 i = 0; i < 16; ++i) P.Planes[i] = W.Planes[i]; P.LodFar = CVarLodFar.GetValueOnRenderThread() * 16.0f; P.DrawDistance = 1e9f; P.Hzb = GBlackTexture->TextureRHI.GetReference(); P.PrevToClip = FMatrix44f::Identity; P.HzbSize = FVector2f(1, 1); P.PrevCamera = FVector3f::ZeroVector; return P;
 		};
 		R.Transition(Before); // all cascades side by side: the barriers are for the whole pass, not for each cascade
 		R.BeginUAVOverlap(); Each([&](const FMCTerrainShadowWork& W, FMCTerrainPool& Pool, FMCTerrainList& L) { FComputeShaderUtils::Dispatch(R, Init, Fill(W, Pool, L), FIntVector(1, 1, 1)); }); R.EndUAVOverlap(); R.Transition(Between);
@@ -712,7 +715,7 @@ static void MCTerrain_BeforeRender(FRDGBuilder& G)
 		{
 			FMCTerrainCullBase::FParameters P; P.Clusters = Pool.ClustersSRV; P.NumClusters = FMath::Min(Pool.ClusterSpans.GetMaxSize(), GMCPoolClusters); P.MaxVisible = GMCMaxVisible; const bool bSeen = CVarMCTerrainOcclusion.GetValueOnRenderThread() && Seen.Hzb && GFrameNumberRenderThread - Seen.Frame <= 1; P.bOcclusion = bSeen ? 1 : 0; P.Kinds = (uint32)W.Kinds;
 			// the planes in two loops: of "i < 5 ? W.Planes[i] : FVector4f(..)" MSVC 14.52 made wrong code, the X of the plane before (2026-12-26), and chunks were missing
-			P.CameraBlocks = W.Camera; P.OriginSection = W.Scene->Origin; for (int32 i = 0; i < 5; ++i) P.Planes[i] = W.Planes[i]; for (int32 i = 5; i < 16; ++i) P.Planes[i] = FVector4f(0, 0, 0, 1e9f); P.bShadow = 0; P.LightDir = FVector3f::ZeroVector; P.DrawDistance = W.Scene->Distance; P.Hzb = bSeen ? Seen.Hzb->GetRHI() : GBlackTexture->TextureRHI.GetReference(); P.PrevToClip = FMatrix44f(FScaleMatrix(100.0) * Seen.ToClip); P.HzbSize = FVector2f(Seen.Size); const FVector Was = (Seen.Camera - W.Place) / 100.0; P.PrevCamera = FVector3f((float)Was.X, (float)Was.Z, (float)Was.Y);
+			P.CameraBlocks = W.Camera; P.OriginSection = W.Scene->Origin; for (int32 i = 0; i < 5; ++i) P.Planes[i] = W.Planes[i]; for (int32 i = 5; i < 16; ++i) P.Planes[i] = FVector4f(0, 0, 0, 1e9f); P.bShadow = 0; P.LightDir = FVector3f::ZeroVector; P.LodFar = CVarLodFar.GetValueOnRenderThread() * 16.0f; P.DrawDistance = W.Scene->Distance; P.Hzb = bSeen ? Seen.Hzb->GetRHI() : GBlackTexture->TextureRHI.GetReference(); P.PrevToClip = FMatrix44f(FScaleMatrix(100.0) * Seen.ToClip); P.HzbSize = FVector2f(Seen.Size); const FVector Was = (Seen.Camera - W.Place) / 100.0; P.PrevCamera = FVector3f((float)Was.X, (float)Was.Z, (float)Was.Y);
 			return P;
 		};
 		for (const FMCTerrainWork& W : Work) if (W.bSorted && W.Scene->Sorter && W.Scene->Pools.Num())

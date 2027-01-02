@@ -23,7 +23,7 @@
 #include "TextureResource.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMCUltraLight, Log, All);
-DECLARE_GPU_STAT(MCUltraScene); DECLARE_GPU_STAT(MCUltraSun); DECLARE_GPU_STAT(MCUltraLight); DECLARE_GPU_STAT(MCUltraMirror); DECLARE_GPU_STAT(MCUltraAir); DECLARE_GPU_STAT(MCUltraFinal); DECLARE_GPU_STAT(MCUltraMotes);
+DECLARE_GPU_STAT(MCUltraScene); DECLARE_GPU_STAT(MCUltraSun); DECLARE_GPU_STAT(MCUltraLight); DECLARE_GPU_STAT(MCUltraMirror); DECLARE_GPU_STAT(MCUltraAir); DECLARE_GPU_STAT(MCUltraFinal); DECLARE_GPU_STAT(MCUltraMotes); DECLARE_GPU_STAT(MCUltraWeather); DECLARE_GPU_STAT(MCUltraFall); DECLARE_GPU_STAT(MCUltraMelt);
 #define MCV static TAutoConsoleVariable
 MCV<int32> CVarOn(TEXT("mc.ultra"), 0, TEXT("1: ULTRA FABULOUS, ray traced light. Needs the realistic look (AMCLitLook) and a card with ray tracing"));
 MCV<int32> CVarSun(TEXT("mc.ultra.sun"), 1, TEXT("1: shadows of sun and moon by rays; 0: only Java's sky light says where the sun is"), ECVF_RenderThreadSafe);
@@ -71,6 +71,9 @@ MCV<int32> CVarMotes(TEXT("mc.ultra.motes"), 1, TEXT("dust, fireflies, embers, s
 MCV<float> CVarGlare(TEXT("mc.ultra.glare"), 1.0f, TEXT("glare of the sun in the lens; 0 = none"), ECVF_RenderThreadSafe);
 MCV<float> CVarThrough(TEXT("mc.ultra.leaflight"), 1.0f, TEXT("light through leaves with the sun behind them"), ECVF_RenderThreadSafe);
 FMCUltraFx& MCUltra_Fx() { static FMCUltraFx F; return F; }
+MCV<float> CVarMelt(TEXT("mc.ultra.melt"), 1.0f, TEXT("far land goes over into the sky behind it; 0: it keeps its outline"), ECVF_RenderThreadSafe);
+MCV<int32> CVarWeather(TEXT("mc.ultra.weather"), 1, TEXT("rain, snow and dust of thousands of pieces, each of them falls by itself; 0: stripes as in Minecraft"), ECVF_RenderThreadSafe);
+bool MCUltra_DrawsWeather() { return MCUltra_On() && CVarWeather.GetValueOnGameThread() != 0; }
 bool MCUltra_DrawsBolts() { return MCUltra_On() && CVarMotes.GetValueOnGameThread() != 0; }
 
 static bool GHasRays = false; // render thread's answer is the same: it never changes in a run
@@ -135,6 +138,8 @@ public:
 		SHADER_PARAMETER_ARRAY(FVector4f, Stir, [16])
 		SHADER_PARAMETER(FIntVector4, Num)
 		SHADER_PARAMETER(FIntVector4, MoteNum)
+		SHADER_PARAMETER(FIntVector4, AirNum)
+		SHADER_PARAMETER_ARRAY(FVector4f, AirW, [6])
 		SHADER_PARAMETER_ARRAY(FVector4f, Flash, [2])
 		SHADER_PARAMETER_ARRAY(FVector4f, FlashCol, [2])
 		SHADER_PARAMETER_TEXTURE(Texture2D<float4>, LandMap)
@@ -174,6 +179,7 @@ MC_ULTRA_SHADER(FMCUltraSunCS, "SunCS", 1, 0)
 MC_ULTRA_SHADER(FMCUltraLightCS, "LightCS", 1, 0)
 MC_ULTRA_SHADER(FMCUltraForgetCS, "ForgetCS", 1, 0)
 MC_ULTRA_SHADER(FMCUltraMoteCS, "MoteCS", 1, 0)
+MC_ULTRA_SHADER(FMCUltraWeatherCS, "WeatherCS", 1, 0)
 MC_ULTRA_SHADER(FMCUltraRippleCS, "RippleCS", 0, 0)
 MC_ULTRA_SHADER(FMCUltraMirrorCS, "MirrorCS", 1, 0)
 MC_ULTRA_SHADER(FMCUltraAirCS, "AirCS", 1, 0)
@@ -202,6 +208,14 @@ class FMCUltraMoteVS : public FMCUltraPixelShader { public: DECLARE_GLOBAL_SHADE
 class FMCUltraMotePS : public FMCUltraPixelShader { public: DECLARE_GLOBAL_SHADER(FMCUltraMotePS); SHADER_USE_PARAMETER_STRUCT(FMCUltraMotePS, FMCUltraPixelShader); };
 IMPLEMENT_GLOBAL_SHADER(FMCUltraMoteVS, "/MCTerrain/MCUltraRT.usf", "MoteVS", SF_Vertex);
 IMPLEMENT_GLOBAL_SHADER(FMCUltraMotePS, "/MCTerrain/MCUltraRT.usf", "MotePS", SF_Pixel);
+static void DrawMotes(FRDGBuilder& G, FMCUltraPixelShader::FParameters* O, const TShaderMapRef<FMCUltraMoteVS>& Vs, const TShaderMapRef<FMCUltraMotePS>& Ps, const FIntRect& Rect, int32 All)
+{
+	G.AddPass(RDG_EVENT_NAME("Motes %d", All), O, ERDGPassFlags::Raster, [O, Vs, Ps, Rect, All](FRDGAsyncTask, FRHICommandList& R)
+	{
+		R.SetViewport((float)Rect.Min.X, (float)Rect.Min.Y, 0.0f, (float)Rect.Max.X, (float)Rect.Max.Y, 1.0f); FGraphicsPipelineStateInitializer I; R.ApplyCachedRenderTargets(I); I.BlendState = TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_InverseSourceAlpha>::GetRHI(); I.RasterizerState = TStaticRasterizerState<FM_Solid, CM_None>::GetRHI(); I.DepthStencilState = TStaticDepthStencilState<false, CF_Always>::GetRHI(); I.PrimitiveType = PT_TriangleList;
+		I.BoundShaderState.VertexDeclarationRHI = GEmptyVertexDeclaration.VertexDeclarationRHI; I.BoundShaderState.VertexShaderRHI = Vs.GetVertexShader(); I.BoundShaderState.PixelShaderRHI = Ps.GetPixelShader(); SetGraphicsPipelineState(R, I, 0); SetShaderParameters(R, Vs, Vs.GetVertexShader(), *O); SetShaderParameters(R, Ps, Ps.GetPixelShader(), *O); R.SetStreamSource(0, nullptr, 0); R.DrawPrimitive(0, 2, All);
+	});
+}
 IMPLEMENT_GLOBAL_SHADER(FMCUltraOutPS, "/MCTerrain/MCUltraRT.usf", "OutPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FMCUltraMovedPS, "/MCTerrain/MCUltraRT.usf", "MovedPS", SF_Pixel);
 IMPLEMENT_GLOBAL_SHADER(FMCUltraDepthPS, "/MCTerrain/MCUltraRT.usf", "DepthPS", SF_Pixel);
@@ -227,6 +241,28 @@ public:
 };
 IMPLEMENT_GLOBAL_SHADER(FMCUltraBlurCS, "/MCTerrain/MCUltraBlur.usf", "BlurCS", SF_Compute);
 
+BEGIN_SHADER_PARAMETER_STRUCT(FMCMeltParameters, ) // MCUltraMelt.usf
+	SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
+	SHADER_PARAMETER_STRUCT_INCLUDE(FSceneTextureShaderParameters, SceneTextures)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Picture)
+	SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, Past)
+	SHADER_PARAMETER_SAMPLER(SamplerState, PastS)
+	SHADER_PARAMETER_RDG_TEXTURE_UAV(RWTexture2D<float4>, Out)
+	SHADER_PARAMETER(FVector4f, GRect)
+	SHADER_PARAMETER(FVector2f, MapSize)
+	SHADER_PARAMETER(float, PastOk)
+	SHADER_PARAMETER(FVector4f, Air)
+	SHADER_PARAMETER(FVector4f, Edge)
+END_SHADER_PARAMETER_STRUCT()
+BEGIN_SHADER_PARAMETER_STRUCT(FMCMeltDraw, )
+	SHADER_PARAMETER_STRUCT_INCLUDE(FMCMeltParameters, Common)
+	RENDER_TARGET_BINDING_SLOTS()
+END_SHADER_PARAMETER_STRUCT()
+class FMCSkyMapCS : public FGlobalShader { public: DECLARE_GLOBAL_SHADER(FMCSkyMapCS); using FParameters = FMCMeltParameters; SHADER_USE_PARAMETER_STRUCT(FMCSkyMapCS, FGlobalShader); static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM6); } };
+class FMCMeltPS : public FGlobalShader { public: DECLARE_GLOBAL_SHADER(FMCMeltPS); using FParameters = FMCMeltDraw; SHADER_USE_PARAMETER_STRUCT(FMCMeltPS, FGlobalShader); static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& P) { return IsFeatureLevelSupported(P.Platform, ERHIFeatureLevel::SM6); } };
+IMPLEMENT_GLOBAL_SHADER(FMCSkyMapCS, "/MCTerrain/MCUltraMelt.usf", "SkyCS", SF_Compute);
+IMPLEMENT_GLOBAL_SHADER(FMCMeltPS, "/MCTerrain/MCUltraMelt.usf", "MeltPS", SF_Pixel);
+
 FRHITexture* MCHeights_Texture(FRHICommandListImmediate& R); // MCTerrainGpu.cpp
 struct FMCUltraPast { TRefCountPtr<IPooledRenderTarget> Color, Depth; }; // what a smoothed picture was in the last frame
 
@@ -240,10 +276,30 @@ public:
 	FMCUltraExtension(const FAutoRegister& R) : FSceneViewExtensionBase(R) {}
 	virtual void SetupViewFamily(FSceneViewFamily&) override {} virtual void SetupView(FSceneViewFamily&, FSceneView&) override {} virtual void BeginRenderViewFamily(FSceneViewFamily&) override {}
 	virtual bool IsActiveThisFrame_Internal(const FSceneViewExtensionContext&) const override { return bOn; }
-	virtual void SubscribeToPostProcessingPass(EPostProcessingPass Pass, const FSceneView& View, FPostProcessingPassDelegateArray& Out, bool) override { if (Pass == EPostProcessingPass::MotionBlur && Frame.bOn && Frame.Blur > 0.01f && !View.bIsSceneCapture) Out.Add(FPostProcessingPassDelegate::CreateRaw(this, &FMCUltraExtension::Blur)); }
+	virtual void SubscribeToPostProcessingPass(EPostProcessingPass Pass, const FSceneView& View, FPostProcessingPassDelegateArray& Out, bool) override { if (Pass == EPostProcessingPass::BeforeDOF && Frame.bOn && !View.bIsSceneCapture && Frame.Dimension == 0 && !Frame.Medium && Frame.Far > 1.0f && CVarMelt.GetValueOnRenderThread() > 0.0f) Out.Add(FPostProcessingPassDelegate::CreateRaw(this, &FMCUltraExtension::Melt)); if (Pass != EPostProcessingPass::MotionBlur || !Frame.bOn || View.bIsSceneCapture) return; if (Frame.Blur > 0.01f) Out.Add(FPostProcessingPassDelegate::CreateRaw(this, &FMCUltraExtension::Blur)); if (Frame.Dimension == 0 && !Frame.Medium && Frame.Fx.Air[0].X + Frame.Fx.Air[0].Y + Frame.Fx.Air[0].Z + Frame.Fx.Air[2].W > 0.01f) Out.Add(FPostProcessingPassDelegate::CreateRaw(this, &FMCUltraExtension::Fall)); }
+	// Far land goes over into the sky behind it (MCUltraMelt.usf)
+	TRefCountPtr<IPooledRenderTarget> SkyMap; uint32 SkyFrame = 0;
+	FScreenPassTexture Melt(FRDGBuilder& G, const FSceneView& View, const FPostProcessMaterialInputs& In)
+	{
+		FScreenPassTexture Pic = FScreenPassTexture::CopyFromSlice(G, In.GetInput(EPostProcessMaterialInput::SceneColor)); if (!Pic.IsValid()) return Pic; RDG_EVENT_SCOPE_STAT(G, MCUltraMelt, "MCUltraMelt"); const FGlobalShaderMap* Map = GetGlobalShaderMap(View.GetFeatureLevel()); const FIntRect R = Pic.ViewRect; const FIntPoint Size(256, 48);
+		const bool bPast = SkyMap && SkyFrame + 30 >= GFrameNumberRenderThread; const FRDGTextureRef Was = bPast ? G.RegisterExternalTexture(SkyMap) : GSystemTextures.GetBlackDummy(G), Now = G.CreateTexture(FRDGTextureDesc::Create2D(Size, PF_FloatRGBA, FClearValueBinding::None, TexCreate_ShaderResource | TexCreate_UAV), TEXT("MCUltra.SkyMap"));
+		const FVector4f &W0 = Frame.Fx.Air[0], &W1 = Frame.Fx.Air[1]; const float Much = CVarMelt.GetValueOnRenderThread(), Thick = CVarWeather.GetValueOnRenderThread() ? W0.Z * (0.0075f + 0.0095f * W0.W) + FMath::Min(W0.Y * W1.W, 1.8f) * (0.0018f + 0.0068f * W0.W * W0.W) + W0.X * W1.W * (0.0017f + 0.0036f * W0.W) : 0.0f;
+		const auto Fill = [&](FMCMeltParameters* P) { P->View = View.ViewUniformBuffer; P->SceneTextures = In.SceneTextures; P->Picture = Pic.Texture; P->Past = Was; P->PastS = TStaticSamplerState<SF_Bilinear, AM_Wrap, AM_Clamp, AM_Clamp>::GetRHI(); P->GRect = FVector4f(R.Min.X, R.Min.Y, R.Width(), R.Height()); P->MapSize = FVector2f(Size); P->PastOk = bPast ? 1.0f : 0.0f; P->Air = FVector4f(Frame.Far, 0, Thick * Much, 0); P->Edge = FVector4f(Frame.Far * 0.70f, Frame.Far * 0.985f, 0, 0); };
+		{ auto* P = G.AllocParameters<FMCMeltParameters>(); Fill(P); P->Out = G.CreateUAV(Now); FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("Sky around"), TShaderMapRef<FMCSkyMapCS>(Map), P, FComputeShaderUtils::GetGroupCount(Size, 8)); } G.QueueTextureExtraction(Now, &SkyMap); SkyFrame = GFrameNumberRenderThread;
+		FRDGTextureDesc D = Pic.Texture->Desc; D.Flags |= TexCreate_RenderTargetable | TexCreate_ShaderResource; FRDGTextureRef To = Pic.Texture; if (!EnumHasAnyFlags(Pic.Texture->Desc.Flags, TexCreate_RenderTargetable)) { To = G.CreateTexture(D, TEXT("MCUltra.Melt")); AddCopyTexturePass(G, Pic.Texture, To); }
+		auto* P = G.AllocParameters<FMCMeltDraw>(); Fill(&P->Common); P->Common.Picture = GSystemTextures.GetBlackDummy(G); P->Common.Past = Now; P->RenderTargets[0] = FRenderTargetBinding(To, ERenderTargetLoadAction::ELoad); FPixelShaderUtils::AddFullscreenPass(G, Map, RDG_EVENT_NAME("Melt"), TShaderMapRef<FMCMeltPS>(Map), P, R, TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_InverseSourceAlpha>::GetRHI()); return FScreenPassTexture(To, R);
+	}
+	// Rain, snow and dust go over the picture in its full size. Before that TSR and DLSS took them for noise: what is thin and elsewhere in every picture was smoothed away, and only a few streaks were left
+	FMCUltraPixelShader::FParameters* Falling = nullptr; int32 FallingNum = 0; uint32 FallingFrame = 0; FIntPoint FallingFrom = FIntPoint::ZeroValue;
+	FScreenPassTexture Fall(FRDGBuilder& G, const FSceneView& View, const FPostProcessMaterialInputs& In)
+	{
+		FScreenPassTexture Pic = FScreenPassTexture::CopyFromSlice(G, In.GetInput(EPostProcessMaterialInput::SceneColor)); if (!Pic.IsValid() || !Falling || FallingFrame != GFrameNumberRenderThread) return Pic; RDG_EVENT_SCOPE_STAT(G, MCUltraFall, "MCUltraFall"); const FIntRect R = Pic.ViewRect; const FGlobalShaderMap* Map = GetGlobalShaderMap(View.GetFeatureLevel());
+		if (!EnumHasAnyFlags(Pic.Texture->Desc.Flags, TexCreate_RenderTargetable)) { FRDGTextureDesc D = Pic.Texture->Desc; D.Flags |= TexCreate_RenderTargetable | TexCreate_ShaderResource; const FRDGTextureRef T = G.CreateTexture(D, TEXT("MCUltra.Fall")); AddCopyTexturePass(G, Pic.Texture, T); Pic.Texture = T; }
+		auto* O = Falling; Falling = nullptr; O->Common.ViewRect = FVector4f(R.Min.X, R.Min.Y, R.Width(), R.Height()); O->Common.Scale = (float)FallingFrom.X / R.Width(); O->Common.FilterStep = 99; O->RenderTargets[0] = FRenderTargetBinding(Pic.Texture, ERenderTargetLoadAction::ELoad); DrawMotes(G, O, TShaderMapRef<FMCUltraMoteVS>(Map), TShaderMapRef<FMCUltraMotePS>(Map), R, FallingNum); return Pic;
+	}
 	FScreenPassTexture Blur(FRDGBuilder& G, const FSceneView& View, const FPostProcessMaterialInputs& In)
 	{
-		const FScreenPassTexture Pic = FScreenPassTexture::CopyFromSlice(G, In.GetInput(EPostProcessMaterialInput::SceneColor)); if (!Pic.IsValid()) return Pic; const FIntRect R = Pic.ViewRect, Raw = UE::FXRenderingUtils::GetRawViewRectUnsafe(View); FRDGTextureDesc D = Pic.Texture->Desc; D.Flags |= TexCreate_UAV | TexCreate_ShaderResource; D.Extent = R.Size(); const FRDGTextureRef T = G.CreateTexture(D, TEXT("MCUltra.Blur"));
+		const FScreenPassTexture Pic = FScreenPassTexture::CopyFromSlice(G, In.GetInput(EPostProcessMaterialInput::SceneColor)); if (!Pic.IsValid()) return Pic; const FIntRect R = Pic.ViewRect, Raw = UE::FXRenderingUtils::GetRawViewRectUnsafe(View); FRDGTextureDesc D = Pic.Texture->Desc; D.Flags |= TexCreate_UAV | TexCreate_ShaderResource | TexCreate_RenderTargetable; D.Extent = R.Size(); const FRDGTextureRef T = G.CreateTexture(D, TEXT("MCUltra.Blur"));
 		auto* P = G.AllocParameters<FMCUltraBlurCS::FParameters>(); P->View = View.ViewUniformBuffer; P->SceneTextures = In.SceneTextures; P->Picture = Pic.Texture; P->PictureS = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp>::GetRHI(); P->InRect = FVector4f(R.Min.X, R.Min.Y, R.Width(), R.Height()); P->OutRect = FVector4f(0, 0, R.Width(), R.Height()); P->InSize = FVector2f(Pic.Texture->Desc.Extent); P->GRect = FVector4f(Raw.Min.X, Raw.Min.Y, Raw.Width(), Raw.Height());
 		P->Much = Frame.Blur * 0.45f * FMath::Clamp((1.0f / 60.0f) / FMath::Max(View.Family->Time.GetDeltaWorldTimeSeconds(), 1.0f / 400.0f), 0.3f, 4.0f); P->Longest = 0.03f * FMath::Clamp(Frame.Blur, 0.0f, 1.0f); P->Out = G.CreateUAV(T); FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("MCUltraBlur"), TShaderMapRef<FMCUltraBlurCS>(GetGlobalShaderMap(View.GetFeatureLevel())), P, FComputeShaderUtils::GetGroupCount(R.Size(), 8)); return FScreenPassTexture(T, FIntRect(FIntPoint(0, 0), R.Size()));
 	}
@@ -278,7 +334,7 @@ public:
 			P->Set0 = FVector4f(1.0f, F.Glow, F.SkyGate, (float)(GFrameNumberRenderThread & 1023)); P->Set1 = FVector4f(F.Storm, F.Rain, CVarGi.GetValueOnRenderThread(), (float)(CVarBounceWish.GetValueOnRenderThread() > 0 ? FMath::Min(8, CVarBounceWish.GetValueOnRenderThread()) : Path ? FMath::Max(4, CVarBounces.GetValueOnRenderThread()) : FMath::Clamp(CVarBounces.GetValueOnRenderThread(), 1, 8))); P->Set2 = FVector4f(Path ? 1.0f : 0.0f, CVarLamps.GetValueOnRenderThread(), Wind, (float)F.Dimension);
 			const float Mist = F.Dimension == 0 ? 0.0013f + 0.0042f * (1.0f - FMath::SmoothStep(0.05f, 0.5f, (float)FMath::Abs(F.ToSun.Z))) + 0.006f * F.Rain : 0.004f; P->Set3 = FVector4f(CVarShafts.GetValueOnRenderThread() * Mist * FMath::Clamp(F.Mist, 0.5f, 70.0f), F.Medium ? 48.0f : 128.0f, CVarHalo.GetValueOnRenderThread() * (F.Dimension == 1 ? 0.0011f : 0.0026f), Medium);
 			P->Set4 = FVector4f(CVarWaves.GetValueOnRenderThread(), CVarCaustics.GetValueOnRenderThread(), CVarFoam.GetValueOnRenderThread(), CVarWater.GetValueOnRenderThread() ? FMath::Max(0.05f, CVarClear.GetValueOnRenderThread()) : 0.0f); P->Set5 = FVector4f((float)CVarReflections.GetValueOnRenderThread(), CVarHeat.GetValueOnRenderThread(), (float)CVarGlass.GetValueOnRenderThread(), (float)CVarLava.GetValueOnRenderThread()); P->Set6 = FVector4f(CVarCorners.GetValueOnRenderThread(), CVarChess.GetValueOnRenderThread() && Path != 2 && !bRebuild && !CVarHalf.GetValueOnRenderThread() ? 1.0f : 0.0f, CVarLearn.GetValueOnRenderThread() ? 1.0f : 0.0f, F.CaveDark); for (int32 i = 0; i < 8; ++i) P->SkyS[i] = F.Sky[i];
-			P->Set7 = FVector4f(F.Dimension == 0 ? CVarSwell.GetValueOnRenderThread() * (0.16f + 0.34f * F.Storm) : 0.0f, F.Fog * CVarFogLow.GetValueOnRenderThread(), CVarMotes.GetValueOnRenderThread() ? 1.0f : 0.0f, 63.0f - World.Origin.Z); P->Set8 = FVector4f(CVarGlare.GetValueOnRenderThread(), bRebuild ? 1.0f : 0.0f, CVarThrough.GetValueOnRenderThread(), 0.0f); P->LandMap = Land; P->Ripple = Black; P->MoteNum = FIntVector4(CVarMotes.GetValueOnRenderThread() ? 640 + (F.Fx.Bio[0].A > 0 || F.Fx.Bio[1].A > 0 || F.Fx.Birds > 0 || F.Fx.Butterflies > 0 ? 1664 : 0) : 0, World.bGlass && CVarWater.GetValueOnRenderThread() ? 1 : 0, FMath::Clamp(FMath::RoundToInt32(16.0f * FMath::Clamp(CVarRays.GetValueOnRenderThread(), 1, 8) * GPace), 16, 128), FMath::Min(F.Fx.Hands.Num(), 4)); P->Set10 = FVector4f(F.Ores, CVarThrift.GetValueOnRenderThread(), CVarCloudShade.GetValueOnRenderThread(), High && F.Dimension != 1 ? CVarFarShade.GetValueOnRenderThread() : 0.0f); P->Set9 = FVector4f(F.Hang, F.Sand, F.Hot, F.Cold); for (int32 i = 0; i < 2; ++i) P->Bio[i] = FVector4f(F.Fx.Bio[i].R, F.Fx.Bio[i].G, F.Fx.Bio[i].B, F.Fx.Bio[i].A); P->BioStyle = FVector4f(F.Fx.Style[0], F.Fx.Style[1], F.Fx.Birds, F.Fx.Butterflies); { FRHITexture* Op = GOpen && GOpen->GetResource() ? GOpen->GetResource()->TextureRHI.GetReference() : nullptr; P->OpenTex = Op ? Op : GBlackTexture->TextureRHI.GetReference(); FRHITexture* Sh = GSheet && GSheet->GetResource() ? GSheet->GetResource()->TextureRHI.GetReference() : nullptr; P->SheetTex = Sh ? Sh : GBlackTexture->TextureRHI.GetReference(); P->MadeTex = MadeTex ? MadeTex.GetReference() : GBlackTexture->TextureRHI.GetReference(); P->HighTex = High ? High : GBlackTexture->TextureRHI.GetReference(); } for (int32 i = 0; i < P->MoteNum.W; ++i) { const auto& Hd = F.Fx.Hands[i]; P->Held[i] = FVector4f(FVector3f(Hd.At - FVector(World.Origin)), Hd.Level); P->HeldCol[i] = FVector4f(Hd.Color.R, Hd.Color.G, Hd.Color.B, (float)Hd.Alive); }
+			P->Set7 = FVector4f(F.Dimension == 0 ? CVarSwell.GetValueOnRenderThread() * (0.16f + 0.34f * F.Storm) : 0.0f, F.Fog * CVarFogLow.GetValueOnRenderThread(), CVarMotes.GetValueOnRenderThread() ? 1.0f : 0.0f, 63.0f - World.Origin.Z); P->Set8 = FVector4f(CVarGlare.GetValueOnRenderThread(), bRebuild ? 1.0f : 0.0f, CVarThrough.GetValueOnRenderThread(), 0.0f); P->LandMap = Land; P->Ripple = Black; P->MoteNum = FIntVector4(CVarMotes.GetValueOnRenderThread() ? 640 + (F.Fx.Bio[0].A > 0 || F.Fx.Bio[1].A > 0 || F.Fx.Birds > 0 || F.Fx.Butterflies > 0 ? 1664 : 0) : 0, World.bGlass && CVarWater.GetValueOnRenderThread() ? 1 : 0, FMath::Clamp(FMath::RoundToInt32(16.0f * FMath::Clamp(CVarRays.GetValueOnRenderThread(), 1, 8) * GPace), 16, 128), FMath::Min(F.Fx.Hands.Num(), 4)); P->Set10 = FVector4f(F.Ores, CVarThrift.GetValueOnRenderThread(), CVarCloudShade.GetValueOnRenderThread(), High && F.Dimension != 1 ? CVarFarShade.GetValueOnRenderThread() : 0.0f); P->Set9 = FVector4f(F.Hang, F.Sand, F.Hot, F.Cold); { const bool bAir = CVarWeather.GetValueOnRenderThread() && F.Dimension == 0; for (int32 i = 0; i < 6; ++i) P->AirW[i] = bAir ? F.Fx.Air[i] : FVector4f(0, 0, 0, 0); const FVector4f &W0 = P->AirW[0], &W2 = P->AirW[2]; const float Many = P->AirW[5].W; const auto N = [Many](float K, float Most) { return K > 0.01f ? FMath::CeilToInt32(Most * FMath::Min(K, 1.6f) * Many) : 0; }; P->AirNum = FIntVector4(N(W0.X, 24000.0f), N(W0.Y, 26000.0f), N(W0.Z, 15000.0f), N(W2.W, 1500.0f)); P->AirNum.X = P->AirNum.X / 4 * 4; } for (int32 i = 0; i < 2; ++i) P->Bio[i] = FVector4f(F.Fx.Bio[i].R, F.Fx.Bio[i].G, F.Fx.Bio[i].B, F.Fx.Bio[i].A); P->BioStyle = FVector4f(F.Fx.Style[0], F.Fx.Style[1], F.Fx.Birds, F.Fx.Butterflies); { FRHITexture* Op = GOpen && GOpen->GetResource() ? GOpen->GetResource()->TextureRHI.GetReference() : nullptr; P->OpenTex = Op ? Op : GBlackTexture->TextureRHI.GetReference(); FRHITexture* Sh = GSheet && GSheet->GetResource() ? GSheet->GetResource()->TextureRHI.GetReference() : nullptr; P->SheetTex = Sh ? Sh : GBlackTexture->TextureRHI.GetReference(); P->MadeTex = MadeTex ? MadeTex.GetReference() : GBlackTexture->TextureRHI.GetReference(); P->HighTex = High ? High : GBlackTexture->TextureRHI.GetReference(); } for (int32 i = 0; i < P->MoteNum.W; ++i) { const auto& Hd = F.Fx.Hands[i]; P->Held[i] = FVector4f(FVector3f(Hd.At - FVector(World.Origin)), Hd.Level); P->HeldCol[i] = FVector4f(Hd.Color.R, Hd.Color.G, Hd.Color.B, (float)Hd.Alive); }
 			const FMCUltraFx& X = F.Fx; P->Num = FIntVector4(FMath::Min(X.Push.Num(), 16), FMath::Min(X.Calm.Num(), 4), FMath::Min(X.Stir.Num(), 16), CVarMotes.GetValueOnRenderThread() ? FMath::Min(X.Puffs.Num(), 384) : 0); const FVector EyeB = Eye / 100.0, Mod(FMath::Fmod(Eye.X, 409600.0) / 100.0, FMath::Fmod(Eye.Y, 409600.0) / 100.0, FMath::Fmod(Eye.Z, 409600.0) / 100.0); const auto As = [&](const FVector4& V, bool bFlat) { return FVector4f((float)(V.X - EyeB.X + Mod.X), (float)(V.Y - EyeB.Y + Mod.Y), bFlat ? (float)V.Z : (float)(V.Z - EyeB.Z + Mod.Z), (float)V.W); };
 			for (int32 i = 0; i < P->Num.X; ++i) P->Push[i] = As(X.Push[i], false); for (int32 i = 0; i < P->Num.Y; ++i) P->Calm[i] = As(X.Calm[i], false); for (int32 i = 0; i < P->Num.Z; ++i) P->Stir[i] = As(X.Stir[i], true);
 			for (int32 i = 0; i < 2; ++i) { const auto& L = X.Flash[i]; P->Flash[i] = FVector4f(FVector3f(L.At - FVector(World.Origin)), L.Size); P->FlashCol[i] = FVector4f(L.Color.R, L.Color.G, L.Color.B, L.Reach); }
@@ -331,11 +387,15 @@ public:
 			RDG_EVENT_SCOPE_STAT(G, MCUltraMotes, "MCUltraMotes"); auto* P = New(Full); const int32 NumPuffs = P->Num.W, All = P->MoteNum.X + NumPuffs + 6; TArray<FVector4f> Data; Data.SetNumZeroed(FMath::Max(3, NumPuffs * 3)); for (int32 i = 0; i < NumPuffs; ++i) { const auto& U = F.Fx.Puffs[i]; Data[i * 3] = FVector4f(FVector3f(U.At - FVector(World.Origin)), U.Size); Data[i * 3 + 1] = FVector4f(U.Color.R, U.Color.G, U.Color.B, U.Color.A); Data[i * 3 + 2] = FVector4f(U.Axis, U.Kind + FMath::Clamp(U.Seed, 0.0f, 0.99f)); }
 			P->Puffs = G.CreateSRV(CreateStructuredBuffer(G, TEXT("MCUltra.Puffs"), 16, Data.Num(), Data.GetData(), Data.Num() * 16)); const FRDGBufferRef Made = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, All * 3), TEXT("MCUltra.Motes")); P->MoteOut = G.CreateUAV(Made); FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("Motes"), TShaderMapRef<FMCUltraMoteCS>(Map), P, FIntVector(FMath::DivideAndRoundUp(All, 64), 1, 1));
 			auto* O = G.AllocParameters<FMCUltraPixelShader::FParameters>(); Fill(&O->Common, Full); O->Common.SceneTextures = nullptr; O->Common.Input = Last; O->Common.Motes = G.CreateSRV(Made); O->RenderTargets[0] = FRenderTargetBinding(Targets[0].GetTexture(), ERenderTargetLoadAction::ELoad); const TShaderMapRef<FMCUltraMoteVS> Vs(Map); const TShaderMapRef<FMCUltraMotePS> Ps(Map);
-			G.AddPass(RDG_EVENT_NAME("Motes %d", All), O, ERDGPassFlags::Raster, [O, Vs, Ps, Rect, All](FRDGAsyncTask, FRHICommandList& R)
+			DrawMotes(G, O, Vs, Ps, Rect, All);
+		}
+		if (F.Dimension == 0 && !F.Medium && (F.Fx.Air[0].X > 0.01f || F.Fx.Air[0].Y > 0.01f || F.Fx.Air[0].Z > 0.01f || F.Fx.Air[2].W > 0.01f)) // rain, snow, dust
+		{
+			RDG_EVENT_SCOPE_STAT(G, MCUltraWeather, "MCUltraWeather"); auto* P = New(Full); const int32 All = P->AirNum.X + P->AirNum.X / 8 + P->AirNum.Y + P->AirNum.Z + P->AirNum.W; if (All > 0)
 			{
-				R.SetViewport((float)Rect.Min.X, (float)Rect.Min.Y, 0.0f, (float)Rect.Max.X, (float)Rect.Max.Y, 1.0f); FGraphicsPipelineStateInitializer I; R.ApplyCachedRenderTargets(I); I.BlendState = TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_InverseSourceAlpha>::GetRHI(); I.RasterizerState = TStaticRasterizerState<FM_Solid, CM_None>::GetRHI(); I.DepthStencilState = TStaticDepthStencilState<false, CF_Always>::GetRHI(); I.PrimitiveType = PT_TriangleList;
-				I.BoundShaderState.VertexDeclarationRHI = GEmptyVertexDeclaration.VertexDeclarationRHI; I.BoundShaderState.VertexShaderRHI = Vs.GetVertexShader(); I.BoundShaderState.PixelShaderRHI = Ps.GetPixelShader(); SetGraphicsPipelineState(R, I, 0); SetShaderParameters(R, Vs, Vs.GetVertexShader(), *O); SetShaderParameters(R, Ps, Ps.GetPixelShader(), *O); R.SetStreamSource(0, nullptr, 0); R.DrawPrimitive(0, 2, All);
-			});
+				const FRDGBufferRef Made = G.CreateBuffer(FRDGBufferDesc::CreateStructuredDesc(16, All * 3), TEXT("MCUltra.Weather")); P->MoteOut = G.CreateUAV(Made); FComputeShaderUtils::AddPass(G, RDG_EVENT_NAME("Weather"), TShaderMapRef<FMCUltraWeatherCS>(Map), P, FIntVector(FMath::DivideAndRoundUp(All, 64), 1, 1));
+				auto* O = G.AllocParameters<FMCUltraPixelShader::FParameters>(); Fill(&O->Common, Full); O->Common.SceneTextures = nullptr; O->Common.Input = Last; O->Common.Motes = G.CreateSRV(Made); Falling = O; FallingNum = All; FallingFrom = Full; FallingFrame = GFrameNumberRenderThread; // drawn in Fall, after the picture has been made large
+			}
 		}
 		WasToClip = View.ViewMatrices.GetTranslatedViewProjectionMatrix(); WasEye = Eye; WasTurn = View.ViewRotation; WasFrame = GFrameNumberRenderThread; WasPath = Path;
 	}

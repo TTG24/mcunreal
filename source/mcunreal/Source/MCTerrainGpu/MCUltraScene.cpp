@@ -27,7 +27,7 @@ TSharedPtr<FMCUltraDecoded, ESPMode::ThreadSafe> MCUltra_Decode(const FMCUltraFe
 	TArray<FVector3f> Cut; TArray<uint32> CutOrder; O.Pos.Reserve(I.NumVerts * 4); O.Order.Reserve(I.NumVerts); struct FLamp { FVector3f Lo = FVector3f(1e9f), Hi = FVector3f(-1e9f); float Level = 0; uint32 Hue = 0; bool bLava = false;  uint8 Alive = 0, Hang = 0, Sky = 0; }; TMap<FIntVector4, FLamp> Lamps; const int32 TW = T ? T->W / 16 : 0;
 	for (int32 c = 0; c < I.NumClusters; ++c)
 	{
-		const int32 Sec = (int32)(int16)(uint16)((K[c].A[0] >> 24) | (K[c].A[1] >> 24) << 8), Num = K[c].A[3] & 0xff; if (K[c].A[3] >> 16 & 1) continue; /* an order, not faces */ const uint32 At = K[c].A[2] - Lowest; if (At + Num > (uint32)I.NumVerts) continue;
+		const int32 Sec = (int32)(int16)(uint16)((K[c].A[0] >> 24) | (K[c].A[1] >> 24) << 8), Num = K[c].A[3] & 0xff; if (K[c].A[3] >> 16 & 1 || K[c].A[3] >> 24 & 1) continue; /* an order, not faces */ const uint32 At = K[c].A[2] - Lowest; if (At + Num > (uint32)I.NumVerts) continue;
 		for (int32 q = 0; q < Num; ++q)
 		{
 			if (!MCFaces::Valid(Faces[At + q])) { O = FMCUltraDecoded(); O.Key = I.Key; O.Terrain = I.Terrain; O.Stamp = I.Stamp; O.bShort = true; return Out; } FMCGpuVertex V[4]; MCFaces::Unpack(Faces[At + q], V);

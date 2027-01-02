@@ -1,5 +1,6 @@
 #include "Entity/MCMobLayers.h"
 #include "Entity/MCArmorLooks.h"
+#include "Entity/MCCape.h"
 #include "Entity/MCEntityKeys.generated.h"
 #include "Entity/MCObjectVisual.h"
 #include "MCUltra.h"
@@ -95,7 +96,7 @@ void Player(const FWear& W)
 {
 	const FMCSkin* Skin = W.C.Skin; if (W.S.isInvisible) return; if (W.S.showExtraEars) if (mcm::Model* M = W.C.Model("PlayerEarsModel", "player#ears")) { M->Animate(W.S); MCVis_Part(*M->root, W.C.Pose, Skin ? Skin->Body : FString(TEXT("mob/player/wide/steve")), false, W.C.Light, W.Out, FColor::White, W.C.Overlay, 0.0); }
 	if (!W.S.showCape || !Skin || Skin->Cape.IsEmpty()) return; const FString Worn = W.Holds(4) ? MCPackItem_EquipAsset(W.C.Equip[4]) : FString(); auto Shows = [&](const TCHAR* Layer) { TArray<FMCArmorLayer> L; if (!Worn.IsEmpty()) MCArmor_Layers(Worn, Layer, -1, L); return L.Num() > 0; };
-	if (Shows(TEXT("wings"))) return; if (mcm::Model* M = W.C.Model("PlayerCapeModel", "player#cape")) { FMCPose P = W.C.Pose; if (Shows(TEXT("humanoid"))) P.Translate(0, -0.053125, 0.06875); M->Animate(W.S); MCVis_Part(*M->root, P, Skin->Cape, false, W.C.Light, W.Out, FColor::White, 255, 0.0); } // wings hide the cape, a chestplate pushes it back
+	if (Shows(TEXT("wings"))) return; if (mcm::Model* M = W.C.Model("PlayerCapeModel", "player#cape")) { FMCPose P = W.C.Pose; if (Shows(TEXT("humanoid"))) P.Translate(0, -0.053125, 0.06875); if (MCCape_Draw(W.C, W.R.Eid, P, *M, Skin->Cape, W.Out)) return; M->Animate(W.S); MCVis_Part(*M->root, P, Skin->Cape, false, W.C.Light, W.Out, FColor::White, 255, 0.0); } // wings hide the cape, a chestplate pushes it back
 }
 
 // ---- beams and rays ----

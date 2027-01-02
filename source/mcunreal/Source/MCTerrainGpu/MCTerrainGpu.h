@@ -17,6 +17,7 @@ struct FMCGpuStats { int64 VertexBytes = 0, TotalBytes = 0; int32 Columns = 0, C
 struct FMCVideoMemory { int64 Total = 0, Used = 0, Budget = 0; }; // bytes: of the card, of this program, and what Windows grants this program now. Total 0 = not known
 MCTERRAINGPU_API FMCVideoMemory MCVideoMemory(); // game thread; asks at most twice a second
 
+MCTERRAINGPU_API void MCTerrainGpu_Join(FMCGpuColumn& Near, const FMCGpuColumn& Far); // the same land in two sizes in one column: MCTerrainCull.usf shows the first up to mc.world.lodfar chunks and the second beyond
 MCTERRAINGPU_API uint8 MCTerrainGpu_LightColor(const FLinearColor& C);
 MCTERRAINGPU_API FLinearColor MCTerrainGpu_LightHue(uint8 I); // the way back
 

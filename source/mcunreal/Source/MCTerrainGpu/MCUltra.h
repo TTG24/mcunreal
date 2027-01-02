@@ -65,16 +65,19 @@ struct FMCUltraFx
 	struct FFlash { FVector At = FVector::ZeroVector; float Size = 0.0f, Reach = 0.0f; FLinearColor Color = FLinearColor::Black; }; // Size 0: none; Reach 0: everywhere
 	struct FHand { FVector At = FVector::ZeroVector; float Level = 0.0f; FLinearColor Color = FLinearColor::White; int32 Alive = 0; }; TArray<FHand> Hands; // light in hands and of dropped things, four at most; blocks
 	FLinearColor Bio[2] = { FLinearColor(0, 0, 0, 0), FLinearColor(0, 0, 0, 0) }; float Style[2] = {}, Birds = 0.0f, Butterflies = 0.0f; // the little things of the biome (Render/MCBiomeFx.h): colour and how many
+	FVector4f Air[6] = { FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0) }; // the weather (Render/MCUltraFx.cpp Weather): 0 rain, snow, dust (how much, 1 is usual), how wild; 1 colour of the veil in the air, how thick; 2 colour of what the wind tears away, how much; 3 wind (blocks a second, x y), how fast rain falls, how large the drops are; 4 how far the wind has come, x y, how far rain and snow have fallen, all of it round and round in 4096 blocks; 5 colour of the dust, how many pieces (0..1)
 	struct FBurn { FVector At = FVector::ZeroVector; float Radius = 0.0f, Strength = 0.0f; };
 	TArray<FVector4> Push, Calm, Stir; // w: radius; Stir: x, y, radius, strength
 	TArray<FPuff> Puffs; FFlash Flash[2]; TArray<FBurn> Burns; FVector ToBolt = FVector::ZeroVector; float Bolt = 0.0f, Frozen = 0.0f, Focus = 0.0f; FVector4f Enter[2] = { FVector4f(0, 0, 0, 0), FVector4f(0, 0, 0, 0) }; /* the arrival in a world, Render/MCEnter.cpp */ // Focus: metres to what is looked at through a spyglass, 0 = everything sharp
 };
 MCTERRAINGPU_API FMCUltraFx& MCUltra_Fx(); // game thread
 MCTERRAINGPU_API bool MCUltra_EnterShown(); /* the arrival is on the screen */ MCTERRAINGPU_API bool MCUltra_DrawsBolts(); // Java's bolt can stay away
+MCTERRAINGPU_API bool MCUltra_DrawsWeather(); // and its stripes of rain and snow: there are real drops and flakes
 
 struct FMCUltraFrame // from AMCLitLook::Frame
 {
 	FMCUltraFx Fx; float SunSoft = 0.0f, Fog = 0.0f, CaveDark = 0.0f; // degrees the sun grows behind rain clouds; ground fog
+	float Far = 0.0f; // blocks that are drawn
 	float Ores = 0.0f, Hang = 0.0f, Sand = 0.0f, Hot = 0.0f, Cold = 0.0f; // how much hanging things swing; sandstorm; air that trembles; cold biomes
 	double Now = 0.0; float Blur = 0.0f; // seconds of the game; motion blur 0..1
 	bool bOn = false; FVector ToSun = FVector(0, 0, 1); FLinearColor SunColor = FLinearColor::Black, Zenith = FLinearColor::Black, Horizon = FLinearColor::Black, Around = FLinearColor::Black; float Glow = 1.0f, SkyGate = 1.0f, Storm = 0.0f, Rain = 0.0f, Day = 1.0f; int32 Dimension = 0, Medium = 0;

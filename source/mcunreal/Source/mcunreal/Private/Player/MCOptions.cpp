@@ -62,6 +62,7 @@ static const FRow Rows[] = {
 	{ TEXT("workerThreads"), TEXT("Worker Threads"), FMCOption::Int, 0, 0, (double)GMCMeshJobPoolMaxThreads(), TEXT("!") },
 	{ TEXT("precompileShaders"), TEXT("Precompile Shaders"), FMCOption::Bool, 1 },
 	{ TEXT("extendedRenderDistance"), TEXT("Extended Distance"), FMCOption::Bool, 0 },
+	{ TEXT("simpleFarLand"), TEXT("Simple Far Land"), FMCOption::Bool, 1 },
 	{ TEXT("performanceMode"), TEXT("Performance Mode"), FMCOption::Bool, 0 },
 	{ TEXT("fabulousLook"), TEXT("Realistic Light"), FMCOption::Int, 0, 0, 3, TEXT("OFF|Low|Medium|High") },
 	{ TEXT("fabulousClouds"), TEXT("Cloud Style"), FMCOption::Int, 0, 0, 2, TEXT("Blocks|Soft|Volumetric") },
@@ -92,6 +93,7 @@ static const FRow Rows[] = {
 	{ TEXT("ultraHang"), TEXT("Swinging Lanterns & Signs"), FMCOption::Bool, 1 },
 	{ TEXT("ultraHeld"), TEXT("Held Light"), FMCOption::Bool, 1 },
 	{ TEXT("ultraSand"), TEXT("Sandstorms"), FMCOption::Bool, 1 },
+	{ TEXT("ultraRain"), TEXT("Real Rain & Snow"), FMCOption::Bool, 1 },
 	{ TEXT("ultraPiles"), TEXT("Snow Drifts & Leaves"), FMCOption::Bool, 1 },
 	{ TEXT("ultraBiome"), TEXT("Biome Details"), FMCOption::Bool, 1 },
 	{ TEXT("ultraMoon"), TEXT("Moonlight by Phase"), FMCOption::Bool, 1 },
@@ -139,6 +141,11 @@ static const FRow Rows[] = {
 	{ TEXT("highContrastBlockOutline"), TEXT("options.accessibility.high_contrast_block_outline"), FMCOption::Bool, 0 },
 	{ TEXT("narratorHotkey"), TEXT("options.accessibility.narrator_hotkey"), FMCOption::Bool, 1 },
 	{ TEXT("scrollSettings"), TEXT("Scroll to Change Settings"), FMCOption::Bool, 0 },
+	{ TEXT("zoomToggle"), TEXT("Zoom Mode"), FMCOption::Bool, 0, 0, 1, TEXT("options.key.hold|options.key.toggle") },
+	{ TEXT("zoomLevel"), TEXT("Starting Zoom"), FMCOption::Int, 4, 2, 10, TEXT("=%dx") },
+	{ TEXT("zoomRemember"), TEXT("Remember Last Zoom"), FMCOption::Bool, 0 },
+	{ TEXT("zoomSmooth"), TEXT("Smooth Zoom"), FMCOption::Bool, 1 },
+	{ TEXT("zoomLast"), TEXT("Last Zoom"), FMCOption::Float, 0, 0, 40 }, // on no page: Player/MCZoom.cpp keeps it here
 	{ TEXT("perspectiveWhileTyping"), TEXT("Change View in Chat"), FMCOption::Bool, 0 },
 	{ TEXT("resourcePacks"), TEXT(""), FMCOption::String, 0, 0, 0, TEXT("") },
 	{ TEXT("incompatibleResourcePacks"), TEXT(""), FMCOption::String, 0, 0, 0, TEXT("") },
@@ -229,7 +236,7 @@ FMCOptions::FMCOptions()
 	auto Add = [this](const FRow& R) { FMCOption O; O.Key = R.Key; O.Caption = R.Caption; O.Type = R.Type; O.Value = O.Default = R.Default; O.Min = R.Min; O.Max = R.Max; O.Says = R.Says; FString(R.Names).ParseIntoArray(O.EnumKeys, TEXT("|")); Index.Add(O.Key, List.Num()); List.Add(MoveTemp(O)); }; for (const FRow& R : Rows) Add(R); KeysAfter = List.Num();
 	for (const TCHAR* S : { TEXT("master"), TEXT("music"), TEXT("record"), TEXT("weather"), TEXT("block"), TEXT("hostile"), TEXT("neutral"), TEXT("player"), TEXT("ambient"), TEXT("voice"), TEXT("ui") }) Add({ *(FString(TEXT("soundCategory_")) + S), *(FString(TEXT("soundCategory.")) + S), FMCOption::Float, 1, 0, 1, TEXT("*100 0:options.off;=%d%") });
 	for (const TCHAR* P : { TEXT("cape"), TEXT("jacket"), TEXT("left_sleeve"), TEXT("right_sleeve"), TEXT("left_pants_leg"), TEXT("right_pants_leg"), TEXT("hat") }) Add({ *(FString(TEXT("modelPart_")) + P), *(FString(TEXT("options.modelPart.")) + P), FMCOption::Bool, 1 });
-	auto Bind = [this](const FKeyRow& K) { FMCKeyMapping M; M.Name = FString(TEXT("key.")) + K.Action; M.Category = K.Group; M.Key = M.DefaultKey = FString(K.Key).StartsWith(TEXT("key.")) ? FString(K.Key) : FString(TEXT("key.keyboard.")) + K.Key; if (M.Name == TEXT("key.zoom")) M.Title = TEXT("Zoom (Hold, Scroll)"); Keys.Add(MoveTemp(M)); }; for (const FKeyRow& K : KeyRows) Bind(K); for (int32 I = 1; I <= 9; ++I) Bind({ *FString::Printf(TEXT("hotbar.%d"), I), TEXT("INVENTORY"), *LexToString(I) }); for (const FKeyRow& K : DebugKeys) Bind(K);
+	auto Bind = [this](const FKeyRow& K) { FMCKeyMapping M; M.Name = FString(TEXT("key.")) + K.Action; M.Category = K.Group; M.Key = M.DefaultKey = FString(K.Key).StartsWith(TEXT("key.")) ? FString(K.Key) : FString(TEXT("key.keyboard.")) + K.Key; if (M.Name == TEXT("key.zoom")) M.Title = TEXT("Zoom"); Keys.Add(MoveTemp(M)); }; for (const FKeyRow& K : KeyRows) Bind(K); for (int32 I = 1; I <= 9; ++I) Bind({ *FString::Printf(TEXT("hotbar.%d"), I), TEXT("INVENTORY"), *LexToString(I) }); for (const FKeyRow& K : DebugKeys) Bind(K);
 	Strings = { { TEXT("lang"), TEXT("en_us") }, { TEXT("lastServer"), TEXT("") }, { TEXT("resourcePacks"), TEXT("[]") }, { TEXT("incompatibleResourcePacks"), TEXT("[]") }, { TEXT("soundDevice"), TEXT("") }, { TEXT("tutorialStep"), TEXT("movement") } };
 }
 FMCOptions GMCOptions;

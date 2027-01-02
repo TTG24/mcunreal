@@ -8,17 +8,17 @@ float MCUltraWeight(int Way, float Up) { return Way == 1 ? 0.35 : Way == 2 ? Up 
 // centimetres, Unreal's axes. B: blocks (MCBlocks), Wind: x strength, y storm 0..1. Gusts run over the land with the wind
 float3 MCUltraSway(float3 B, int Way, float Up, float3 N, float Time, float2 Wind)
 {
-	if (Way == 0 || Wind.x <= 0.0) return 0; const float Run = dot(B.xy, float2(0.105, 0.045)) - Time * 0.95, Gust = 0.30 + 0.70 * pow(0.5 + 0.5 * sin(Run + 1.3 * sin(B.y * 0.031 + Time * 0.11)), 2.0);
-	float3 S = float3(sin(Time * 1.7 + B.x * 0.6 + B.z * 0.5) + 0.5 * sin(Time * 3.9 + B.y * 1.3), 0.7 * sin(Time * 1.45 + B.y * 0.7 + B.z * 0.4) + 0.4 * sin(Time * 3.3 + B.x * 1.1), 0.30 * sin(Time * 2.1 + B.x * 0.9 + B.y * 0.8)) + float3(1.5, 0.65, -0.15) * Gust; // sways about a lean with the wind
+	if (Way == 0 || Wind.x <= 0.0) return 0; const float Run = dot(B.xy, float2(0.105, 0.045)) - Time * 0.95, Calm = 0.30 + 0.70 * pow(0.5 + 0.5 * sin(Run + 1.3 * sin(B.y * 0.031 + Time * 0.11)), 2.0), Squall = pow(0.5 + 0.5 * sin(dot(B.xy, float2(0.21, 0.09)) - Time * 2.9 + 1.7 * sin(B.y * 0.05 + Time * 0.31)), 1.5), Wild = Wind.y * Wind.y, Gust = lerp(Calm, max(Calm, 0.25 + Squall), Wild); // in a storm squalls run over the land, one after the other
+	float3 S = float3(sin(Time * 1.7 + B.x * 0.6 + B.z * 0.5) + 0.5 * sin(Time * 3.9 + B.y * 1.3), 0.7 * sin(Time * 1.45 + B.y * 0.7 + B.z * 0.4) + 0.4 * sin(Time * 3.3 + B.x * 1.1), 0.30 * sin(Time * 2.1 + B.x * 0.9 + B.y * 0.8)) + float3(1.5, 0.65, -0.15) * Gust * (1.0 + 1.3 * Wild); // sways about a lean with the wind
 	S += Wind.y * float3(0.9 * sin(Time * 7.3 + B.x * 1.9 + B.z), 0.7 * sin(Time * 6.1 + B.y * 2.3), 0.3 * sin(Time * 8.7 + B.x + B.y)); // a storm shakes them
-	S *= 5.0 * MCUltraWeight(Way, Up) * (0.45 + 0.75 * Gust) * Wind.x * (1.0 + 1.1 * Wind.y); if (Way == 4) S = (S - N * dot(S, N)) * (abs(N.z) < 0.5 ? 1.0 : 0.3); return S; // vines slide on their wall, never into it
+	S *= 5.0 * MCUltraWeight(Way, Up) * (0.45 + 0.75 * Gust) * Wind.x * (1.0 + 0.9 * Wind.y + 1.9 * Wild); { const float Lim = Way == 1 ? 26.0 : Way == 4 ? 22.0 : 62.0, Ln = length(S.xy), Less = 1.0 / sqrt(1.0 + Pow2(Ln / Lim)); S.xy *= Less; if (Way == 2 || Way == 3 || Way == 5) S.z -= Pow2(Ln * Less) * 0.0065; } /* it bends and does not grow longer */ if (Way == 4) S = (S - N * dot(S, N)) * (abs(N.z) < 0.5 ? 1.0 : 0.3); return S; // vines slide on their wall, never into it
 }
 
 // Lanterns, chains and signs on their fixing: a pendulum. S: blocks below the fixing, Len: how long the whole is (all of it goes at one beat: the longer the slower), How: x strength, y storm, z sky here. Centimetres, Unreal's axes
 float3 MCUltraHang(float3 B, float S, float Len, float Time, float3 How)
 {
 	if (How.x <= 0.0 || S <= 0.0) return 0; const float2 At = floor(B.xy); const float P = MCHash(At * 0.37 + 5.1) * 6.2831853, Beat = 3.1 / sqrt(max(Len - 0.35, 0.5)), Open = lerp(0.30, 1.0, saturate(How.z)), Late = S * 0.16; // the lower end follows a little later
-	const float Gust = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(At, float2(0.105, 0.045)) - Time * 0.95 + 1.3 * sin(At.y * 0.031 + Time * 0.11)), 2.0), Much = How.x * Open * (0.030 + 0.045 * Gust * Open + 0.075 * How.y * Open) * 1.5 / (1.0 + 0.10 * Len); // a heavy long chain turns through a smaller angle
+	const float Gust = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(dot(At, float2(0.105, 0.045)) - Time * 0.95 + 1.3 * sin(At.y * 0.031 + Time * 0.11)), 2.0), Much = How.x * Open * (0.030 + 0.045 * Gust * Open + (0.050 * How.y + 0.130 * How.y * How.y * How.y) * Open) * 1.5 / (1.0 + 0.10 * Len); // a heavy long chain turns through a smaller angle
 	const float2 Turn = Much * (float2(sin(Time * Beat + P - Late), 0.62 * sin(Time * Beat * 0.93 + P * 1.7 - Late)) + 0.35 * sin(Time * Beat * 2.7 + P * 2.3 - 2.0 * Late) * float2(0.6, -0.8) + float2(0.75, 0.32) * Gust * Open); const float L = length(Turn);
 	return float3(Turn * S, -S * (1.0 - cos(L))) * 100.0;
 }

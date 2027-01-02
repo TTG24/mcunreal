@@ -1,5 +1,6 @@
 #include "World/MCChunkMesher.h"
 #include "HAL/IConsoleManager.h"
+#include "Render/MCAtlasLayout.h"
 #include "World/MCBlock.h"
 #include "World/MCEnvironment.h"
 #include "World/MCModModels.h"
@@ -103,6 +104,107 @@ FMCChunkMeshData FMC_BuildChunkMesh(const FMCChunk& Chunk, const UMCBlockRegistr
 		}
 	}
 	Usual = Out.SolidVerts.Num(); return Out;
+}
+
+// ---- far land made simple ----
+namespace
+{
+enum ESort : uint8 { Empty, Ground, Crown, Trunk, Cover, Sea, Melt }; // what a block is for the land far away: nothing, a full block, leaves, a trunk, something thin that covers (snow, carpet), water, lava
+ESort SortOf(uint32 State)
+{
+	static const TArray<uint8> T = []
+	{
+		using namespace MCBlk; const FKinds& K = FKinds::Get(); TArray<uint8> A; A.SetNumZeroed(K.Of.Num()); for (int32 I = 1; I < A.Num(); ++I)
+		{
+			const FB B{ (uint32)I }; const FString& N = B.Name(); const FMCRenderState& R = FMCModelStore::Get().State(I); const bool bFull = (R.Flags & (FMCRenderState::SolidRender | FMCRenderState::CollisionFull)) || N.EndsWith(TEXT("_slab")) || N.EndsWith(TEXT("_stairs")) || N == TEXT("dirt_path") || N == TEXT("farmland") || N == TEXT("mud");
+			A[I] = B.Is(EF::Leaves) ? Crown : B.Is(EF::Snow) && !bFull ? Cover : N.EndsWith(TEXT("_carpet")) ? Cover : bFull ? (N.EndsWith(TEXT("_log")) || N.EndsWith(TEXT("_wood")) || N.EndsWith(TEXT("_stem")) ? Trunk : Ground) : R.Fluid == 1 && !R.Other ? Sea : R.Fluid == 2 ? Melt : Empty;
+		}
+		return A;
+	}(); return T.IsValidIndex((int32)State) ? (ESort)T[State] : Empty;
+}
+
+struct FLod
+{
+	const FMCChunk& Chunk; const TArray<TSharedPtr<const FMCChunk>>& Around; const FMCWorldAccess& World; FFaces& Faces; FMCTints& Tints; const bool bSky; const int32 X0, Z0; int32 Floor[24][24]; /* the highest full block of every place, four beyond each edge */ int32 Top = MIN_int32, Bottom = MAX_int32;
+	FLod(const FMCChunk& C, const TArray<TSharedPtr<const FMCChunk>>& A, const FMCWorldAccess& W, FFaces& F, FMCTints& T, bool bInSky) : Chunk(C), Around(A), World(W), Faces(F), Tints(T), bSky(bInSky), X0(C.ChunkX * 16), Z0(C.ChunkZ * 16)
+	{
+		for (int32 Z = -4; Z < 20; ++Z) for (int32 X = -4; X < 20; ++X)
+		{
+			const FMCChunk* At = Around[(Z < 0 ? 0 : Z > 15 ? 2 : 1) * 3 + (X < 0 ? 0 : X > 15 ? 2 : 1)].Get(); int32& Y = Floor[Z + 4][X + 4]; if (!At) { Y = MAX_int32; continue; } const int32 Least = At->MinSectionY * 16, High = At->GetHeightmap(1, X & 15, Z & 15) - 1; Y = High; if (X >= 0 && X < 16 && Z >= 0 && Z < 16) Top = FMath::Max(Top, High + 1);
+			while (Y > Least) { const ESort S = SortOf(At->GetBlockStateId(X & 15, Y, Z & 15)); if (S == Ground || S == Melt) break; --Y; } Bottom = FMath::Min(Bottom, Y);
+		}
+	}
+	uint32 StateAt(int32 X, int32 Y, int32 Z) const { return X >= 0 && X < 16 && Z >= 0 && Z < 16 ? Chunk.GetBlockStateId(X, Y, Z) : World.GetStateId(X0 + X, Y, Z0 + Z); }
+	struct FCell { uint32 Of = 0, Over = 0; bool bFull = false; }; // Of: the block whose pictures it wears; Over: what covers it from above
+
+	FCell Look(int32 L, int32 X, int32 Y, int32 Z) const // a cell of L x L x L blocks; X and Z may lie beside the chunk
+	{
+		FCell C; float Weight = 0; struct FVote { uint32 State; int32 N; }; TArray<FVote, TInlineAllocator<16>> Votes; int32 Snow = 0, Tops = 0; uint32 SnowIs = 0;
+		for (int32 A = 0; A < L; ++A) for (int32 B = 0; B < L; ++B)
+		{
+			uint32 Above = StateAt(X + A, Y + L, Z + B); ESort AboveIs = SortOf(Above); for (int32 H = L - 1; H >= 0; --H)
+			{
+				const uint32 S = StateAt(X + A, Y + H, Z + B); const ESort Is = SortOf(S); if (Is == Ground || Is == Crown || Is == Trunk || Is == Melt)
+				{
+					const bool bTop = AboveIs != Ground && AboveIs != Crown && AboveIs != Trunk; Weight += Is == Crown ? 1.35f : Is == Trunk ? (L == 2 ? 2.1f : 1.2f) : 1; const int32 N = bTop ? 6 : 1; if (bTop) { ++Tops; if (AboveIs == Cover) { ++Snow; SnowIs = Above; } }
+					if (FVote* V = Votes.FindByPredicate([S](const FVote& O) { return O.State == S; })) V->N += N; else Votes.Add({ S, N });
+				}
+				Above = S; AboveIs = Is;
+			}
+		}
+		C.bFull = Weight >= (L == 2 ? 3.9f : 29.0f); if (!C.bFull) return C; int32 Best = 0; for (const FVote& V : Votes) if (V.N > Best) { Best = V.N; C.Of = V.State; } if (Snow * 2 > Tops) C.Over = SnowIs; return C;
+	}
+	void Face(uint32 State, int32 Way, int32 L, int32 X, int32 Y, int32 Z, uint8 Sky, uint8 Lamp, TArray<FMCVertex>& Verts, TArray<int32>& Tris)
+	{
+		const FMCRenderState& Me = Faces.Models.State(State); const uint8 Traits = Trait(State); const bool bLeaves = Traits & IsLeaves, bCover = SortOf(State) == Cover; const FMCStateModel* Model = Faces.Models.Model(State); if (!Model || !Model->bAnyQuads) return; Faces.Parts.Reset(); Faces.Models.Collect(*Model, Me, X0 + X, Y, Z0 + Z, Faces.Parts); bool bAtSide = false; for (const FMCModelPart* P : Faces.Parts) for (const FMCBakedQuad& Q : P->Quads) bAtSide |= Q.Cull == Way;
+		for (const FMCModelPart* Part : Faces.Parts) for (const FMCBakedQuad& Q : Part->Quads)
+		{
+			if (Q.Tile == 0xFFFF || Q.Dir != Way || (bAtSide && !bCover && Q.Cull != Way)) continue; const int32 Own = Way < 2 ? 1 : Way < 4 ? 2 : 0; const float Soft = Way == 1 ? 1.0f : bLeaves ? 0.86f : 0.92f, Shade = MCFace_Shade(Q.ShadeDir >= 0 ? Q.ShadeDir : Q.Dir, Faces.bNether) * (bLeaves ? 0.92f : 1.0f) * Soft; const int32 B = Byte(Shade);
+			FColor T = FColor::White; if (Q.Tint == 0 || Q.Tint == 1) { const auto& K = Me.Tint[Q.Tint]; T = K.Kind == 0 ? FColor::White : K.Kind == 1 ? FColor(K.R, K.G, K.B) : Tints.At(K.Kind == 6 ? (int32)FMCTints::Grass : K.Kind, X0 + X + L / 2, Y, Z0 + Z + L / 2); } const auto Dim = [B](uint8 C) { return (uint8)((C * B + 127) / 255); };
+			const int32 Base = Verts.AddUninitialized(4); for (int32 K = 0; K < 4; ++K)
+			{
+				FMCVertex& V = Verts[Base + K]; const int32 From[3] = { X, Y, Z }; for (int32 A = 0; A < 3; ++A) V.Pos[A] = (From[A] + (A == Own ? (Way & 1 ? L : 0) : bAtSide && !bCover ? Q.Pos[K * 3 + A] * L : Q.Pos[K * 3 + A] > 0.5f ? L : 0)) * 16.0f; /* the green fringe of grass is a narrow face of its own */ V.UV = FVector2f(Q.AU[K], Q.AV[K]); V.Tile = Q.Tile; V.Color = FColor(Dim(T.R), Dim(T.G), Dim(T.B), bLeaves && !Faces.bHoles ? 0 : 255); V.SkyLight = FMath::Max<uint8>(Sky, Q.Emission << 4); V.BlockLight = FMath::Max<uint8>(Lamp, Q.Emission << 4);
+			}
+			for (const int32 K : { 0, 1, 2, 0, 2, 3 }) Tris.Add(Base + K); if (!bAtSide || bCover) return; // one picture of a slab or of snow is enough; grass has two on its sides, one over the other
+		}
+	}
+	void Build(int32 L, TArray<FMCVertex>& Verts, TArray<int32>& Tris)
+	{
+		const int32 N = 16 / L, Low = FMath::FloorToInt32((float)Bottom / L) * L - L, High = FMath::FloorToInt32((float)(Top + L) / L) * L, Nh = (High - Low) / L + 1, Wide = N + 2; if (Nh <= 0 || Nh > 400) return; TArray<FCell> Cells; Cells.SetNum(Wide * Wide * Nh); TBitArray<> Known(false, Cells.Num());
+		const auto At = [&](int32 X, int32 H, int32 Z) -> const FCell& { const int32 I = (H * Wide + Z + 1) * Wide + X + 1; if (!Known[I]) { Known[I] = true; Cells[I] = Look(L, X * L, Low + H * L, Z * L); } return Cells[I]; };
+		for (int32 Z = 0; Z < N; ++Z) for (int32 X = 0; X < N; ++X)
+		{
+			int32 Least = MAX_int32; for (int32 B = -L; B < 2 * L; ++B) for (int32 A = -L; A < 2 * L; ++A) Least = FMath::Min(Least, Floor[Z * L + B + 4][X * L + A + 4]); const int32 First = FMath::Max(0, (FMath::FloorToInt32((float)Least / L) * L - Low) / L); // below the ground of all that lies round it nobody sees anything
+			for (int32 H = First; H < Nh - 1; ++H)
+			{
+				const FCell& C = At(X, H, Z); if (!C.bFull) continue; const int32 Y = Low + H * L; const bool bCrown = SortOf(C.Of) == Crown; if (L == 4 && H > First + 2 && !At(X, H - 1, Z).bFull && !At(X, H - 2, Z).bFull && !At(X, H - 3, Z).bFull && !(At(X - 1, H, Z).bFull && At(X + 1, H, Z).bFull) && !(At(X, H, Z - 1).bFull && At(X, H, Z + 1).bFull)) continue; /* a loose cube in the air, left over from a tree */ const bool bOpen = !At(X, H + 1, Z).bFull; for (int32 W = 0; W < 6; ++W)
+				{
+					const int32 Nx = X + (W == 5) - (W == 4), Nz = Z + (W == 3) - (W == 2), Nh1 = H + (W == 1) - (W == 0); const bool bEdge = L == 2 && bOpen && W > 1 && (Nx < 0 || Nz < 0 || Nx >= N || Nz >= N); if (W == 0 && (bCrown || H == First)) continue;
+					if (!bEdge) { const FCell& Beside = At(Nx, Nh1, Nz); if (Beside.bFull) continue; } // the edge of a chunk keeps its upper walls: the land beside it may be the whole one, which lies a block lower
+					const int32 Cx = X * L + L / 2, Cz = Z * L + L / 2; int32 Sky = 0, Lamp = 0; const auto Take = [&](int32 A, int32 B, int32 D) { Sky = FMath::Max<int32>(Sky, World.GetSkyLight(X0 + A, B, Z0 + D)); Lamp = FMath::Max<int32>(Lamp, World.GetBlockLight(X0 + A, B, Z0 + D)); };
+					if (W < 2) { const int32 B = W ? Y + L : Y - 1; Take(Cx, B, Cz); if (Sky < 15) { Take(Cx - 1, B, Cz - 1); Take(Cx, B + (W ? 1 : -1), Cz); } } else { const int32 A = W == 4 ? X * L - 1 : W == 5 ? X * L + L : Cx, D = W == 2 ? Z * L - 1 : W == 3 ? Z * L + L : Cz; Take(A, Y + L - 1, D); if (Sky < 15) { Take(A, Y + L / 2, D); Take(A, Y + L, D); } }
+					if (!bSky) Sky = 0; else if (!Sky && Y + L <= Least) continue; /* a cave */ else Sky = FMath::Max(Sky, 5); /* never quite black: below a dark forest one saw black holes */ Face(W == 1 && C.Over ? C.Over : C.Of, W, L, X * L, Y, Z * L, (uint8)(Sky << 4), (uint8)(Lamp << 4), Verts, Tris);
+				}
+			}
+		}
+	}
+	void Water(FMCChunkMeshData& Out) // its surface in pieces of four blocks
+	{
+		const FMCAtlasLayout& A = MCAtlas(); const int32 Tile = A.Find(TEXT("block/water_still")); if (Tile < 0) return; float U0, V0, U1, V1; A.FrameUV(Tile, 0, U0, V0, U1, V1); const int32 Bright = Byte(MCFace_Shade(1, Faces.bNether)); for (int32 Z = 0; Z < 16; Z += 4) for (int32 X = 0; X < 16; X += 4)
+		{
+			int32 Y = MIN_int32, Num = 0; for (int32 B = 0; B < 4; ++B) for (int32 D = 0; D < 4; ++D) { int32 H = Chunk.GetHeightmap(1, X + D, Z + B) - 1; for (int32 K = 0; K < 3; ++K, --H) { const ESort S = SortOf(Chunk.GetBlockStateId(X + D, H, Z + B)); if (S == Sea) { ++Num; Y = FMath::Max(Y, H); break; } if (S != Empty && S != Cover) break; } } if (!Num) continue;
+			FColor T = Tints.At(FMCTints::Water, X0 + X + 2, Y, Z0 + Z + 2); const auto Dim = [Bright](uint8 C) { return (uint8)(C * Bright / 255); }; const uint8 Sky = bSky ? 240 : 0; const float High = (Y + 8.0f / 9) * 16; const int32 Base = Out.LiquidVerts.AddUninitialized(4); static const int32 Cx[4] = { 0, 0, 1, 1 }, Cz[4] = { 0, 1, 1, 0 };
+			for (int32 K = 0; K < 4; ++K) { FMCVertex& V = Out.LiquidVerts[Base + K]; V.Pos = FVector3f((X + Cx[K] * 4) * 16.0f, High, (Z + Cz[K] * 4) * 16.0f); V.UV = FVector2f(FMath::Lerp(U0, U1, 0.01f + 0.98f * Cx[K]), FMath::Lerp(V0, V1, 0.01f + 0.98f * Cz[K])); V.Tile = (uint16)Tile; V.Color = FColor(Dim(T.R), Dim(T.G), Dim(T.B), 255); V.BlockLight = 0; V.SkyLight = Sky; } Out.LiquidTris.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 });
+		}
+	}
+};
+}
+
+FMCChunkMeshData FMC_BuildLodMesh(const FMCChunk& Chunk, const TArray<TSharedPtr<const FMCChunk>>& Around, const UMCBlockRegistry& Reg, const FMCWorldAccess& World)
+{
+	FMCChunkMeshData Out; Out.bFar = true; if (!Reg.bLoaded) return Out; const FMCEnvironment& Env = FMCEnvironment::Get(); const bool bSky = Env.HasSkyLight(), bNether = Env.NetherShade(); FMCTints Tints(World, Chunk.ChunkX * 16, Chunk.ChunkZ * 16, CVarMCBiomeBlendRadius.GetValueOnAnyThread());
+	FFaces Faces{ FMCModelStore::Get(), &World, Out, bNether, true, false, CVarMCCutoutLeaves.GetValueOnAnyThread() != 0, [&Tints](int32 Kind, int32 X, int32 Y, int32 Z) { return Tints.At(Kind, X, Y, Z); } }; FLod Lod(Chunk, Around, World, Faces, Tints, bSky); if (Lod.Top == MIN_int32 || Lod.Bottom == MAX_int32) return Out;
+	Lod.Build(2, Out.SolidVerts, Out.SolidTris); Lod.Build(4, Out.FarVerts, Out.FarTris); Lod.Water(Out); return Out;
 }
 
 FMCChunkMeshData FMC_BuildSingleBlock(uint32 State, int32 X, int32 Y, int32 Z, const FMCWorldAccess& World) // alone in the air, with the light and the colours of a place in the world; corners are counted from the block

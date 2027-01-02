@@ -246,7 +246,7 @@ void C::MCInvCloseKey()
 bool C::McScreenAny() const { return GMCHud.Book.bOpen || GMCHud.Sign.bOpen || GMCHud.bAdvOpen || GMCGameScreens.Kind != EPage::None || GMCGameScreens.bDisconnected || GMCPauseSilent; }
 static bool Free(const C& P) { return P.Connection && P.Connection->IsInPlay() && GMCScr.Kind == MC_SCR_CLOSED && !GMCChatOpen && !P.McScreenAny(); }
 static bool WithF3(const C& P) { return P.McKeyDown(MCDModifierKey(), TEXT("f3")); }
-void C::McZoomKey(float Seconds) { MCZoom_Hold(Free(*this) && !GMCDeathOpen && !WithF3(*this) && McKeyDown(MCBoundKey(TEXT("key.zoom")), TEXT("zoom")), Seconds); }
+void C::McZoomKey(float Seconds) { MCZoom_Frame(McKeyDown(MCBoundKey(TEXT("key.zoom")), TEXT("zoom")), Free(*this) && !GMCDeathOpen && !WithF3(*this), Connection && Connection->IsInPlay() && !GMCDeathOpen, Seconds); }
 
 void C::MCInvToggleInventory()
 {

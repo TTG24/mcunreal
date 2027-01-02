@@ -1,4 +1,5 @@
 #include "Entity/MCEntityRender.h"
+#include "Entity/MCCape.h"
 #include "Gui/MCProfiler.h"
 #include "Entity/MCSkin3D.h"
 #include "Algo/Find.h"
@@ -146,7 +147,7 @@ void FMCLivingVisual::Emit(const mcm::RenderState& S, const FMCPose& P, FVector2
 FVector FMCLivingVisual::Render(UProceduralMeshComponent* Mesh, float Pt, const FVector2D& Light, FMCItemMeshes* Flames)
 {
 	FMCZone Zr(TEXT("render")); mcm::RenderState S; { FMCZone Z(TEXT("show")); Show(Pt, S); } const UMCConnection* C = MCSound_Connection(); FVector At = Place(Pt) + MCBody_Offset(Type, S, Rec); if (Rec.Vehicle && C) At += C->EntityStore.CartOffset(Rec.Vehicle, Pt); const FVector There = FVector(At.X, At.Z, At.Y) * 100; const bool bGpu = MCGpuModels::On() && !Mesh->bRenderCustomDepth; int32 Section = 0, Skins = 0; FMCItemMeshes Meshes; const bool bPerson = Is(MCTrait::Person); const APlayerController* Watcher = Mesh->GetWorld() ? Mesh->GetWorld()->GetFirstPlayerController() : nullptr; const bool bClose = !Watcher || !Watcher->PlayerCameraManager || FVector::DistSquared(There, Watcher->PlayerCameraManager->GetCameraLocation()) < 2400.0 * 2400.0; // raised pixels of a skin: nobody sees them further away
-	{ FMCZone Ze(TEXT("emit")); EachCopy(S, Pt, [&](const FMCPose& P)
+	{ FMCZone Ze(TEXT("emit")); const FMCCapeScope Here(Mesh->GetWorld(), At); EachCopy(S, Pt, [&](const FMCPose& P)
 	{
 		Emit(S, P, Light, [&](mcm::Model& M, const FString& Texture, const FColor& Tint, bool bClear, const FVector2D& Lit, uint8 Overlay)
 		{
